@@ -34,6 +34,34 @@ export async function GET(req: NextRequest) {
   }
 }
 
+async function verifyNewsAdmin(
+  primaryClient: ReturnType<typeof createAdminClient> | ReturnType<typeof createServerSupabaseClient>,
+  user: { id: string; email?: string | null }
+): Promise<boolean> {
+  const [{ data: profile }, { data: userRole }] = await Promise.all([
+    primaryClient
+      .from("profiles")
+      .select("role, is_suspended")
+      .eq("id", user.id)
+      .maybeSingle(),
+    primaryClient
+      .from("user_roles")
+      .select("role_id")
+      .eq("user_id", user.id)
+      .in("role_id", ["admin", "super_admin"])
+      .limit(1),
+  ]);
+
+  if (profile?.is_suspended) {
+    return false;
+  }
+
+  return Boolean(
+    (userRole && userRole.length > 0) ||
+      isUserAdmin(user.email, profile?.role, profile?.is_suspended)
+  );
+}
+
 export async function POST(req: NextRequest) {
   try {
     const supabase = createServerSupabaseClient();
@@ -48,15 +76,7 @@ export async function POST(req: NextRequest) {
     const adminSupabase = createAdminClient();
     const primaryClient = hasServiceRoleKey() ? adminSupabase : supabase;
 
-    // Check admin privilege via user_roles or super admin email
-    const { data: userRole } = await primaryClient
-      .from("user_roles")
-      .select("role_id")
-      .eq("user_id", user.id)
-      .in("role_id", ["admin", "super_admin"])
-      .limit(1);
-
-    const isAdmin = Boolean((userRole && userRole.length > 0) || isUserAdmin(user.email));
+    const isAdmin = await verifyNewsAdmin(primaryClient, user);
     if (!isAdmin) {
       return NextResponse.json(
         { error: "Forbidden: Super Administrator or Admin privileges required." },
@@ -112,14 +132,7 @@ export async function PATCH(req: NextRequest) {
     const adminSupabase = createAdminClient();
     const primaryClient = hasServiceRoleKey() ? adminSupabase : supabase;
 
-    const { data: userRole } = await primaryClient
-      .from("user_roles")
-      .select("role_id")
-      .eq("user_id", user.id)
-      .in("role_id", ["admin", "super_admin"])
-      .limit(1);
-
-    const isAdmin = Boolean((userRole && userRole.length > 0) || isUserAdmin(user.email));
+    const isAdmin = await verifyNewsAdmin(primaryClient, user);
     if (!isAdmin) {
       return NextResponse.json(
         { error: "Forbidden: Administrator privileges required." },
@@ -171,14 +184,7 @@ export async function DELETE(req: NextRequest) {
     const adminSupabase = createAdminClient();
     const primaryClient = hasServiceRoleKey() ? adminSupabase : supabase;
 
-    const { data: userRole } = await primaryClient
-      .from("user_roles")
-      .select("role_id")
-      .eq("user_id", user.id)
-      .in("role_id", ["admin", "super_admin"])
-      .limit(1);
-
-    const isAdmin = Boolean((userRole && userRole.length > 0) || isUserAdmin(user.email));
+    const isAdmin = await verifyNewsAdmin(primaryClient, user);
     if (!isAdmin) {
       return NextResponse.json(
         { error: "Forbidden: Only administrators can delete news bulletins." },

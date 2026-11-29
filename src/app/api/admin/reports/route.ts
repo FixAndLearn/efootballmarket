@@ -1,6 +1,7 @@
 import { isUserAdmin } from "@/lib/security/adminAuth";
 import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { revalidatePath } from "next/cache";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 
@@ -150,15 +151,39 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: "Report not found." }, { status: 404 });
     }
 
+    if (report.status !== "pending" && report.status !== "investigating") {
+      return NextResponse.json(
+        { error: "This report has already been reviewed." },
+        { status: 409 }
+      );
+    }
+
     const nowIso = new Date().toISOString();
+    let handledReportCloseAtomically = false;
 
     // Act on the listing BEFORE closing the report, so a failure leaves the
     // report open rather than marking something resolved that was not.
     if (action === "takedown" && report.target_type === "listing") {
-      await primaryClient
+      const { data: targetListing } = await primaryClient
+        .from("listings")
+        .select("id, status")
+        .eq("id", report.target_id)
+        .maybeSingle();
+
+      if (targetListing && (targetListing.status === "in_escrow" || targetListing.status === "sold")) {
+        return NextResponse.json(
+          { error: `Listing is currently ${targetListing.status}; resolve the escrow transaction before taking it down.` },
+          { status: 409 }
+        );
+      }
+
+      const { error: takedownErr } = await primaryClient
         .from("listings")
         .update({ status: "suspended", updated_at: nowIso })
         .eq("id", report.target_id);
+      if (takedownErr) throw takedownErr;
+
+      revalidatePath("/sitemap.xml");
     }
 
     if (action === "suspend_seller" && report.target_type === "listing") {
@@ -169,10 +194,30 @@ export async function PATCH(req: NextRequest) {
         .maybeSingle();
 
       if (listing?.seller_id) {
-        await primaryClient
-          .from("profiles")
-          .update({ is_suspended: true })
-          .eq("id", listing.seller_id);
+        if (hasServiceRoleKey()) {
+          const { error: rpcErr } = await primaryClient.rpc("admin_suspend_user_atomic", {
+            p_target_user_id: listing.seller_id,
+            p_report_id: reportId,
+            p_actor_id: user.id,
+          });
+          if (rpcErr) throw rpcErr;
+          handledReportCloseAtomically = true;
+          revalidatePath("/sitemap.xml");
+        } else {
+          const { error: suspErr } = await primaryClient
+            .from("profiles")
+            .update({ is_suspended: true })
+            .eq("id", listing.seller_id);
+          if (suspErr) throw suspErr;
+
+          const { error: archErr } = await primaryClient
+            .from("listings")
+            .update({ status: "archived", updated_at: nowIso })
+            .eq("seller_id", listing.seller_id)
+            .in("status", ["published"]);
+          if (archErr) throw archErr;
+          revalidatePath("/sitemap.xml");
+        }
 
         await primaryClient.from("notifications").insert({
           recipient_id: listing.seller_id,
@@ -186,16 +231,19 @@ export async function PATCH(req: NextRequest) {
       }
     }
 
-    await primaryClient
-      .from("reports")
-      .update({
-        // reports_status_check only permits
-        // pending | investigating | resolved | dismissed.
-        status: action === "dismiss" ? "dismissed" : "resolved",
-        reviewed_by: user.id,
-        updated_at: nowIso,
-      })
-      .eq("id", reportId);
+    if (!handledReportCloseAtomically) {
+      const { error: reportErr } = await primaryClient
+        .from("reports")
+        .update({
+          // reports_status_check only permits
+          // pending | investigating | resolved | dismissed.
+          status: action === "dismiss" ? "dismissed" : "resolved",
+          reviewed_by: user.id,
+          updated_at: nowIso,
+        })
+        .eq("id", reportId);
+      if (reportErr) throw reportErr;
+    }
 
     await primaryClient.from("audit_logs").insert({
       actor_id: user.id,

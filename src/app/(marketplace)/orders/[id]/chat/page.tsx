@@ -15,7 +15,7 @@ import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { MessageService } from "@/services/messageService";
 import { OrderService } from "@/services/orderService";
-import { isSuperAdminEmail } from "@/lib/security/adminAuth";
+import { isUserAdmin } from "@/lib/security/adminAuth";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -72,7 +72,17 @@ export default async function OrderDedicatedChatPage({
     notFound();
   }
 
-  const isAdmin = isSuperAdminEmail(user.email);
+  const { data: viewerProfile } = await primaryClient
+    .from("profiles")
+    .select("role, is_suspended")
+    .eq("id", user.id)
+    .maybeSingle();
+
+  const isAdmin = isUserAdmin(
+    user.email,
+    viewerProfile?.role,
+    viewerProfile?.is_suspended
+  );
   if (order.buyer_id !== user.id && order.seller_id !== user.id && !isAdmin) {
     redirect("/dashboard/buyer");
   }

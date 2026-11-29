@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 
 function InviteContent() {
   const { user, profile, isAuthenticated } = useAuth();
@@ -34,9 +34,17 @@ function InviteContent() {
   const [personalMessage, setPersonalMessage] = useState("");
   const [sending, setSending] = useState(false);
   const [statusMessage, setStatusMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const [origin, setOrigin] = useState(
+    process.env.NEXT_PUBLIC_APP_URL || "https://www.efootballmarket.co.ke"
+  );
+
+  useEffect(() => {
+    if (typeof window !== "undefined" && window.location?.origin) {
+      setOrigin(window.location.origin);
+    }
+  }, []);
 
   const userCode = profile?.username || user?.id?.slice(0, 8) || "EFOOTBALL2026";
-  const origin = typeof window !== "undefined" ? window.location.origin : "https://www.efootballmarket.co.ke";
   const shareLink = `${origin}/register?ref=${encodeURIComponent(userCode)}`;
 
   const handleCopy = () => {
@@ -137,7 +145,7 @@ function InviteContent() {
               </span>
             </div>
             <div className="flex items-start gap-2">
-              <ShieldCheck className="w-4 h-4 text-sky-400 shrink-0 mt-0.5" />
+              <ShieldCheck className="w-4 h-4 text-sx-info-text shrink-0 mt-0.5" />
               <span>
                 <strong>Account checks:</strong> Use the Konami ID transfer checklist to verify account links and the listed squad.
               </span>
@@ -169,7 +177,7 @@ function InviteContent() {
   return (
     <div className="w-full max-w-xl bg-pitch-surface border border-pitch-border rounded-2xl p-6 sm:p-8 shadow-2xl space-y-6 animate-in fade-in">
       <div className="text-center">
-        <div className="w-14 h-14 rounded-2xl bg-brand-600/20 border border-brand-500/30 flex items-center justify-center text-sx-green-text mx-auto mb-3 shadow-inner">
+        <div className="w-14 h-14 rounded-2xl bg-sx-green-tint border border-sx-green-border flex items-center justify-center text-sx-green-text mx-auto mb-3 shadow-inner">
           <Users className="w-7 h-7" />
         </div>
         <h1 className="text-2xl font-bold text-sx-ink font-display">Invite Friends &amp; Traders</h1>

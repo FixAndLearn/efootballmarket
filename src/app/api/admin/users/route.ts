@@ -151,10 +151,32 @@ export async function PATCH(req: NextRequest) {
     }
 
     if (action === "grant_admin") {
-      await primaryClient
+      const { error: profErr } = await primaryClient
         .from("profiles")
         .update({ role: "admin" })
         .eq("id", targetUserId);
+      if (profErr) throw profErr;
+
+      // Sync user_roles so RLS is_admin_user() stays aligned with profiles.role.
+      const { error: roleErr } = await primaryClient
+        .from("user_roles")
+        .upsert(
+          { user_id: targetUserId, role_id: "admin" },
+          { onConflict: "user_id,role_id", ignoreDuplicates: true }
+        );
+      if (roleErr) throw roleErr;
+
+      try {
+        await primaryClient.from("audit_logs").insert({
+          actor_id: user.id,
+          action: "ADMIN_ROLE_GRANTED",
+          resource_type: "profiles",
+          resource_id: targetUserId,
+          changes: { role: "admin", actor_email: user.email || null },
+        });
+      } catch (logErr: any) {
+        console.error("grant_admin audit write failed:", logErr?.message);
+      }
 
       // Notify user
       await primaryClient.from("notifications").insert({
@@ -170,10 +192,38 @@ export async function PATCH(req: NextRequest) {
     }
 
     if (action === "dismiss_admin") {
-      await primaryClient
+      const { error: profErr } = await primaryClient
         .from("profiles")
         .update({ role: "user" })
         .eq("id", targetUserId);
+      if (profErr) throw profErr;
+
+      const { error: delRoleErr } = await primaryClient
+        .from("user_roles")
+        .delete()
+        .eq("user_id", targetUserId)
+        .in("role_id", ["admin", "super_admin"]);
+      if (delRoleErr) throw delRoleErr;
+
+      const { error: buyerRoleErr } = await primaryClient
+        .from("user_roles")
+        .upsert(
+          { user_id: targetUserId, role_id: "buyer" },
+          { onConflict: "user_id,role_id", ignoreDuplicates: true }
+        );
+      if (buyerRoleErr) throw buyerRoleErr;
+
+      try {
+        await primaryClient.from("audit_logs").insert({
+          actor_id: user.id,
+          action: "ADMIN_ROLE_REVOKED",
+          resource_type: "profiles",
+          resource_id: targetUserId,
+          changes: { role: "user", actor_email: user.email || null },
+        });
+      } catch (logErr: any) {
+        console.error("dismiss_admin audit write failed:", logErr?.message);
+      }
 
       await primaryClient.from("notifications").insert({
         recipient_id: targetUserId,
@@ -188,20 +238,39 @@ export async function PATCH(req: NextRequest) {
     }
 
     if (action === "ban_user") {
-      await primaryClient
-        .from("profiles")
-        .update({ is_suspended: true })
-        .eq("id", targetUserId);
+      if (hasServiceRoleKey()) {
+        const { error: suspendRpcErr } = await primaryClient.rpc("admin_suspend_user_atomic", {
+          p_target_user_id: targetUserId,
+          p_report_id: null,
+          p_actor_id: user.id,
+        });
+        if (suspendRpcErr) throw suspendRpcErr;
+      } else {
+        const { error: suspendErr } = await primaryClient
+          .from("profiles")
+          .update({ is_suspended: true })
+          .eq("id", targetUserId);
+        if (suspendErr) throw suspendErr;
 
-      // Unpublish all their published/active listings
-      await primaryClient
-        .from("listings")
-        .update({ status: "archived" })
-        .eq("seller_id", targetUserId)
-        // `listings_status_check` has no "active" value; including it made the
-        // whole filter fail with 22P02 so a banned seller's listings were never
-        // actually archived.
-        .in("status", ["published"]);
+        const { error: archiveErr } = await primaryClient
+          .from("listings")
+          .update({ status: "archived" })
+          .eq("seller_id", targetUserId)
+          .in("status", ["published"]);
+        if (archiveErr) throw archiveErr;
+      }
+
+      try {
+        await primaryClient.from("audit_logs").insert({
+          actor_id: user.id,
+          action: "USER_SUSPENDED",
+          resource_type: "profiles",
+          resource_id: targetUserId,
+          changes: { is_suspended: true, reason: reason || null, actor_email: user.email || null },
+        });
+      } catch (logErr: any) {
+        console.error("ban_user audit write failed:", logErr?.message);
+      }
 
       await primaryClient.from("notifications").insert({
         recipient_id: targetUserId,
@@ -216,10 +285,23 @@ export async function PATCH(req: NextRequest) {
     }
 
     if (action === "unban_user") {
-      await primaryClient
+      const { error: unbanErr } = await primaryClient
         .from("profiles")
         .update({ is_suspended: false })
         .eq("id", targetUserId);
+      if (unbanErr) throw unbanErr;
+
+      try {
+        await primaryClient.from("audit_logs").insert({
+          actor_id: user.id,
+          action: "USER_REINSTATED",
+          resource_type: "profiles",
+          resource_id: targetUserId,
+          changes: { is_suspended: false, actor_email: user.email || null },
+        });
+      } catch (logErr: any) {
+        console.error("unban_user audit write failed:", logErr?.message);
+      }
 
       await primaryClient.from("notifications").insert({
         recipient_id: targetUserId,
@@ -236,10 +318,11 @@ export async function PATCH(req: NextRequest) {
     if (action === "verify_seller" || action === "unverify_seller") {
       const verified = action === "verify_seller";
 
-      await primaryClient
+      const { error: verifyErr } = await primaryClient
         .from("profiles")
         .update({ is_verified_seller: verified })
         .eq("id", targetUserId);
+      if (verifyErr) throw verifyErr;
 
       // Record the decision in the platform audit log. `seller_verifications`
       // is NOT usable here: it requires id_document_front_url and

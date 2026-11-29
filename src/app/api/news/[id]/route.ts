@@ -38,6 +38,34 @@ export async function GET(
   }
 }
 
+async function verifyNewsAdmin(
+  primaryClient: ReturnType<typeof createAdminClient> | ReturnType<typeof createServerSupabaseClient>,
+  user: { id: string; email?: string | null }
+): Promise<boolean> {
+  const [{ data: profile }, { data: userRole }] = await Promise.all([
+    primaryClient
+      .from("profiles")
+      .select("role, is_suspended")
+      .eq("id", user.id)
+      .maybeSingle(),
+    primaryClient
+      .from("user_roles")
+      .select("role_id")
+      .eq("user_id", user.id)
+      .in("role_id", ["admin", "super_admin"])
+      .limit(1),
+  ]);
+
+  if (profile?.is_suspended) {
+    return false;
+  }
+
+  return Boolean(
+    (userRole && userRole.length > 0) ||
+      isUserAdmin(user.email, profile?.role, profile?.is_suspended)
+  );
+}
+
 export async function PATCH(
   req: NextRequest,
   { params }: { params: { id: string } }
@@ -55,14 +83,7 @@ export async function PATCH(
     const adminSupabase = createAdminClient();
     const primaryClient = hasServiceRoleKey() ? adminSupabase : supabase;
 
-    const { data: userRole } = await primaryClient
-      .from("user_roles")
-      .select("role_id")
-      .eq("user_id", user.id)
-      .in("role_id", ["admin", "super_admin"])
-      .limit(1);
-
-    const isAdmin = Boolean((userRole && userRole.length > 0) || isUserAdmin(user.email));
+    const isAdmin = await verifyNewsAdmin(primaryClient, user);
     if (!isAdmin) {
       return NextResponse.json(
         { error: "Forbidden: Super Administrator or Admin privileges required." },
@@ -110,14 +131,7 @@ export async function DELETE(
     const adminSupabase = createAdminClient();
     const primaryClient = hasServiceRoleKey() ? adminSupabase : supabase;
 
-    const { data: userRole } = await primaryClient
-      .from("user_roles")
-      .select("role_id")
-      .eq("user_id", user.id)
-      .in("role_id", ["admin", "super_admin"])
-      .limit(1);
-
-    const isAdmin = Boolean((userRole && userRole.length > 0) || isUserAdmin(user.email));
+    const isAdmin = await verifyNewsAdmin(primaryClient, user);
     if (!isAdmin) {
       return NextResponse.json(
         { error: "Forbidden: Super Administrator or Admin privileges required." },

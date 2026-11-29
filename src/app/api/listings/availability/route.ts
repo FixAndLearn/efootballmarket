@@ -83,15 +83,12 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ pings: [] }, { status: 401 });
     }
 
-    let viewerIsAdmin = isUserAdmin(viewer.email);
-    if (!viewerIsAdmin) {
-      const { data: prof } = await supabase
-        .from("profiles")
-        .select("role, is_suspended")
-        .eq("id", viewer.id)
-        .maybeSingle();
-      viewerIsAdmin = isUserAdmin(viewer.email, prof?.role, prof?.is_suspended);
-    }
+    const { data: prof } = await supabase
+      .from("profiles")
+      .select("role, is_suspended")
+      .eq("id", viewer.id)
+      .maybeSingle();
+    const viewerIsAdmin = isUserAdmin(viewer.email, prof?.role, prof?.is_suspended);
 
     // 3. Admin View: full unredacted Seller & Buyer phones for direct WhatsApp outreach
     if (adminMode) {

@@ -18,7 +18,7 @@ interface ScammerReport {
   created_at: string;
 }
 
-type StatusFilter = "pending" | "verified" | "rejected" | "all";
+type StatusFilter = "pending" | "verified" | "dismissed" | "all";
 
 /**
  * Scammer-report moderation queue.
@@ -58,7 +58,7 @@ export function AdminScammerTab({
     load(status);
   }, [status, load]);
 
-  const review = async (reportId: string, action: "verify" | "reject") => {
+  const review = async (reportId: string, action: "verify" | "dismiss") => {
     setBusyId(reportId);
     try {
       const res = await fetch("/api/admin/scammers", {
@@ -81,7 +81,7 @@ export function AdminScammerTab({
   const filters: { id: StatusFilter; label: string }[] = [
     { id: "pending", label: "Pending" },
     { id: "verified", label: "Verified" },
-    { id: "rejected", label: "Rejected" },
+    { id: "dismissed", label: "Dismissed" },
     { id: "all", label: "All" },
   ];
 
@@ -178,7 +178,7 @@ export function AdminScammerTab({
                   className={`text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded-full border ${
                     r.verified_status === "verified"
                       ? "bg-sx-green-tint border-sx-green-border text-sx-green-text"
-                      : r.verified_status === "rejected"
+                      : r.verified_status === "dismissed" || r.verified_status === "rejected"
                       ? "bg-sx-elevated border-sx-border-strong text-sx-muted"
                       : "bg-sx-amber-tint border-sx-amber-border text-sx-amber-text"
                   }`}
@@ -220,12 +220,12 @@ export function AdminScammerTab({
                       variant="secondary"
                       size="sm"
                       disabled={busyId === r.id}
-                      onClick={() => review(r.id, "reject")}
+                      onClick={() => review(r.id, "dismiss")}
                       className="text-[11px] py-1 px-2 text-sx-red-text"
                       title="Keep this report hidden"
                     >
                       <ShieldX className="w-3.5 h-3.5 mr-1" />
-                      Reject
+                      Dismiss
                     </Button>
                   </div>
                 ) : (

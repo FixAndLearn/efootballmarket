@@ -4,7 +4,7 @@ import React, { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useAuth } from "@/hooks/useAuth";
-import { isSuperAdminEmail } from "@/lib/security/adminAuth";
+import { isUserAdmin } from "@/lib/security/adminAuth";
 import { getPublicStorefrontPath } from "@/lib/security/publicSanitizer";
 import { Logo } from "@/components/brand/Logo";
 import { NotificationBell } from "@/components/layout/NotificationBell";
@@ -129,8 +129,10 @@ export function Header() {
     return null;
   }
 
-  const isSeller = profile?.role === "seller" || profile?.role === "admin";
-  const isAdmin = profile?.role === "admin" || isSuperAdminEmail(user?.email);
+  const isAdmin = isUserAdmin(user?.email, profile?.role, profile?.is_suspended);
+  const isSeller =
+    !profile?.is_suspended &&
+    (profile?.role === "seller" || profile?.role === "admin" || isAdmin);
 
   return (
     <header className="sticky top-0 z-50 w-full max-w-full bg-sx-canvas/95 backdrop-blur-md border-b border-sx-border">

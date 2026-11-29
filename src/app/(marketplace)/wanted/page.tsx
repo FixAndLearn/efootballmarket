@@ -24,6 +24,9 @@ import {
   Users,
   Clock,
   ArrowRight,
+  AlertCircle,
+  RefreshCw,
+  Star,
 } from "lucide-react";
 import Link from "next/link";
 
@@ -31,6 +34,7 @@ export default function WantedBoardPage() {
   const { displayName, profile } = useAuth();
   const [requests, setRequests] = useState<WantedRequest[]>([]);
   const [loading, setLoading] = useState(true);
+  const [fetchError, setFetchError] = useState("");
   const [platformFilter, setPlatformFilter] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -66,17 +70,19 @@ export default function WantedBoardPage() {
   const fetchRequests = useCallback(async () => {
     try {
       setLoading(true);
+      setFetchError("");
       const url =
         platformFilter !== "all"
           ? `/api/wanted?platform=${encodeURIComponent(platformFilter)}`
           : "/api/wanted";
       const res = await fetch(url);
       const data = await res.json();
-      if (data.requests) {
-        setRequests(data.requests);
+      if (!res.ok) {
+        throw new Error(data.error || "Could not load buyer requests.");
       }
-    } catch (err) {
-      console.warn("Failed to fetch wanted requests:", err);
+      setRequests(Array.isArray(data.requests) ? data.requests : []);
+    } catch (err: any) {
+      setFetchError(err?.message || "Unable to load buyer requests right now.");
     } finally {
       setLoading(false);
     }
@@ -161,14 +167,20 @@ export default function WantedBoardPage() {
   });
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 w-full">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 pb-24 md:pb-12 w-full">
       {/* Hero Header */}
       <div className="relative rounded-2xl store-panel p-6 sm:p-9 mb-8 overflow-hidden">
         <div
           className="absolute inset-0 bg-cover bg-center opacity-20 pointer-events-none"
-          style={{ backgroundImage: "url('/images/cat-budget.jpg')" }}
+          style={{ backgroundImage: "url('/images/sx-cat-budget.jpg')" }}
         />
-        <div className="absolute inset-0 bg-gradient-to-r from-sx-canvas via-sx-canvas/95 to-sx-canvas/80 pointer-events-none" />
+        <div
+          className="absolute inset-0 pointer-events-none"
+          style={{
+            background:
+              "linear-gradient(to right, var(--sx-canvas) 0%, color-mix(in srgb, var(--sx-canvas) 92%, transparent) 60%, color-mix(in srgb, var(--sx-canvas) 65%, transparent) 100%)",
+          }}
+        />
 
         <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
           <div className="max-w-2xl space-y-2.5">
@@ -247,6 +259,15 @@ export default function WantedBoardPage() {
             <div key={n} className="h-64 rounded-2xl bg-pitch-surface border border-pitch-border animate-pulse" />
           ))}
         </div>
+      ) : fetchError ? (
+        <div className="rounded-2xl bg-sx-red-tint border border-sx-red-border p-6 text-center space-y-3">
+          <AlertCircle className="w-7 h-7 text-sx-red-text mx-auto" />
+          <p className="text-sm font-bold text-sx-ink">{fetchError}</p>
+          <Button variant="secondary" size="sm" onClick={() => fetchRequests()}>
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>Try Again</span>
+          </Button>
+        </div>
       ) : filteredRequests.length === 0 ? (
         <div className="rounded-2xl bg-sx-subtle border border-sx-border p-6 sm:p-7 grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
           <div className="md:col-span-7 space-y-2">
@@ -317,9 +338,10 @@ export default function WantedBoardPage() {
                       {req.key_players_wanted.map((player, idx) => (
                         <span
                           key={idx}
-                          className="px-2 py-0.5 rounded-md bg-pitch-card border border-pitch-border text-[10px] font-semibold text-sx-amber-text"
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-pitch-card border border-pitch-border text-[10px] font-semibold text-sx-amber-text"
                         >
-                          ⭐ {player}
+                          <Star className="w-2.5 h-2.5 fill-current shrink-0" />
+                          <span>{player}</span>
                         </span>
                       ))}
                     </div>
@@ -394,7 +416,7 @@ export default function WantedBoardPage() {
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-lg bg-sx-canvas border border-sx-border rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
           >
-            <div className="p-6 border-b border-pitch-border bg-pitch-card/60 flex items-center justify-between">
+            <div className="p-6 border-b border-pitch-border bg-pitch-card flex items-center justify-between">
               <div className="flex items-center gap-2.5">
                 <div className="w-9 h-9 rounded-xl bg-sx-amber-tint text-sx-amber-text flex items-center justify-center">
                   <Target className="w-4 h-4" />
@@ -459,7 +481,7 @@ export default function WantedBoardPage() {
                       <select
                         value={reqPlatform}
                         onChange={(e) => setReqPlatform(e.target.value as Platform)}
-                        className="w-full bg-pitch-card border border-pitch-border rounded-lg px-3 py-2 text-xs text-sx-ink-soft"
+                        className="w-full bg-pitch-card border border-pitch-border rounded-lg px-3 py-2 text-xs text-sx-ink-soft focus:outline-none focus:border-sx-green"
                       >
                         <option value="android">Android</option>
                         <option value="ios">iOS (Apple)</option>
@@ -473,7 +495,7 @@ export default function WantedBoardPage() {
                       <select
                         value={reqPlaystyle}
                         onChange={(e) => setReqPlaystyle(e.target.value as Playstyle)}
-                        className="w-full bg-pitch-card border border-pitch-border rounded-lg px-3 py-2 text-xs text-sx-ink-soft"
+                        className="w-full bg-pitch-card border border-pitch-border rounded-lg px-3 py-2 text-xs text-sx-ink-soft focus:outline-none focus:border-sx-green"
                       >
                         <option value="quick_counter">Quick Counter</option>
                         <option value="possession">Possession</option>
@@ -514,7 +536,7 @@ export default function WantedBoardPage() {
                       placeholder="e.g. Prefer clean email link with at least 500 spare coins. Ready to buy today."
                       value={reqDescription}
                       onChange={(e) => setReqDescription(e.target.value)}
-                      className="w-full bg-pitch-card border border-pitch-border rounded-lg p-3 text-xs text-sx-ink-soft"
+                      className="w-full bg-pitch-card border border-pitch-border rounded-lg p-3 text-xs text-sx-ink-soft focus:outline-none focus:border-sx-green"
                     />
                   </div>
 

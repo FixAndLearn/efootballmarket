@@ -1,6 +1,7 @@
 import { isUserAdmin } from "@/lib/security/adminAuth";
 import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { revalidatePath } from "next/cache";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 
@@ -85,7 +86,7 @@ export async function PATCH(req: NextRequest) {
     // Get listing details
     const { data: listing } = await primaryClient
       .from("listings")
-      .select("id, title, seller_id")
+      .select("id, title, seller_id, status")
       .eq("id", listingId)
       .single();
 
@@ -93,11 +94,37 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: "Listing not found" }, { status: 404 });
     }
 
+    if (action === "take_down" || action === "delete") {
+      if (listing.status === "in_escrow" || listing.status === "sold") {
+        return NextResponse.json(
+          { error: `Cannot modify a listing that is currently ${listing.status}. Resolve the escrow order first.` },
+          { status: 409 }
+        );
+      }
+
+      const { data: activeOrder } = await primaryClient
+        .from("orders")
+        .select("id, status")
+        .eq("listing_id", listingId)
+        .not("status", "in", '("cancelled","refunded")')
+        .maybeSingle();
+
+      if (activeOrder) {
+        return NextResponse.json(
+          { error: "Cannot moderate or delete a listing with an active or completed escrow order." },
+          { status: 409 }
+        );
+      }
+    }
+
     if (action === "take_down") {
-      await primaryClient
+      const { error: updErr } = await primaryClient
         .from("listings")
-        .update({ status: "suspended" })
+        .update({ status: "suspended", updated_at: new Date().toISOString() })
         .eq("id", listingId);
+      if (updErr) throw updErr;
+
+      revalidatePath("/sitemap.xml");
 
       // Alert the seller
       await primaryClient.from("notifications").insert({
@@ -115,10 +142,20 @@ export async function PATCH(req: NextRequest) {
     }
 
     if (action === "reinstate") {
-      await primaryClient
+      if (listing.status === "in_escrow" || listing.status === "sold") {
+        return NextResponse.json(
+          { error: `Listing is ${listing.status} and cannot be reinstated to published.` },
+          { status: 409 }
+        );
+      }
+
+      const { error: updErr } = await primaryClient
         .from("listings")
-        .update({ status: "published" })
+        .update({ status: "published", updated_at: new Date().toISOString() })
         .eq("id", listingId);
+      if (updErr) throw updErr;
+
+      revalidatePath("/sitemap.xml");
 
       await primaryClient.from("notifications").insert({
         recipient_id: listing.seller_id,
@@ -133,10 +170,13 @@ export async function PATCH(req: NextRequest) {
     }
 
     if (action === "delete") {
-      await primaryClient
+      const { error: delErr } = await primaryClient
         .from("listings")
-        .update({ deleted_at: new Date().toISOString(), status: "cancelled" })
+        .update({ deleted_at: new Date().toISOString(), status: "archived", updated_at: new Date().toISOString() })
         .eq("id", listingId);
+      if (delErr) throw delErr;
+
+      revalidatePath("/sitemap.xml");
 
       return NextResponse.json({ success: true, message: "Listing deleted." });
     }

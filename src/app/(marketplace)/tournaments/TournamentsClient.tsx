@@ -58,7 +58,10 @@ interface TournamentsPageProps {
 export default function TournamentsClient({ initialTournaments = [] }: TournamentsPageProps = {}) {
   const router = useRouter();
   const { user, profile, displayName } = useAuth();
-  const isAdmin = isSuperAdminEmail(user?.email) || isUserAdmin(user?.email, profile?.role);
+  const isAdmin =
+    !profile?.is_suspended &&
+    (isSuperAdminEmail(user?.email) ||
+      isUserAdmin(user?.email, profile?.role, profile?.is_suspended));
 
   const [tournaments, setTournaments] = useState<Tournament[]>(initialTournaments);
   // If the server already supplied the list there is nothing to wait for; the

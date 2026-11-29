@@ -28,6 +28,15 @@ function isOptimizableImage(src: string): boolean {
   );
 }
 
+function safelyDecodeSlug(rawSlug: string): string {
+  try {
+    return decodeURIComponent(rawSlug).trim();
+  } catch (err: any) {
+    if (typeof err?.digest === "string" && err.digest.startsWith("NEXT_")) throw err;
+    return "";
+  }
+}
+
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
@@ -66,15 +75,32 @@ function renderInlineText(text: string): React.ReactNode[] {
     const linkMatch = token.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
     if (linkMatch) {
       const [, label, href] = linkMatch;
-      return (
-        <Link
-          key={idx}
-          href={href}
-          className="font-semibold text-sx-green-text hover:underline"
-        >
-          {label}
-        </Link>
-      );
+      const trimmedHref = href.trim();
+      if (trimmedHref.startsWith("/")) {
+        return (
+          <Link
+            key={idx}
+            href={trimmedHref}
+            className="font-semibold text-sx-green-text hover:underline"
+          >
+            {label}
+          </Link>
+        );
+      }
+      if (/^https:\/\//i.test(trimmedHref)) {
+        return (
+          <a
+            key={idx}
+            href={trimmedHref}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-semibold text-sx-green-text hover:underline"
+          >
+            {label}
+          </a>
+        );
+      }
+      return <React.Fragment key={idx}>{label}</React.Fragment>;
     }
 
     if (token.startsWith("*") && token.endsWith("*") && token.length > 2) {
@@ -276,7 +302,10 @@ export async function generateMetadata({
 }: NewsArticlePageProps): Promise<Metadata> {
   try {
     const resolvedParams = await Promise.resolve(params);
-    const slug = decodeURIComponent(resolvedParams?.slug || "").trim();
+    const slug = safelyDecodeSlug(resolvedParams?.slug || "");
+    if (!slug) {
+      notFound();
+    }
     const primaryClient = hasServiceRoleKey()
       ? createAdminClient()
       : createServerSupabaseClient();
@@ -326,7 +355,10 @@ export default async function NewsArticlePage({
 }: NewsArticlePageProps) {
   const resolvedParams = await Promise.resolve(params);
   const rawSlug = resolvedParams?.slug || "";
-  const decodedSlug = decodeURIComponent(rawSlug).trim();
+  const decodedSlug = safelyDecodeSlug(rawSlug);
+  if (!decodedSlug) {
+    notFound();
+  }
 
   const supabase = createServerSupabaseClient();
   const adminSupabase = createAdminClient();
@@ -356,7 +388,7 @@ export default async function NewsArticlePage({
   const canonicalUrl = `https://www.efootballmarket.co.ke/news/${article.slug}`;
 
   return (
-    <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-10 w-full space-y-8">
+    <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-10 pb-24 md:pb-12 w-full space-y-8">
       <div className="flex items-center justify-between gap-4">
         <Link
           href="/news"

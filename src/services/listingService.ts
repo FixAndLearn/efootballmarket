@@ -521,6 +521,34 @@ export class ListingService {
       throw new Error("Cannot edit an account currently locked in an active escrow transaction.");
     }
 
+    const sanitizedPayload: Record<string, any> = { ...listingData };
+    if (!isAdmin) {
+      // Prevent sellers from tampering with moderation, escrow, or verification columns.
+      delete sanitizedPayload.seller_id;
+      delete sanitizedPayload.is_featured;
+      delete sanitizedPayload.verification_status;
+      delete sanitizedPayload.verified_at;
+      delete sanitizedPayload.verified_strength;
+      delete sanitizedPayload.verification_notes;
+      delete sanitizedPayload.reserved_order_id;
+      delete sanitizedPayload.reserved_until;
+
+      if (sanitizedPayload.status !== undefined && sanitizedPayload.status !== existing.status) {
+        if (sanitizedPayload.status === "sold" || sanitizedPayload.status === "in_escrow") {
+          throw new Error("Listing status cannot be manually set to sold or in_escrow.");
+        }
+        if (existing.status === "pending_review" && sanitizedPayload.status === "published") {
+          throw new Error("Pending review listings cannot be self-published until moderation approves them.");
+        }
+        if (existing.status === "suspended") {
+          throw new Error("Suspended listings can only be reinstated by an administrator.");
+        }
+        if (!["draft", "published", "archived"].includes(String(sanitizedPayload.status))) {
+          throw new Error("Unsupported listing status transition.");
+        }
+      }
+    }
+
     // Check if there is any active or completed order for this listing
     const { data: activeOrder } = await this.supabase
       .from("orders")
@@ -539,7 +567,7 @@ export class ListingService {
     const { data: updated, error: updateError } = await this.supabase
       .from("listings")
       .update({
-        ...listingData,
+        ...sanitizedPayload,
         updated_at: new Date().toISOString(),
       })
       .eq("id", id)

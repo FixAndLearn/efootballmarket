@@ -21,7 +21,7 @@ export const dynamic = "force-dynamic";
 
 const reviewSchema = z.object({
   reportId: z.string().uuid(),
-  action: z.enum(["verify", "reject"]),
+  action: z.enum(["verify", "reject", "dismiss"]),
 });
 
 async function requireAdmin() {
@@ -61,7 +61,12 @@ export async function GET(req: NextRequest) {
     if ("error" in ctx) return ctx.error;
     const { primaryClient } = ctx;
 
-    const status = req.nextUrl.searchParams.get("status") || "pending";
+    const rawStatus = req.nextUrl.searchParams.get("status") || "pending";
+    const status = rawStatus === "rejected" ? "dismissed" : rawStatus;
+    const allowedStatuses = new Set(["pending", "verified", "dismissed", "appealed_removed", "all"]);
+    if (!allowedStatuses.has(status)) {
+      return NextResponse.json({ error: "Invalid status filter" }, { status: 400 });
+    }
 
     // Badge mode: `scammer_reports` is RLS-on with no public read policy, so a
     // browser-side client always sees 0. The count has to come from here.
@@ -115,7 +120,9 @@ export async function POST(req: NextRequest) {
     }
 
     const { reportId, action } = parsed.data;
-    const nextStatus = action === "verify" ? "verified" : "rejected";
+    // scammer_reports_verified_status_check only permits:
+    // pending | verified | dismissed | appealed_removed
+    const nextStatus = action === "verify" ? "verified" : "dismissed";
 
     const { data: updated, error } = await primaryClient
       .from("scammer_reports")
@@ -146,7 +153,7 @@ export async function POST(req: NextRequest) {
       note:
         action === "verify"
           ? "Report verified. It will now appear in public Scammer Check lookups."
-          : "Report rejected. It stays hidden from public lookups.",
+          : "Report dismissed. It stays hidden from public lookups.",
     });
   } catch (err: any) {
     console.error("[admin/scammers] POST failed:", err?.message);

@@ -106,13 +106,13 @@ async function fetchSellerByUsername(rawUsername: string) {
     ) {
       const { data: ownProfile } = await client
         .from("profiles")
-        .select("*")
+        .select(PUBLIC_SELLER_PROFILE_SELECT)
         .eq("id", viewer.id)
         .maybeSingle();
 
       if (ownProfile) {
         seller = ownProfile;
-      } else {
+      } else if (hasServiceRoleKey()) {
         const cleanId = viewer.id.replace(/-/g, "").slice(0, 6);
         const autoUsername =
           metaUsername || (emailHandle ? `${emailHandle}_${cleanId}` : `trader_${cleanId}`);
@@ -123,19 +123,16 @@ async function fetchSellerByUsername(rawUsername: string) {
           last_name: String(viewer.user_metadata?.last_name || ""),
           phone_number: String(viewer.user_metadata?.phone_number || ""),
           country: "KEN",
-          is_verified_seller: false,
-          seller_rating: 0,
-          total_reviews_count: 0,
-          completed_sales_count: 0,
-          available_balance: 0,
-          escrow_balance: 0,
-          is_suspended: false,
         };
         await client
           .from("profiles")
           .upsert(newProfile, { onConflict: "id", ignoreDuplicates: true });
         seller = {
           ...newProfile,
+          is_verified_seller: false,
+          seller_rating: 0,
+          total_reviews_count: 0,
+          completed_sales_count: 0,
           role: "seller",
           avatar_url: null,
           bio: null,
@@ -249,7 +246,7 @@ export default async function SellerStorefrontPage({
     : "2026";
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 w-full space-y-8">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 pb-24 md:pb-12 w-full space-y-8">
       {/* Top Breadcrumb */}
       <div className="flex items-center justify-between pb-3 border-b border-sx-border">
         <Link

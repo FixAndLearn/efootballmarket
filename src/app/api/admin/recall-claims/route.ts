@@ -32,11 +32,11 @@ export async function GET() {
 
     const { data: profile } = await client
       .from("profiles")
-      .select("role")
+      .select("role, is_suspended")
       .eq("id", user.id)
       .maybeSingle();
 
-    if (!isUserAdmin(user.email, profile?.role)) {
+    if (!isUserAdmin(user.email, profile?.role, profile?.is_suspended)) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
@@ -92,11 +92,11 @@ export async function PATCH(req: NextRequest) {
 
     const { data: profile } = await client
       .from("profiles")
-      .select("role")
+      .select("role, is_suspended")
       .eq("id", user.id)
       .maybeSingle();
 
-    if (!isUserAdmin(user.email, profile?.role)) {
+    if (!isUserAdmin(user.email, profile?.role, profile?.is_suspended)) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 

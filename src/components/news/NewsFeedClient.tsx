@@ -43,7 +43,7 @@ export function NewsFeedClient({
   const [activeCategory, setActiveCategory] = useState<string>(initialCategory);
   const [searchQuery, setSearchQuery] = useState("");
 
-  const isAdmin = isUserAdmin(user?.email, profile?.role);
+  const isAdmin = isUserAdmin(user?.email, profile?.role, profile?.is_suspended);
 
   const counts = useMemo(() => {
     return {

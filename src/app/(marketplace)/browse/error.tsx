@@ -48,7 +48,7 @@ export default function BrowseError({
       </div>
 
       {/* Wanted Board Fallback */}
-      <div className="p-5 rounded-2xl bg-pitch-card/80 border border-pitch-border text-left flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-xl">
+      <div className="p-5 rounded-2xl bg-sx-subtle border border-sx-border text-left flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-card">
         <div>
           <div className="flex items-center gap-1.5 text-xs font-bold text-sx-amber-text mb-1">
             <Sparkles className="w-3.5 h-3.5 text-sx-amber-text" />

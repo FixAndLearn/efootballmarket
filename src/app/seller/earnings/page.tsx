@@ -45,7 +45,7 @@ export default async function SellerEarningsPage() {
   const completedSales = profile?.completed_sales_count || 0;
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 w-full space-y-8">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 pb-24 md:pb-12 w-full space-y-8">
       <div>
         <Link
           href="/dashboard/seller"
@@ -155,7 +155,7 @@ export default async function SellerEarningsPage() {
         </h2>
 
         {withdrawals && withdrawals.length > 0 ? (
-          <div className="divide-y divide-pitch-border/60">
+          <div className="divide-y divide-sx-border">
             {withdrawals.map((w: any) => {
               const isPending = w.status === "pending" || w.status === "processing";
               const isProcessing = w.status === "processing";

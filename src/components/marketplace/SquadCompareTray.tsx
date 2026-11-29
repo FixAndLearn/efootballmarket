@@ -38,7 +38,7 @@ export function SquadCompareTray() {
           onClick={() => setMinimized(false)}
           className="h-11 px-4 rounded-full bg-sx-contrast text-sx-contrast-fg shadow-xl border border-sx-border-strong inline-flex items-center gap-2 text-xs font-bold cursor-pointer"
         >
-          <Scale className="w-4 h-4 text-emerald-400" />
+          <Scale className="w-4 h-4 text-emerald-500" />
           <span>
             Compare ({count}/{MAX_COMPARE_SQUADS})
           </span>

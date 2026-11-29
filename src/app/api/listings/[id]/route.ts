@@ -47,7 +47,7 @@ const listingUpdateSchema = z.object({
   highest_division: z.coerce.number().transform((val) => Math.min(10, Math.max(1, val || 10))).optional(),
   konami_id_status: z.enum(["linked_changeable", "unlinked", "linked_immutable"]).optional(),
   linked_email_status: z.enum(["transferable_full_access", "buyer_email_bindable"]).optional(),
-  status: z.enum(["draft", "pending_review", "published", "sold", "archived"]).optional(),
+  status: z.enum(["draft", "published", "archived"]).optional(),
   allows_swap: z.boolean().optional(),
   swap_preferences: z
     .string()
@@ -103,13 +103,21 @@ export async function PATCH(
     const adminSupabase = createAdminClient();
     const primaryClient = hasServiceRoleKey() ? adminSupabase : supabase;
 
-    // Check if user is admin
+    // Check if user is admin and whether account is suspended
     const { data: profile } = await primaryClient
       .from("profiles")
-      .select("role")
+      .select("role, is_suspended")
       .eq("id", user.id)
       .single();
-    const isAdmin = isUserAdmin(user.email, profile?.role);
+
+    if (profile?.is_suspended) {
+      return NextResponse.json(
+        { error: "Forbidden: Suspended accounts cannot modify listings." },
+        { status: 403 }
+      );
+    }
+
+    const isAdmin = isUserAdmin(user.email, profile?.role, profile?.is_suspended);
 
     const { image_urls, ...listingData } = parsed.data;
     const service = new ListingService(primaryClient);
@@ -160,10 +168,18 @@ export async function DELETE(
 
     const { data: profile } = await primaryClient
       .from("profiles")
-      .select("role")
+      .select("role, is_suspended")
       .eq("id", user.id)
       .single();
-    const isAdmin = isUserAdmin(user.email, profile?.role);
+
+    if (profile?.is_suspended) {
+      return NextResponse.json(
+        { error: "Forbidden: Suspended accounts cannot delete listings." },
+        { status: 403 }
+      );
+    }
+
+    const isAdmin = isUserAdmin(user.email, profile?.role, profile?.is_suspended);
 
     const service = new ListingService(primaryClient);
     await service.deleteListing(params.id, user.id, isAdmin);

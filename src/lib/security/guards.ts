@@ -139,7 +139,7 @@ export async function verifyAdminOrSecret(req: NextRequest): Promise<{
     return { authorized: false };
   }
 
-  if (isUserAdmin(user.email, profile?.role)) {
+  if (isUserAdmin(user.email, profile?.role, profile?.is_suspended)) {
     return { authorized: true, userId: user.id, email: user.email };
   }
 

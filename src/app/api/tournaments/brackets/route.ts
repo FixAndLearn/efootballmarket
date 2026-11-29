@@ -57,7 +57,7 @@ export async function POST(req: NextRequest) {
     }
 
     // Strictly verify from server-authenticated session (never client body)
-    const isAdmin = isUserAdmin(user.email, callerProfile?.role);
+    const isAdmin = isUserAdmin(user.email, callerProfile?.role, callerProfile?.is_suspended);
     const isModerator = tourney.created_by === user.id;
 
     if (!isAdmin && !isModerator) {

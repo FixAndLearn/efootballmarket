@@ -108,8 +108,8 @@ export default function AdminRecallClaimsPage() {
       {message && <div role="status" className="p-3 rounded-lg border border-sx-green-border bg-sx-green-tint text-sx-green-text text-sm">{message}</div>}
 
       <div className="flex items-center gap-2 border-b border-sx-border pb-3">
-        <button type="button" onClick={() => setFilter("open")} className={`px-3 py-1.5 rounded-lg text-sm font-semibold ${filter === "open" ? "bg-sx-ink text-white" : "text-sx-muted hover:bg-sx-stone"}`}>Unresolved</button>
-        <button type="button" onClick={() => setFilter("all")} className={`px-3 py-1.5 rounded-lg text-sm font-semibold ${filter === "all" ? "bg-sx-ink text-white" : "text-sx-muted hover:bg-sx-stone"}`}>All claims</button>
+        <button type="button" onClick={() => setFilter("open")} className={`px-3 py-1.5 rounded-lg text-sm font-semibold ${filter === "open" ? "bg-sx-contrast text-sx-contrast-fg" : "text-sx-muted hover:bg-sx-stone"}`}>Unresolved</button>
+        <button type="button" onClick={() => setFilter("all")} className={`px-3 py-1.5 rounded-lg text-sm font-semibold ${filter === "all" ? "bg-sx-contrast text-sx-contrast-fg" : "text-sx-muted hover:bg-sx-stone"}`}>All claims</button>
       </div>
 
       {loading ? <p className="text-sm text-sx-muted py-8 text-center">Loading claim queue…</p> : visibleClaims.length === 0 ? (

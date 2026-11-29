@@ -32,7 +32,7 @@ import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { MessageService } from "@/services/messageService";
 import { OrderService } from "@/services/orderService";
-import { isSuperAdminEmail } from "@/lib/security/adminAuth";
+import { isUserAdmin } from "@/lib/security/adminAuth";
 import { OrderStatus } from "@/types/database";
 
 export const dynamic = "force-dynamic";
@@ -152,7 +152,17 @@ export default async function OrderDetailPage({ params }: OrderPageProps) {
     notFound();
   }
 
-  const isAdmin = isSuperAdminEmail(user.email);
+  const { data: viewerProfile } = await primaryClient
+    .from("profiles")
+    .select("role, is_suspended")
+    .eq("id", user.id)
+    .maybeSingle();
+
+  const isAdmin = isUserAdmin(
+    user.email,
+    viewerProfile?.role,
+    viewerProfile?.is_suspended
+  );
   if (order.buyer_id !== user.id && order.seller_id !== user.id && !isAdmin) {
     redirect("/dashboard/buyer");
   }
@@ -281,7 +291,7 @@ export default async function OrderDetailPage({ params }: OrderPageProps) {
   ];
 
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 w-full space-y-6">
+    <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 pb-24 md:pb-12 w-full space-y-6">
       {/* Top Header + Clean Page Switcher */}
       <div className="space-y-4 pb-4 border-b border-sx-border">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">

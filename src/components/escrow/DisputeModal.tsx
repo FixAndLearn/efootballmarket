@@ -183,7 +183,7 @@ export function DisputeModal({
               type="file"
               accept="image/*"
               onChange={handleFileChange}
-              className="w-full text-xs text-sx-muted file:mr-2 file:py-1 file:px-2.5 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-sx-stone file:text-sx-ink-soft hover:file:bg-slate-700"
+              className="w-full text-xs text-sx-muted file:mr-2 file:py-1 file:px-2.5 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-sx-stone file:text-sx-ink-soft hover:file:bg-sx-elevated hover:file:text-sx-ink"
             />
             {previewUrl && (
               <div className="relative w-24 aspect-[4/3] rounded-lg overflow-hidden border border-pitch-border mt-2">

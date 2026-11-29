@@ -316,7 +316,7 @@ export function DisputeEvidenceLocker({ order, currentUserId }: DisputeEvidenceL
               type="file"
               accept="image/*"
               onChange={handleFileSelect}
-              className="w-full text-xs text-sx-muted file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-sx-stone file:text-sx-ink-soft hover:file:bg-slate-700"
+              className="w-full text-xs text-sx-muted file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-sx-stone file:text-sx-ink-soft hover:file:bg-sx-elevated hover:file:text-sx-ink"
             />
           </div>
         </div>

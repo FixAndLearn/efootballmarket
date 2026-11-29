@@ -70,7 +70,7 @@ function getNotificationIcon(type: string) {
       return <Handshake className="w-4 h-4 text-sx-amber-text" />;
     case "new_message":
     case "message":
-      return <MessageSquare className="w-4 h-4 text-sky-400" />;
+      return <MessageSquare className="w-4 h-4 text-sx-info-text" />;
     default:
       return <Sparkles className="w-4 h-4 text-sx-green-text" />;
   }
@@ -294,7 +294,7 @@ export function NotificationBell() {
             </div>
           )}
           {browserPerm === "granted" && (
-            <div className="px-3.5 py-1.5 bg-sx-stone/60 border-b border-pitch-border/50 flex items-center gap-1.5 text-[10px] text-sx-green-text font-semibold">
+            <div className="px-3.5 py-1.5 bg-sx-stone border-b border-sx-border flex items-center gap-1.5 text-[10px] text-sx-green-text font-semibold">
               <Check className="w-3 h-3" />
               <span>Instant phone &amp; browser pop-up alerts enabled</span>
             </div>

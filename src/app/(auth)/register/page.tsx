@@ -17,6 +17,7 @@ import {
 import { OtpCodeInput } from "@/components/auth/OtpCodeInput";
 import { GoogleSignInButton } from "@/components/auth/GoogleSignInButton";
 import { normalizePhoneNumber } from "@/lib/utils/phone";
+import { evaluatePasswordPolicy } from "@/lib/security/passwordPolicy";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useState, useEffect } from "react";
@@ -118,8 +119,9 @@ function RegisterForm() {
 
     const normalizedEmail = email.trim().toLowerCase();
 
-    if (password.length < 8) {
-      setError("Password must be at least 8 characters.");
+    const passwordCheck = evaluatePasswordPolicy(password);
+    if (!passwordCheck.isValid) {
+      setError(passwordCheck.firstError || "Please choose a stronger password.");
       setLoading(false);
       return;
     }
@@ -534,12 +536,15 @@ function RegisterForm() {
             id="register-password"
             type={showPassword ? "text" : "password"}
             autoComplete="new-password"
-            placeholder="Create strong password"
+            placeholder="8+ chars, A-Z, a-z, 0-9, symbol"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             leftIcon={<Lock className="w-4 h-4" />}
             required
           />
+          <p className="text-[11px] text-sx-muted mt-1">
+            Must be 8+ characters with uppercase, lowercase, a number, and a symbol (e.g. @, !, #).
+          </p>
         </div>
 
         <label className="flex items-start gap-2.5 pt-1 cursor-pointer">

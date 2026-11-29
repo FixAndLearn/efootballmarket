@@ -1,4 +1,5 @@
 import { createServerClient } from "@supabase/ssr";
+import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { cookies } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
 
@@ -58,8 +59,9 @@ export async function GET(request: NextRequest) {
       data: { user },
     } = await supabase.auth.getUser();
 
-    if (user) {
-      const { data: existingProfile } = await supabase
+    if (user && hasServiceRoleKey()) {
+      const adminSupabase = createAdminClient();
+      const { data: existingProfile } = await adminSupabase
         .from("profiles")
         .select("id")
         .eq("id", user.id)
@@ -84,7 +86,7 @@ export async function GET(request: NextRequest) {
         const baseUsername =
           rawHandle.length >= 3 ? rawHandle : `trader_${user.id.slice(0, 8)}`;
 
-        await supabase.from("profiles").upsert(
+        await adminSupabase.from("profiles").upsert(
           {
             id: user.id,
             username: baseUsername,
@@ -92,17 +94,18 @@ export async function GET(request: NextRequest) {
             last_name: lastName,
             phone_number: metadata.phone_number || "+254700000000",
             country: "KEN",
-            is_verified_seller: false,
-            available_balance: 0.0,
-            escrow_balance: 0.0,
+            email: user.email || null,
           },
           { onConflict: "id", ignoreDuplicates: true }
         );
 
-        await supabase.from("user_roles").upsert({
-          user_id: user.id,
-          role_id: "buyer",
-        });
+        await adminSupabase.from("user_roles").upsert(
+          {
+            user_id: user.id,
+            role_id: "buyer",
+          },
+          { onConflict: "user_id,role_id", ignoreDuplicates: true }
+        );
       }
     }
   } catch (err) {

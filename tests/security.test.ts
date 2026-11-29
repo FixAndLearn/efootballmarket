@@ -1,0 +1,305 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+
+import { isSuperAdminEmail, isUserAdmin } from "@/lib/security/adminAuth";
+import { detectProhibitedOffPlatformContent } from "@/lib/security/chatFilter";
+import {
+  isValidUuid,
+  maskPhoneNumber,
+  sanitizeTransactionId,
+  timingSafeCompare,
+  verifyImageMagicBytes,
+} from "@/lib/security/guards";
+import { redactAccidentalPii, sanitizePublicUsername } from "@/lib/security/publicSanitizer";
+import { evaluatePasswordPolicy } from "@/lib/security/passwordPolicy";
+import { ListingService } from "@/services/listingService";
+
+const ROOT = process.cwd();
+
+function readRepoFile(relPath: string): string {
+  return fs.readFileSync(path.join(ROOT, relPath), "utf8");
+}
+
+function createMockListingSupabase(existing: { id: string; seller_id: string; status: string }) {
+  let lastUpdatePayload: Record<string, any> | null = null;
+  let activeOrder: { id: string; status: string } | null = null;
+
+  const client: any = {
+    setActiveOrder(order: { id: string; status: string } | null) {
+      activeOrder = order;
+    },
+    getLastUpdatePayload() {
+      return lastUpdatePayload;
+    },
+    from(table: string) {
+      if (table === "listings") {
+        let mode: "select" | "update" = "select";
+        const builder: any = {
+          select() {
+            return builder;
+          },
+          update(payload: Record<string, any>) {
+            mode = "update";
+            lastUpdatePayload = payload;
+            return builder;
+          },
+          eq() {
+            return builder;
+          },
+          is() {
+            return builder;
+          },
+          single() {
+            if (mode === "update") {
+              return Promise.resolve({
+                data: { ...existing, ...lastUpdatePayload },
+                error: null,
+              });
+            }
+            return Promise.resolve({ data: existing, error: null });
+          },
+        };
+        return builder;
+      }
+
+      if (table === "orders") {
+        const builder: any = {
+          select() {
+            return builder;
+          },
+          eq() {
+            return builder;
+          },
+          not() {
+            return builder;
+          },
+          maybeSingle() {
+            return Promise.resolve({ data: activeOrder, error: null });
+          },
+        };
+        return builder;
+      }
+
+      throw new Error(`Unexpected table access in mock: ${table}`);
+    },
+  };
+
+  return client;
+}
+
+test("adminAuth enforces RBAC and revokes access for suspended admins", () => {
+  assert.equal(isSuperAdminEmail("brianokibo@gmail.com"), true);
+  assert.equal(isSuperAdminEmail("other@example.com"), false);
+
+  assert.equal(isUserAdmin("brianokibo@gmail.com", "user", false), true);
+  assert.equal(isUserAdmin("brianokibo@gmail.com", "super_admin", true), false);
+  assert.equal(isUserAdmin("mod@example.com", "admin", false), true);
+  assert.equal(isUserAdmin("mod@example.com", "admin", true), false);
+  assert.equal(isUserAdmin("buyer@example.com", "user", false), false);
+  assert.equal(isUserAdmin(undefined, undefined, false), false);
+});
+
+test("security guards validate UUIDs, magic bytes, phone masking, and secret equality", () => {
+  assert.equal(isValidUuid("550e8400-e29b-41d4-a716-446655440000"), true);
+  assert.equal(isValidUuid("not-a-uuid"), false);
+  assert.equal(sanitizeTransactionId("ws_CO_12345-abc;drop table"), "ws_CO_12345-abcdroptable");
+
+  assert.equal(maskPhoneNumber("254712345678"), "254712***678");
+  assert.equal(maskPhoneNumber("123"), "***");
+
+  assert.equal(timingSafeCompare("secret-token", "secret-token"), true);
+  assert.equal(timingSafeCompare("secret-token", "secret-tokeN"), false);
+  assert.equal(timingSafeCompare("short", "longer"), false);
+
+  const pngHeader = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+  assert.deepEqual(verifyImageMagicBytes(pngHeader), {
+    valid: true,
+    detectedExt: "png",
+    detectedMime: "image/png",
+  });
+
+  const fakeSvg = Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'></svg>");
+  assert.equal(verifyImageMagicBytes(fakeSvg).valid, false);
+});
+
+test("publicSanitizer and chatFilter redact leaked contact PII and off-platform lures", () => {
+  assert.equal(sanitizePublicUsername("okibo@gmail.com"), "okibo");
+  assert.equal(redactAccidentalPii("Call 0712345678 or mail foo@bar.com").includes("0712345678"), false);
+  assert.equal(redactAccidentalPii("Call 0712345678 or mail foo@bar.com").includes("foo@bar.com"), false);
+
+  assert.equal(detectProhibitedOffPlatformContent("DM me on WhatsApp 0712345678").isBlocked, true);
+  assert.equal(detectProhibitedOffPlatformContent("Clean squad with Vieira and Gullit").isBlocked, false);
+});
+
+test("passwordPolicy matches Supabase Auth complexity configuration", () => {
+  assert.equal(evaluatePasswordPolicy("short1!A").isValid, true);
+  assert.equal(evaluatePasswordPolicy("Ab1!").isValid, false);
+  assert.equal(evaluatePasswordPolicy("lowercase1!").hasUppercase, false);
+  assert.equal(evaluatePasswordPolicy("UPPERCASE1!").hasLowercase, false);
+  assert.equal(evaluatePasswordPolicy("NoNumber!").hasNumber, false);
+  assert.equal(evaluatePasswordPolicy("NoSymbol123").hasSymbol, false);
+});
+
+test("ListingService.updateListing blocks seller status tampering and strips restricted fields", async () => {
+  const sellerId = "11111111-1111-4111-8111-111111111111";
+  const listingId = "22222222-2222-4222-8222-222222222222";
+
+  // 1. Seller cannot self-publish a pending_review listing
+  const pendingMock = createMockListingSupabase({
+    id: listingId,
+    seller_id: sellerId,
+    status: "pending_review",
+  });
+  const pendingService = new ListingService(pendingMock);
+  await assert.rejects(
+    () => pendingService.updateListing(listingId, sellerId, { status: "published" }, undefined, false),
+    /Pending review listings cannot be self-published/i
+  );
+
+  // 2. Seller cannot mark a published listing as sold or in_escrow
+  const publishedMock = createMockListingSupabase({
+    id: listingId,
+    seller_id: sellerId,
+    status: "published",
+  });
+  const publishedService = new ListingService(publishedMock);
+  await assert.rejects(
+    () => publishedService.updateListing(listingId, sellerId, { status: "sold" }, undefined, false),
+    /cannot be manually set to sold or in_escrow/i
+  );
+
+  // 3. Seller payload cannot spoof verification_status, is_featured, or seller_id
+  await publishedService.updateListing(
+    listingId,
+    sellerId,
+    {
+      title: "Updated Squad",
+      is_featured: true,
+      verification_status: "verified",
+      seller_id: "99999999-9999-4999-8999-999999999999",
+    } as any,
+    undefined,
+    false
+  );
+  const sentPayload = publishedMock.getLastUpdatePayload();
+  assert.ok(sentPayload);
+  assert.equal(sentPayload.title, "Updated Squad");
+  assert.equal("is_featured" in sentPayload, false);
+  assert.equal("verification_status" in sentPayload, false);
+  assert.equal("seller_id" in sentPayload, false);
+
+  // 4. Admin can reinstate pending_review -> published
+  await pendingService.updateListing(listingId, "admin-id", { status: "published" }, undefined, true);
+  assert.equal(pendingMock.getLastUpdatePayload()?.status, "published");
+});
+
+test("Regression guards for profile upsert bug, scammer check constraint, and user_roles sync", () => {
+  const profilePage = readRepoFile("src/app/profile/page.tsx");
+  assert.equal(profilePage.includes('.from("profiles").upsert('), false);
+  assert.equal(profilePage.includes('.from("profiles")\n        .update('), true);
+
+  const scammersRoute = readRepoFile("src/app/api/admin/scammers/route.ts");
+  assert.equal(scammersRoute.includes('nextStatus = action === "verify" ? "verified" : "dismissed"'), true);
+  assert.equal(scammersRoute.includes('verified_status: "rejected"'), false);
+
+  const scammerTab = readRepoFile("src/components/admin/AdminScammerTab.tsx");
+  assert.equal(scammerTab.includes('id: "dismissed"'), true);
+
+  const adminUsersRoute = readRepoFile("src/app/api/admin/users/route.ts");
+  assert.equal(adminUsersRoute.includes('.from("user_roles")'), true);
+  assert.equal(adminUsersRoute.includes("admin_suspend_user_atomic"), true);
+
+  const emailAlert = readRepoFile("src/lib/notifications/emailAlert.ts");
+  assert.equal(emailAlert.includes("8-digit"), true);
+  assert.equal(emailAlert.includes("60 minutes"), true);
+  assert.equal(emailAlert.includes("6-digit"), false);
+
+  const offersRoute = readRepoFile("src/app/api/offers/route.ts");
+  assert.equal(offersRoute.includes("MEMORY_OFFERS"), false);
+
+  const wantedRoute = readRepoFile("src/app/api/wanted/route.ts");
+  assert.equal(wantedRoute.includes("memoryRequests"), false);
+});
+
+test("Every isUserAdmin call passes is_suspended and SEO 404 guards remain intact", () => {
+  const rootLoadingExists = fs.existsSync(path.join(ROOT, "src/app/loading.tsx"));
+  assert.equal(rootLoadingExists, false);
+
+  for (const rel of [
+    "src/app/(marketplace)/listings/[id]/page.tsx",
+    "src/app/(marketplace)/news/[slug]/page.tsx",
+    "src/app/(marketplace)/orders/[id]/page.tsx",
+    "src/app/(marketplace)/u/[username]/page.tsx",
+  ]) {
+    const src = readRepoFile(rel);
+    assert.equal(src.includes('startsWith("NEXT_")') || src.includes('startsWith?.("NEXT_")'), true, rel);
+    assert.equal(src.includes("notFound()"), true, rel);
+  }
+
+  for (const rel of [
+    "src/app/api/admin/recall-claims/route.ts",
+    "src/app/api/listings/[id]/route.ts",
+    "src/app/api/listings/availability/route.ts",
+    "src/app/api/news/route.ts",
+    "src/app/api/news/[id]/route.ts",
+    "src/app/api/offers/route.ts",
+    "src/app/api/tournaments/route.ts",
+    "src/app/api/tournaments/brackets/route.ts",
+    "src/app/api/tournaments/matches/route.ts",
+    "src/lib/security/guards.ts",
+  ]) {
+    const src = readRepoFile(rel);
+    assert.equal(src.includes("is_suspended"), true, `${rel} must check is_suspended`);
+  }
+
+  const migrationSql = readRepoFile("supabase/migrations/20261129_security_and_integrity_hardening.sql");
+  assert.equal(
+    migrationSql.includes("REVOKE INSERT, DELETE, TRUNCATE, REFERENCES, TRIGGER, MAINTAIN ON public.profiles FROM anon, authenticated;"),
+    true
+  );
+  assert.equal(migrationSql.includes("REVOKE UPDATE ON public.profiles FROM anon;"), true);
+  assert.equal(migrationSql.includes("ALTER EXTENSION"), false);
+});
+
+test("Site-wide visual, asset, and UX regression guards hold", () => {
+  const walkTs = (dir: string): string[] => {
+    const out: string[] = [];
+    for (const entry of fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true })) {
+      const rel = path.join(dir, entry.name);
+      if (entry.isDirectory()) out.push(...walkTs(rel));
+      else if (/\.(ts|tsx)$/.test(entry.name)) out.push(rel);
+    }
+    return out;
+  };
+
+  for (const rel of walkTs("src")) {
+    const src = readRepoFile(rel);
+    assert.equal(
+      /\bshadow-sx-(elevated|card)\b/.test(src),
+      false,
+      `${rel} must not reference undefined Tailwind shadow-sx-* tokens`
+    );
+    assert.equal(
+      src.includes("bg-sx-ink text-white"),
+      false,
+      `${rel} must use bg-sx-contrast text-sx-contrast-fg instead of bg-sx-ink text-white`
+    );
+    for (const m of Array.from(src.matchAll(/["'](\/images\/[^"']+\.(?:jpg|jpeg|png|webp|svg|gif))["']/g))) {
+      const assetPath = path.join(ROOT, "public", m[1].replace(/^\//, ""));
+      assert.equal(
+        fs.existsSync(assetPath),
+        true,
+        `${rel} references missing public asset ${m[1]}`
+      );
+    }
+  }
+
+  assert.equal(readRepoFile("src/components/layout/Header.tsx").includes("isUserAdmin"), true);
+  assert.equal(readRepoFile("src/app/(marketplace)/orders/[id]/page.tsx").includes("isUserAdmin"), true);
+  assert.equal(readRepoFile("src/app/(marketplace)/orders/[id]/chat/page.tsx").includes("isUserAdmin"), true);
+  assert.equal(readRepoFile("src/app/(marketplace)/pay/[id]/page.tsx").includes('listing.status !== "published"'), true);
+  assert.equal(readRepoFile("src/app/(marketplace)/news/[slug]/page.tsx").includes("safelyDecodeSlug"), true);
+});
+

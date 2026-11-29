@@ -141,9 +141,19 @@ function NotificationsContent() {
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
   const [activeTab, setActiveTab] = useState<"all" | "unread" | "messages" | "escrow" | "orders">("all");
   const [actionLoading, setActionLoading] = useState(false);
   const [readingNotification, setReadingNotification] = useState<Notification | null>(null);
+
+  useEffect(() => {
+    if (!readingNotification) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setReadingNotification(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [readingNotification]);
 
   const markNotificationRead = useCallback((id: string) => {
     setNotifications((prev) =>
@@ -164,24 +174,38 @@ function NotificationsContent() {
     }
 
     if (item.action_url) {
-      let dest = item.action_url;
+      let dest = item.action_url.trim();
       if (dest.startsWith("/seller/orders/")) {
         dest = dest.replace("/seller/orders/", "/orders/");
       } else if (dest === "/seller/orders" || dest === "/seller") {
         dest = "/dashboard/seller";
       }
-      router.push(dest);
-    } else {
-      setReadingNotification(item);
+      if (dest.startsWith("/") && !dest.startsWith("//")) {
+        router.push(dest);
+        return;
+      }
     }
+    setReadingNotification(item);
   }, [markNotificationRead, router]);
 
   const fetchNotifications = useCallback(async () => {
+    if (authLoading) return;
+    if (!isAuthenticated) {
+      setNotifications([]);
+      setUnreadCount(0);
+      setLoadError("");
+      setLoading(false);
+      return;
+    }
+
     setLoading(true);
+    setLoadError("");
     try {
       const res = await fetch("/api/notifications");
-      if (!res.ok) return;
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || "Could not load notifications.");
+      }
       if (data.notifications) {
         setNotifications(data.notifications);
         setUnreadCount(data.unreadCount || 0);
@@ -194,12 +218,12 @@ function NotificationsContent() {
           }
         }
       }
-    } catch (err) {
-      console.warn("Failed to load notifications:", err);
+    } catch (err: any) {
+      setLoadError(err?.message || "Failed to load notifications.");
     } finally {
       setLoading(false);
     }
-  }, [targetId, handleOpenNotification]);
+  }, [authLoading, isAuthenticated, targetId, handleOpenNotification]);
 
   useEffect(() => {
     fetchNotifications();
@@ -263,13 +287,13 @@ function NotificationsContent() {
   });
 
   return (
-    <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-10 w-full space-y-8">
+    <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-10 pb-24 md:pb-12 w-full space-y-8">
       {/* Header Banner */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-pitch-border/60 pb-6">
         <div>
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-brand-500/10 border border-brand-500/30 text-sx-green-text text-xs font-semibold mb-2">
+          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-sx-green-tint border border-sx-green-border text-sx-green-text text-xs font-semibold mb-2">
             <Bell className="w-3.5 h-3.5" />
-            <span>Activity & Escrow Alerts</span>
+            <span>Activity &amp; Escrow Alerts</span>
           </div>
           <h1 className="text-3xl font-bold text-sx-ink font-display">Notifications Center</h1>
           <p className="text-sm text-sx-muted mt-1">
@@ -423,10 +447,19 @@ function NotificationsContent() {
       </div>
 
       {/* Notifications List */}
-      {loading ? (
+      {loading || authLoading ? (
         <div className="py-20 flex flex-col items-center justify-center space-y-3">
           <Loader2 className="w-8 h-8 text-sx-green-text animate-spin" />
           <p className="text-xs text-sx-muted">Loading your notification activity...</p>
+        </div>
+      ) : !isAuthenticated ? null : loadError ? (
+        <div className="rounded-2xl bg-sx-red-tint border border-sx-red-border p-6 text-center space-y-3">
+          <AlertCircle className="w-7 h-7 text-sx-red-text mx-auto" />
+          <p className="text-sm font-bold text-sx-ink">{loadError}</p>
+          <Button variant="secondary" size="sm" onClick={fetchNotifications}>
+            <RefreshCw className="w-3.5 h-3.5 mr-1.5" />
+            Retry
+          </Button>
         </div>
       ) : filteredNotifications.length > 0 ? (
         <div className="space-y-3">
@@ -439,8 +472,8 @@ function NotificationsContent() {
                 onClick={() => handleOpenNotification(item)}
                 className={`p-4 sm:p-5 rounded-2xl border transition duration-200 cursor-pointer flex flex-col sm:flex-row items-start justify-between gap-4 ${
                   !item.is_read
-                    ? "bg-pitch-surface border-sx-amber-border shadow-lg shadow-amber-950/20 hover:border-amber-400/80"
-                    : "bg-pitch-surface/60 border-pitch-border/80 hover:bg-pitch-surface hover:border-sx-border-strong"
+                    ? "bg-pitch-surface border-sx-amber-border shadow-raised hover:border-amber-400"
+                    : "bg-pitch-surface border-pitch-border hover:border-sx-border-strong"
                 }`}
               >
                 <div className="flex items-start gap-4 min-w-0">
@@ -538,8 +571,16 @@ function NotificationsContent() {
 
       {/* FULL NOTIFICATION READER MODAL */}
       {readingNotification && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in">
-          <div className="bg-pitch-surface border border-pitch-border rounded-3xl max-w-lg w-full p-6 sm:p-7 shadow-2xl space-y-5 animate-in zoom-in-95">
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setReadingNotification(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-pitch-surface border border-pitch-border rounded-3xl max-w-lg w-full p-6 sm:p-7 shadow-2xl space-y-5 animate-in zoom-in-95"
+          >
             {/* Modal Header */}
             <div className="flex items-start justify-between gap-4 border-b border-pitch-border/60 pb-4">
               <div className="flex items-center gap-3">

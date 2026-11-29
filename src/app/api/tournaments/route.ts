@@ -18,17 +18,19 @@ export async function GET() {
     } = await supabase.auth.getUser();
 
     let viewerRole: string | null = null;
+    let viewerSuspended = false;
     if (viewer) {
       const client = hasServiceRoleKey() ? createAdminClient() : supabase;
       const { data: prof } = await client
         .from("profiles")
-        .select("role")
+        .select("role, is_suspended")
         .eq("id", viewer.id)
         .maybeSingle();
       viewerRole = prof?.role || null;
+      viewerSuspended = Boolean(prof?.is_suspended);
     }
 
-    const viewerIsAdmin = isUserAdmin(viewer?.email, viewerRole);
+    const viewerIsAdmin = isUserAdmin(viewer?.email, viewerRole, viewerSuspended);
     const tournaments = await TournamentService.getAllTournaments();
 
     // Mask participant phone numbers on public responses unless viewer is host or admin
@@ -264,7 +266,7 @@ export async function DELETE(req: NextRequest) {
     const isAuthorized =
       !prof?.is_suspended &&
       (isSuperAdminEmail(user.email) ||
-        isUserAdmin(user.email, prof?.role) ||
+        isUserAdmin(user.email, prof?.role, prof?.is_suspended) ||
         tourney.created_by === user.id);
 
     if (!isAuthorized) {

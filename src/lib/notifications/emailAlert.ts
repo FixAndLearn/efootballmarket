@@ -1,7 +1,7 @@
 import { sendTransactionalEmail } from "@/lib/resend";
 
 /**
- * Dispatches a 6-digit OTP verification code email with responsive dark-mode styling.
+ * Dispatches an 8-digit OTP verification code email with responsive dark-mode styling.
  */
 export async function sendOtpVerificationEmail(params: {
   email: string;
@@ -9,10 +9,10 @@ export async function sendOtpVerificationEmail(params: {
   purpose?: "signup" | "login";
 }) {
   const isSignup = params.purpose === "signup";
-  const title = isSignup ? "Verify Your eFootball Market Account" : "Your 6-Digit Sign-In Code";
+  const title = isSignup ? "Verify Your eFootball Market Account" : "Your 8-Digit Sign-In Code";
   const intro = isSignup
-    ? "Welcome to eFootball Market. Please use the following 6-digit code to complete your registration:"
-    : "Use this 6-digit code to securely sign in to your eFootball Market escrow dashboard:";
+    ? "Welcome to eFootball Market. Please use the following 8-digit code to complete your registration:"
+    : "Use this 8-digit code to securely sign in to your eFootball Market escrow dashboard:";
 
   const html = `
     <!DOCTYPE html>
@@ -49,7 +49,7 @@ export async function sendOtpVerificationEmail(params: {
                     </div>
 
                     <p style="margin: 16px 0 0; font-size: 13px; color: #64748b; line-height: 1.5;">
-                      This code is valid for <strong>10 minutes</strong>. Never share this code with anyone. eFootball Market staff will never request your code.
+                      This code is valid for <strong>60 minutes</strong>. Never share this code with anyone. eFootball Market staff will never request your code.
                     </p>
                   </td>
                 </tr>
@@ -74,7 +74,7 @@ export async function sendOtpVerificationEmail(params: {
     to: params.email,
     subject: `${params.code} is your eFootball Market verification code`,
     html,
-    text: `Your eFootball Market verification code is: ${params.code}. Valid for 10 minutes.`,
+    text: `Your eFootball Market verification code is: ${params.code}. Valid for 60 minutes.`,
     idempotencyKey: `otp-${params.email}-${Date.now()}`,
   });
 }

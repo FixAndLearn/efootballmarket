@@ -57,13 +57,24 @@ export async function POST(req: NextRequest) {
 
     const client = hasServiceRoleKey() ? createAdminClient() : supabase;
 
-    const { data: existing } = await client
+    const { data: existing, error: fetchError } = await client
       .from("profiles")
       .select("id, username, phone_number, first_name")
       .eq("id", user.id)
       .maybeSingle();
 
+    if (fetchError) {
+      throw fetchError;
+    }
+
     if (!existing) {
+      if (!hasServiceRoleKey()) {
+        return NextResponse.json(
+          { error: "Profile initialization requires server service role configuration." },
+          { status: 503 }
+        );
+      }
+
       // Check if baseUsername is already taken by another user
       let finalUsername = baseUsername;
       const { data: taken } = await client
@@ -78,7 +89,7 @@ export async function POST(req: NextRequest) {
         finalUsername = `${baseUsername.slice(0, 19)}_${user.id.slice(0, 4)}`;
       }
 
-      await client.from("profiles").upsert(
+      const { error: upsertErr } = await client.from("profiles").upsert(
         {
           id: user.id,
           username: finalUsername,
@@ -86,17 +97,22 @@ export async function POST(req: NextRequest) {
           last_name: lastName,
           phone_number: phoneNumber,
           country: "KEN",
-          is_verified_seller: false,
-          available_balance: 0.0,
-          escrow_balance: 0.0,
+          email: user.email || null,
         },
         { onConflict: "id", ignoreDuplicates: true }
       );
 
-      await client.from("user_roles").upsert(
+      if (upsertErr) {
+        throw upsertErr;
+      }
+
+      const { error: roleErr } = await client.from("user_roles").upsert(
         { user_id: user.id, role_id: "buyer" },
         { onConflict: "user_id,role_id", ignoreDuplicates: true }
       );
+      if (roleErr) {
+        console.warn("sync-profile user_roles notice:", roleErr.message);
+      }
     } else {
       // Only enrich placeholder fields — never touch balances, role, or verification status
       const patch: Record<string, any> = {};
@@ -112,13 +128,22 @@ export async function POST(req: NextRequest) {
         if (lastName) patch.last_name = lastName;
       }
       if (Object.keys(patch).length > 0) {
-        await client.from("profiles").update(patch).eq("id", user.id);
+        const { error: patchErr } = await client
+          .from("profiles")
+          .update(patch)
+          .eq("id", user.id);
+        if (patchErr) {
+          throw patchErr;
+        }
       }
     }
 
     return NextResponse.json({ success: true });
   } catch (err: any) {
-    console.warn("Profile sync notice:", err?.message);
-    return NextResponse.json({ success: false }, { status: 200 });
+    console.warn("Profile sync error:", err?.message);
+    return NextResponse.json(
+      { success: false, error: err?.message || "Could not synchronize profile." },
+      { status: 500 }
+    );
   }
 }

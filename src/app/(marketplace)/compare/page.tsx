@@ -1,13 +1,15 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import {
+  AlertCircle,
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
   Plus,
+  RefreshCw,
   Scale,
   ShieldCheck,
   Sparkles,
@@ -36,24 +38,28 @@ export default function CompareSquadsPage() {
   const { items, remove, clear } = useCompareSquads();
   const [catalog, setCatalog] = useState<Listing[]>([]);
   const [loadingCatalog, setLoadingCatalog] = useState(true);
+  const [catalogError, setCatalogError] = useState("");
+
+  const loadCatalog = useCallback(async () => {
+    setLoadingCatalog(true);
+    setCatalogError("");
+    try {
+      const res = await fetch("/api/listings?limit=20&sortBy=newest");
+      if (!res.ok) {
+        throw new Error("Could not load live squad catalog.");
+      }
+      const data = await res.json();
+      setCatalog(Array.isArray(data?.listings) ? data.listings : []);
+    } catch (err: any) {
+      setCatalogError(err?.message || "Could not load live squad catalog.");
+    } finally {
+      setLoadingCatalog(false);
+    }
+  }, []);
 
   useEffect(() => {
-    let mounted = true;
-    fetch("/api/listings?limit=20&sortBy=newest")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (mounted && Array.isArray(data?.listings)) {
-          setCatalog(data.listings);
-        }
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (mounted) setLoadingCatalog(false);
-      });
-    return () => {
-      mounted = false;
-    };
-  }, []);
+    void loadCatalog();
+  }, [loadCatalog]);
 
   const unselectedCatalog = useMemo(() => {
     const selectedIds = new Set(items.map((i) => i.id));
@@ -434,6 +440,17 @@ export default function CompareSquadsPage() {
               {Array.from({ length: 4 }).map((_, i) => (
                 <div key={i} className="h-28 rounded-xl bg-sx-stone animate-pulse" />
               ))}
+            </div>
+          ) : catalogError ? (
+            <div className="rounded-xl bg-sx-red-tint border border-sx-red-border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+              <div className="flex items-center gap-2 text-sx-red-text font-semibold">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{catalogError}</span>
+              </div>
+              <Button variant="secondary" size="sm" onClick={() => void loadCatalog()}>
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Retry</span>
+              </Button>
             </div>
           ) : unselectedCatalog.length === 0 ? (
             <p className="text-xs text-sx-muted">No additional live squads available to add right now.</p>

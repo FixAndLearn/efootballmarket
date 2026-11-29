@@ -12,6 +12,10 @@ import { Button } from "@/components/ui/Button";
 import { BuyerDashboardView } from "@/components/dashboard/BuyerDashboardView";
 import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import {
+  PUBLIC_SELLER_PROFILE_SELECT,
+  sanitizeListingForPublic,
+} from "@/lib/security/publicSanitizer";
 import { OrderService } from "@/services/orderService";
 
 export const dynamic = "force-dynamic";
@@ -89,11 +93,18 @@ export default async function BuyerDashboardPage() {
     if (favListingIds.length > 0) {
       const { data: listingsRaw } = await primaryClient
         .from("listings")
-        .select("*, images:listing_images(*), seller:profiles(*)")
+        .select(
+          `*, images:listing_images(*), seller:profiles(${PUBLIC_SELLER_PROFILE_SELECT})`
+        )
         .in("id", favListingIds)
         .is("deleted_at", null);
 
-      const byId = new Map((listingsRaw || []).map((l: any) => [l.id, l]));
+      const byId = new Map(
+        (listingsRaw || []).map((l: any) => [
+          l.id,
+          sanitizeListingForPublic(l),
+        ])
+      );
       savedListings = favListingIds
         .map((id) => byId.get(id))
         .filter(Boolean);
@@ -103,7 +114,7 @@ export default async function BuyerDashboardPage() {
   }
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 w-full space-y-6">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 pb-24 md:pb-12 w-full space-y-6">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-sx-border">
         <div>

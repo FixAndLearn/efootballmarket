@@ -115,8 +115,8 @@ function AdminControlCenterContent() {
   const [rejectModalTarget, setRejectModalTarget] = useState<any | null>(null);
   const [rejectModalReason, setRejectModalReason] = useState("");
 
-  const isSuperAdmin = isSuperAdminEmail(user?.email);
-  const isAdmin = isUserAdmin(user?.email, profile?.role);
+  const isSuperAdmin = !profile?.is_suspended && isSuperAdminEmail(user?.email);
+  const isAdmin = isUserAdmin(user?.email, profile?.role, profile?.is_suspended);
 
   // Auth gate check
   useEffect(() => {
@@ -504,7 +504,7 @@ function AdminControlCenterContent() {
             type="button"
             onClick={loadAdminData}
             disabled={loading}
-            className="inline-flex items-center justify-center px-4 py-2 rounded-xl text-xs font-semibold border border-cyan-500/50 text-cyan-400 hover:bg-cyan-500/10 transition-colors disabled:opacity-50 cursor-pointer shadow-sm"
+            className="inline-flex items-center justify-center px-4 py-2 rounded-xl text-xs font-semibold border border-sx-info-border text-sx-info-text hover:bg-sx-info-tint transition-colors disabled:opacity-50 cursor-pointer shadow-sm"
           >
             <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${loading ? "animate-spin" : ""}`} />
             Refresh Data
@@ -653,7 +653,7 @@ function AdminControlCenterContent() {
         <div className="space-y-6 animate-in fade-in">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-pitch-border/80 pb-4">
             <div>
-              <div className="inline-flex items-center gap-1.5 text-cyan-400 text-xs font-bold uppercase tracking-wider mb-1">
+              <div className="inline-flex items-center gap-1.5 text-sx-info-text text-xs font-bold uppercase tracking-wider mb-1">
                 <Layers className="w-3.5 h-3.5" />
                 <span>Squad Inventory Moderation</span>
               </div>
@@ -1023,7 +1023,7 @@ function AdminControlCenterContent() {
                                 <button
                                   type="button"
                                   onClick={() => handleCopyPhone(seller.phone_number)}
-                                  className="p-1.5 rounded-lg bg-sx-stone hover:bg-slate-700 text-sx-ink-soft text-[11px]"
+                                  className="p-1.5 rounded-lg bg-sx-stone hover:bg-sx-elevated text-sx-ink-soft hover:text-sx-ink text-[11px]"
                                   title="Copy phone"
                                 >
                                   {copiedPhone === seller.phone_number ? (
@@ -1628,7 +1628,7 @@ function AdminControlCenterContent() {
                 <button
                   type="button"
                   onClick={() => setAdminZoomImage(null)}
-                  className="p-1 rounded-lg bg-sx-stone hover:bg-slate-700 text-sx-ink-soft"
+                  className="p-1 rounded-lg bg-sx-stone hover:bg-sx-elevated text-sx-ink-soft hover:text-sx-ink"
                 >
                   <X className="w-4 h-4" />
                 </button>

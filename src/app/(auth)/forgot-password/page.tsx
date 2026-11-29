@@ -128,7 +128,7 @@ function ForgotPasswordForm() {
   };
 
   return (
-    <div className="w-full max-w-md bg-sx-canvas border border-sx-border rounded-2xl p-6 sm:p-8 shadow-sx-elevated space-y-5">
+    <div className="w-full max-w-md bg-sx-canvas border border-sx-border rounded-2xl p-6 sm:p-8 shadow-floating space-y-5">
       <div className="text-center">
         <div className="w-12 h-12 rounded-2xl bg-sx-amber-tint border border-sx-amber-border flex items-center justify-center text-sx-amber-text mx-auto mb-3">
           <KeyRound className="w-6 h-6" />
@@ -192,7 +192,7 @@ function ForgotPasswordForm() {
 
           <div className="space-y-2">
             <label className="text-xs font-semibold text-sx-ink block text-center">
-              Enter Recovery Code
+              Enter 8-Digit Recovery Code
             </label>
             <OtpCodeInput
               value={recoveryCode}

@@ -69,7 +69,7 @@ export async function POST(req: NextRequest) {
 
     const isHostOrAdmin =
       !callerProfile?.is_suspended &&
-      (existingTourney.created_by === user.id || isUserAdmin(user.email, callerProfile?.role));
+      (existingTourney.created_by === user.id || isUserAdmin(user.email, callerProfile?.role, callerProfile?.is_suspended));
 
     if (!isHostOrAdmin) {
       return NextResponse.json(

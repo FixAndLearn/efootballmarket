@@ -3,6 +3,7 @@
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { createClient } from "@/lib/supabase/client";
+import { evaluatePasswordPolicy } from "@/lib/security/passwordPolicy";
 import { normalizePhoneNumber } from "@/lib/utils/phone";
 import { getPublicStorefrontPath } from "@/lib/security/publicSanitizer";
 import {
@@ -36,6 +37,7 @@ function ProfileContent() {
   const [updatingPassword, setUpdatingPassword] = useState(false);
 
   const [userId, setUserId] = useState("");
+  const [hasExistingProfile, setHasExistingProfile] = useState(false);
   const [currentEmail, setCurrentEmail] = useState("");
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
@@ -80,12 +82,14 @@ function ProfileContent() {
         const profile = Array.isArray(rpcRow) ? rpcRow[0] : rpcRow;
 
         if (profile) {
+          setHasExistingProfile(true);
           setFirstName(profile.first_name || "");
           setLastName(profile.last_name || "");
           setUsername(profile.username || "");
           setPhoneNumber(profile.phone_number || "");
           setIsVerifiedSeller(profile.is_verified_seller || false);
         } else {
+          setHasExistingProfile(false);
           const meta = user.user_metadata || {};
           setFirstName(meta.first_name || "");
           setLastName(meta.last_name || "");
@@ -129,22 +133,43 @@ function ProfileContent() {
 
     try {
       const supabase = createClient();
+      const formattedPhone = normPhone.isValid ? normPhone.international : phoneNumber;
 
-      // Deliberately NO `.select()` on this chain: postgrest-js only sends
-      // `Prefer: return=representation` (i.e. RETURNING *) when `.select()` is
-      // chained. Returning the full row would now fail, because an ordinary
-      // session no longer holds SELECT on email/phone_number/balances.
-      const { error: upsertErr } = await supabase.from("profiles").upsert({
-        id: userId,
-        first_name: firstName.trim(),
-        last_name: lastName.trim(),
-        username: cleanUsername,
-        phone_number: normPhone.isValid ? normPhone.international : phoneNumber,
-        country: "KEN",
-      });
+      if (!hasExistingProfile) {
+        const syncRes = await fetch("/api/auth/sync-profile", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            username: cleanUsername,
+            firstName: firstName.trim(),
+            lastName: lastName.trim(),
+            phoneNumber: formattedPhone,
+          }),
+        });
+        if (!syncRes.ok) {
+          const syncBody = await syncRes.json().catch(() => ({}));
+          throw new Error(syncBody.error || "Could not initialize profile.");
+        }
+        setHasExistingProfile(true);
+      }
 
-      if (upsertErr) {
-        throw new Error(upsertErr.message);
+      // Update editable columns directly without `.select()` so postgrest-js
+      // does not request `RETURNING *` on restricted columns. Using `.update()`
+      // also avoids `.upsert()` failing the INSERT RLS check when no INSERT
+      // policy is exposed to authenticated browser sessions.
+      const { error: updateErr } = await supabase
+        .from("profiles")
+        .update({
+          first_name: firstName.trim(),
+          last_name: lastName.trim(),
+          username: cleanUsername,
+          phone_number: formattedPhone,
+          country: "KEN",
+        })
+        .eq("id", userId);
+
+      if (updateErr) {
+        throw new Error(updateErr.message);
       }
 
       setUsername(cleanUsername);
@@ -191,8 +216,9 @@ function ProfileContent() {
 
   const handleUpdatePassword = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (newPassword.length < 8) {
-      setPasswordError("Password must be at least 8 characters long.");
+    const policy = evaluatePasswordPolicy(newPassword);
+    if (!policy.isValid) {
+      setPasswordError(policy.firstError || "Password does not meet complexity requirements.");
       return;
     }
 
@@ -317,7 +343,7 @@ function ProfileContent() {
           onClick={() => setActiveTab("details")}
           className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition whitespace-nowrap shrink-0 ${
             activeTab === "details"
-              ? "bg-sx-canvas text-sx-ink border border-sx-border shadow-sx-card"
+              ? "bg-sx-canvas text-sx-ink border border-sx-border shadow-card"
               : "text-sx-muted hover:text-sx-ink"
           }`}
         >
@@ -330,7 +356,7 @@ function ProfileContent() {
           onClick={() => setActiveTab("email")}
           className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition whitespace-nowrap shrink-0 ${
             activeTab === "email"
-              ? "bg-sx-canvas text-sx-ink border border-sx-border shadow-sx-card"
+              ? "bg-sx-canvas text-sx-ink border border-sx-border shadow-card"
               : "text-sx-muted hover:text-sx-ink"
           }`}
         >
@@ -343,7 +369,7 @@ function ProfileContent() {
           onClick={() => setActiveTab("security")}
           className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition whitespace-nowrap shrink-0 ${
             activeTab === "security"
-              ? "bg-sx-canvas text-sx-ink border border-sx-border shadow-sx-card"
+              ? "bg-sx-canvas text-sx-ink border border-sx-border shadow-card"
               : "text-sx-muted hover:text-sx-ink"
           }`}
         >
@@ -356,7 +382,7 @@ function ProfileContent() {
           onClick={() => setActiveTab("invites")}
           className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition whitespace-nowrap shrink-0 ${
             activeTab === "invites"
-              ? "bg-sx-canvas text-sx-ink border border-sx-border shadow-sx-card"
+              ? "bg-sx-canvas text-sx-ink border border-sx-border shadow-card"
               : "text-sx-muted hover:text-sx-ink"
           }`}
         >
@@ -511,16 +537,21 @@ function ProfileContent() {
           )}
 
           <form onSubmit={handleUpdatePassword} className="space-y-4 max-w-xl">
-            <Input
-              label="New Password"
-              type="password"
-              autoComplete="new-password"
-              placeholder="At least 8 characters"
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              leftIcon={<Lock className="w-4 h-4" />}
-              required
-            />
+            <div>
+              <Input
+                label="New Password"
+                type="password"
+                autoComplete="new-password"
+                placeholder="8+ chars, A-Z, a-z, 0-9, symbol"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                leftIcon={<Lock className="w-4 h-4" />}
+                required
+              />
+              <p className="text-[11px] text-sx-muted mt-1">
+                Requires 8+ characters with uppercase, lowercase, a number, and a symbol (e.g. @, !, #).
+              </p>
+            </div>
 
             <Input
               label="Confirm New Password"

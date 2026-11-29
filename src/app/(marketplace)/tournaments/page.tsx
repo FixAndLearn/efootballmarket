@@ -40,17 +40,19 @@ export default async function TournamentsPage() {
     } = await supabase.auth.getUser();
 
     let viewerRole: string | null = null;
+    let viewerSuspended = false;
     if (viewer) {
       const client = hasServiceRoleKey() ? createAdminClient() : supabase;
       const { data: prof } = await client
         .from("profiles")
-        .select("role")
+        .select("role, is_suspended")
         .eq("id", viewer.id)
         .maybeSingle();
       viewerRole = prof?.role || null;
+      viewerSuspended = Boolean(prof?.is_suspended);
     }
 
-    const viewerIsAdmin = isUserAdmin(viewer?.email, viewerRole);
+    const viewerIsAdmin = isUserAdmin(viewer?.email, viewerRole, viewerSuspended);
     const tournaments = await TournamentService.getAllTournaments();
 
     initialTournaments = tournaments.map((t) => {

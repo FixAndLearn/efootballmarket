@@ -69,7 +69,7 @@ async function CommunityActivitySection() {
         Promise.resolve(
           adminOrUser
             .from("wanted_requests")
-            .select("*")
+            .select("id, title, description, min_overall_rating, target_playstyle, preferred_platform, budget_kes, key_players_wanted, status, created_at")
             .eq("status", "active")
             .order("created_at", { ascending: false })
             .limit(3)
