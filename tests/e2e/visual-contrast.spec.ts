@@ -29,11 +29,18 @@ async function applyThemeBeforeLoad(page: Page, theme: ThemeMode) {
   await page.addInitScript((selectedTheme) => {
     try {
       localStorage.setItem("efm_theme_mode", selectedTheme);
-      document.documentElement.setAttribute("data-theme", selectedTheme);
       localStorage.setItem(
         "efootball_cookie_consent",
-        JSON.stringify({ essential: true, analytics: false, updatedAt: Date.now() })
+        JSON.stringify({
+          necessary: true,
+          analytics: false,
+          advertising: false,
+          timestamp: new Date().toISOString(),
+        })
       );
+      if (document.documentElement) {
+        document.documentElement.setAttribute("data-theme", selectedTheme);
+      }
     } catch {
       // ignore storage errors
     }

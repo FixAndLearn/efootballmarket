@@ -19,11 +19,7 @@ export function CookieConsentBanner() {
 
   useEffect(() => {
     const handleOpen = () => {
-      try {
-        setCanDismiss(Boolean(localStorage.getItem("efootball_cookie_consent")));
-      } catch {
-        setCanDismiss(false);
-      }
+      setCanDismiss(true);
       setIsVisible(true);
     };
     window.addEventListener("efm:open-cookie-banner", handleOpen);
