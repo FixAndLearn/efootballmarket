@@ -220,7 +220,7 @@ test("Interactive upgrades & TOC jump links behave accurately", async ({ page })
   await expect(calcInput).toBeVisible();
   await calcInput.fill("20000");
   await expect(page.getByText("KES 15,600", { exact: true }).first()).toBeVisible();
-  await expect(page.getByText("Capped at KES 500")).toBeVisible();
+  await expect(page.getByText("Capped at KES 500", { exact: true })).toBeVisible();
 
   // 2. Animated WebP + Interactive Steps on /escrow-guarantee
   await page.goto("/escrow-guarantee", { waitUntil: "load" });
@@ -250,9 +250,10 @@ test("Interactive upgrades & TOC jump links behave accurately", async ({ page })
   await expect(footer.getByText("18+ rules, Clean ID & Till 1572931 law")).toBeVisible();
   const termsFooterLink = footer.locator('a[href="/terms"]').first();
   await expect(termsFooterLink).not.toHaveAttribute("target", "_blank");
+  await termsFooterLink.scrollIntoViewIfNeeded();
   await termsFooterLink.click();
   await expect(page).toHaveURL(/\/terms$/);
-  await expect(page.getByRole("heading", { name: "Terms of Service" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Terms of Service", level: 1 })).toBeVisible();
 
   // 5. Red Flag Checklist on /scammer-check
   await page.goto("/scammer-check", { waitUntil: "load" });
