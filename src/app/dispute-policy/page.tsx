@@ -22,8 +22,13 @@ export default function DisputePolicyPage() {
         { value: "Varies", label: "Moderator Review Time" },
         { value: "Manual", label: "M-Pesa Refund Review" },
       ]}
+      sections={[
+        { id: "payment-pause", label: "1. How the Payment Pause Works" },
+        { id: "refund-eligibility", label: "2. Refundable vs Non-Refundable" },
+        { id: "proof-review", label: "3. Helpful Proof & Review Time" },
+      ]}
     >
-      <section className="space-y-3">
+      <section id="payment-pause" className="scroll-mt-24 space-y-3">
         <h2 className="text-lg sm:text-xl font-bold text-sx-ink font-display">
           1. How the Payment Pause Works
         </h2>
@@ -32,7 +37,7 @@ export default function DisputePolicyPage() {
         </p>
       </section>
 
-      <section className="grid grid-cols-1 md:grid-cols-2 gap-5 pt-4">
+      <section id="refund-eligibility" className="scroll-mt-24 grid grid-cols-1 md:grid-cols-2 gap-5 pt-4">
         <div className="p-5 rounded-2xl bg-sx-green-tint/50 border border-sx-green-border space-y-3">
           <div className="flex items-center gap-2 text-sx-green-text font-bold text-sm font-display">
             <CheckCircle2 className="w-4 h-4 shrink-0" />
@@ -62,7 +67,7 @@ export default function DisputePolicyPage() {
         </div>
       </section>
 
-      <section className="space-y-3 pt-6 border-t border-sx-border">
+      <section id="proof-review" className="scroll-mt-24 space-y-3 pt-6 border-t border-sx-border">
         <h2 className="text-lg sm:text-xl font-bold text-sx-ink font-display">
           2. Helpful Proof, Review Timeline &amp; Post-Release Reports
         </h2>

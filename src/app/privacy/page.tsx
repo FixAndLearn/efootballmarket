@@ -22,8 +22,14 @@ export default function PrivacyPage() {
         { value: "Consent v2", label: "Ads Denied by Default" },
         { value: "Kenya DPA", label: "Act No. 24 of 2019" },
       ]}
+      sections={[
+        { id: "data-controller", label: "1. Data Controller Identity" },
+        { id: "data-collected", label: "2. Data We Collect & Lawful Bases" },
+        { id: "cookies-adsense", label: "3. Cookies, Analytics & AdSense" },
+        { id: "subprocessors-rights", label: "4. Sub-Processors, Retention & Rights" },
+      ]}
     >
-      <section className="space-y-3">
+      <section id="data-controller" className="scroll-mt-24 space-y-3">
         <h2 className="text-lg sm:text-xl font-bold text-sx-ink font-display">
           1. Data Controller Identity
         </h2>
@@ -32,7 +38,7 @@ export default function PrivacyPage() {
         </p>
       </section>
 
-      <section className="space-y-3 pt-6 border-t border-sx-border">
+      <section id="data-collected" className="scroll-mt-24 space-y-3 pt-6 border-t border-sx-border">
         <h2 className="text-lg sm:text-xl font-bold text-sx-ink font-display">
           2. Data We Collect &amp; Lawful Bases (Section 30)
         </h2>
@@ -55,7 +61,7 @@ export default function PrivacyPage() {
         </ul>
       </section>
 
-      <section className="space-y-3 pt-6 border-t border-sx-border">
+      <section id="cookies-adsense" className="scroll-mt-24 space-y-3 pt-6 border-t border-sx-border">
         <h2 className="text-lg sm:text-xl font-bold text-sx-ink font-display">
           3. Cookies, Google Tag Manager / Analytics &amp; AdSense
         </h2>
@@ -92,7 +98,7 @@ export default function PrivacyPage() {
         </ul>
       </section>
 
-      <section className="space-y-3 pt-6 border-t border-sx-border">
+      <section id="subprocessors-rights" className="scroll-mt-24 space-y-3 pt-6 border-t border-sx-border">
         <h2 className="text-lg sm:text-xl font-bold text-sx-ink font-display">
           4. Sub-Processors, Retention &amp; Your ODPC Rights
         </h2>

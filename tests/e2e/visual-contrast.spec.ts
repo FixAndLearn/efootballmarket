@@ -1,0 +1,235 @@
+import { expect, test, type Page } from "@playwright/test";
+import fs from "node:fs";
+import path from "node:path";
+
+type ThemeMode = "light" | "dark";
+
+const PUBLIC_ROUTES = [
+  { path: "/", name: "home" },
+  { path: "/browse", name: "browse" },
+  { path: "/pricing", name: "pricing" },
+  { path: "/contact", name: "contact" },
+  { path: "/scammer-check", name: "scammer-check" },
+  { path: "/compare", name: "compare" },
+  { path: "/about", name: "about" },
+  { path: "/invite", name: "invite" },
+  { path: "/privacy", name: "privacy" },
+  { path: "/terms", name: "terms" },
+  { path: "/escrow-guarantee", name: "escrow-guarantee" },
+  { path: "/dispute-policy", name: "dispute-policy" },
+  { path: "/login", name: "login" },
+  { path: "/register", name: "register" },
+];
+
+async function applyThemeBeforeLoad(page: Page, theme: ThemeMode) {
+  await page.emulateMedia({ colorScheme: theme });
+  await page.addInitScript((selectedTheme) => {
+    try {
+      localStorage.setItem("efm_theme_mode", selectedTheme);
+      document.documentElement.setAttribute("data-theme", selectedTheme);
+      localStorage.setItem(
+        "efootball_cookie_consent",
+        JSON.stringify({ essential: true, analytics: false, updatedAt: Date.now() })
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, theme);
+}
+
+async function auditContrastAndLayout(page: Page) {
+  return page.evaluate(() => {
+    const parseColor = (raw: string): [number, number, number, number] | null => {
+      const m = raw.match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*[,/]\s*([\d.]+))?\s*\)/i);
+      if (!m) return null;
+      return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] !== undefined ? Number(m[4]) : 1];
+    };
+
+    const blendOver = (
+      fg: [number, number, number, number],
+      bg: [number, number, number, number]
+    ): [number, number, number, number] => {
+      const a = fg[3];
+      return [
+        fg[0] * a + bg[0] * (1 - a),
+        fg[1] * a + bg[1] * (1 - a),
+        fg[2] * a + bg[2] * (1 - a),
+        1,
+      ];
+    };
+
+    const relLuminance = ([r, g, b]: [number, number, number]) => {
+      const toLinear = (c: number) => {
+        const s = c / 255;
+        return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+      };
+      return 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
+    };
+
+    const contrastRatio = (c1: [number, number, number], c2: [number, number, number]) => {
+      const l1 = relLuminance(c1);
+      const l2 = relLuminance(c2);
+      return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+    };
+
+    const getEffectiveBg = (el: Element): [number, number, number] => {
+      const layers: Array<[number, number, number, number]> = [];
+      let cur: Element | null = el;
+      while (cur) {
+        const bg = parseColor(getComputedStyle(cur).backgroundColor);
+        if (bg && bg[3] > 0.01) {
+          layers.unshift(bg);
+          if (bg[3] >= 0.99) break;
+        }
+        cur = cur.parentElement;
+      }
+      const rootTheme = document.documentElement.getAttribute("data-theme");
+      let acc: [number, number, number, number] =
+        rootTheme === "dark" ? [8, 12, 18, 1] : [255, 255, 255, 1];
+      for (const layer of layers) {
+        acc = blendOver(layer, acc);
+      }
+      return [acc[0], acc[1], acc[2]];
+    };
+
+    const horizontalOverflow =
+      document.documentElement.scrollWidth - window.innerWidth;
+
+    const brokenImages: string[] = [];
+    for (const img of Array.from(document.querySelectorAll("img"))) {
+      const style = getComputedStyle(img);
+      if (style.display === "none" || style.visibility === "hidden") continue;
+      if (!img.complete || img.naturalWidth === 0) {
+        brokenImages.push(img.getAttribute("src") || "(unnamed img)");
+      }
+    }
+
+    const lowContrastSamples: Array<{
+      tag: string;
+      text: string;
+      ratio: number;
+      required: number;
+    }> = [];
+
+    const nodes = Array.from(
+      document.querySelectorAll("main h1, main h2, main h3, main p, article h1, article h2, article p")
+    ).slice(0, 36);
+
+    for (const node of nodes) {
+      const rect = node.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) continue;
+      const cs = getComputedStyle(node);
+      if (cs.visibility === "hidden" || Number(cs.opacity) < 0.5) continue;
+      // Skip text sitting over photo backgrounds
+      if (node.closest('[style*="background-image"]') || node.closest("figure")) continue;
+
+      const text = (node.textContent || "").trim();
+      if (!text) continue;
+
+      const fg = parseColor(cs.color);
+      if (!fg) continue;
+      const bg = getEffectiveBg(node);
+      const fgOpaque = fg[3] < 0.99 ? blendOver(fg, [...bg, 1]) : [fg[0], fg[1], fg[2]];
+      const ratio = contrastRatio([fgOpaque[0], fgOpaque[1], fgOpaque[2]], bg);
+
+      const fontSize = parseFloat(cs.fontSize);
+      const isBold = parseInt(cs.fontWeight, 10) >= 700;
+      const isLarge = fontSize >= 24 || (isBold && fontSize >= 18.66);
+      const required = isLarge ? 3.0 : 4.5;
+
+      if (ratio < required) {
+        lowContrastSamples.push({
+          tag: node.tagName.toLowerCase(),
+          text: text.slice(0, 60),
+          ratio: Number(ratio.toFixed(2)),
+          required,
+        });
+      }
+    }
+
+    return { horizontalOverflow, brokenImages, lowContrastSamples };
+  });
+}
+
+for (const theme of ["light", "dark"] as ThemeMode[]) {
+  test.describe(`Visual, Contrast & Asset Audit [${theme}]`, () => {
+    for (const route of PUBLIC_ROUTES) {
+      test(`${route.name} (${route.path}) renders cleanly with high contrast in ${theme} mode`, async ({
+        page,
+      }, testInfo) => {
+        const failedSameOriginAssets: string[] = [];
+        const consoleErrors: string[] = [];
+
+        await applyThemeBeforeLoad(page, theme);
+
+        page.on("response", (res) => {
+          const url = res.url();
+          const status = res.status();
+          if (status >= 400 && (url.includes("/images/") || url.includes("/videos/") || url.includes("/_next/static/"))) {
+            failedSameOriginAssets.push(`${status} ${url}`);
+          }
+        });
+
+        page.on("pageerror", (err) => {
+          consoleErrors.push(err.message);
+        });
+
+        const res = await page.goto(route.path, { waitUntil: "networkidle" });
+        expect(res?.status(), `Unexpected status for ${route.path}`).toBeLessThan(400);
+
+        const audit = await auditContrastAndLayout(page);
+        expect(audit.horizontalOverflow, `Horizontal overflow on ${route.path} (${theme})`).toBeLessThanOrEqual(2);
+        expect(failedSameOriginAssets, `Failed static assets on ${route.path}`).toEqual([]);
+        expect(audit.brokenImages, `Broken <img> elements on ${route.path}`).toEqual([]);
+        expect(consoleErrors, `Uncaught page errors on ${route.path}`).toEqual([]);
+        expect(
+          audit.lowContrastSamples,
+          `WCAG contrast failures on ${route.path} (${theme})`
+        ).toEqual([]);
+
+        const screenshotDir = path.resolve(process.cwd(), "test-results", "screenshots");
+        fs.mkdirSync(screenshotDir, { recursive: true });
+        await page.screenshot({
+          path: path.join(screenshotDir, `${route.name}-${testInfo.project.name}-${theme}.png`),
+          fullPage: false,
+        });
+      });
+    }
+  });
+}
+
+test("Interactive upgrades & TOC jump links behave accurately", async ({ page }) => {
+  await applyThemeBeforeLoad(page, "light");
+
+  // 1. Live Fee & Payout Calculator on /pricing
+  await page.goto("/pricing", { waitUntil: "networkidle" });
+  const calcInput = page.locator("#calc-price-input");
+  await expect(calcInput).toBeVisible();
+  await calcInput.fill("20000");
+  await expect(page.getByText("KES 19,500", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("KES 500", { exact: true }).first()).toBeVisible();
+
+  // 2. Animated WebP + Interactive Steps on /escrow-guarantee
+  await page.goto("/escrow-guarantee", { waitUntil: "networkidle" });
+  const animatedImg = page.locator('img[src="/videos/konami-id-escrow-guide.webp"]');
+  await expect(animatedImg).toBeVisible();
+  await page.getByRole("button", { name: "Interactive Steps" }).click();
+  await expect(page.getByText("01. Pay M-Pesa Till 1572931")).toBeVisible();
+
+  // 3. Quick-Jump TOC on /privacy & /terms
+  await page.goto("/privacy", { waitUntil: "networkidle" });
+  await expect(page.locator('#cookies-adsense')).toBeAttached();
+  await page.goto("/terms", { waitUntil: "networkidle" });
+  await expect(page.locator('#delivery-inspection')).toBeAttached();
+
+  // 4. Red Flag Checklist on /scammer-check
+  await page.goto("/scammer-check", { waitUntil: "networkidle" });
+  await expect(page.getByText("0 red flags ticked")).toBeVisible();
+  await page.locator('input[type="checkbox"]').first().check();
+  await expect(page.getByText("1 red flag ticked — Pause before sending money")).toBeVisible();
+
+  // 5. Helpful 404 page
+  await page.goto("/this-route-does-not-exist-404", { waitUntil: "networkidle" });
+  await expect(page.getByText("Live Squads")).toBeVisible();
+  await expect(page.getByText("Scammer Check").first()).toBeVisible();
+});

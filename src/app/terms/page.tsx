@@ -22,8 +22,15 @@ export default function TermsPage() {
         { value: "12h → 24h", label: "Delivery & Login Check" },
         { value: "5% (50–500)", label: "Seller Fee Cap (KES)" },
       ]}
+      sections={[
+        { id: "marketplace-role", label: "1. Independent Marketplace Role" },
+        { id: "eligibility-badges", label: "2. Eligibility & Seller Badges" },
+        { id: "clean-konami-rules", label: "3. Clean Konami ID & Accuracy Rules" },
+        { id: "delivery-inspection", label: "4. Payment, Delivery & 24h Check" },
+        { id: "external-governing-law", label: "5. External Deals & Kenyan Law" },
+      ]}
     >
-      <section className="space-y-3">
+      <section id="marketplace-role" className="scroll-mt-24 space-y-3">
         <h2 className="text-lg sm:text-xl font-bold text-sx-ink font-display">
           1. Who We Are &amp; Independent Marketplace Role
         </h2>
@@ -39,7 +46,7 @@ export default function TermsPage() {
         </p>
       </section>
 
-      <section className="space-y-3 pt-6 border-t border-sx-border">
+      <section id="eligibility-badges" className="scroll-mt-24 space-y-3 pt-6 border-t border-sx-border">
         <h2 className="text-lg sm:text-xl font-bold text-sx-ink font-display">
           2. Eligibility &amp; Seller Badges
         </h2>
@@ -53,7 +60,7 @@ export default function TermsPage() {
         </ul>
       </section>
 
-      <section className="space-y-3 pt-6 border-t border-sx-border">
+      <section id="clean-konami-rules" className="scroll-mt-24 space-y-3 pt-6 border-t border-sx-border">
         <h2 className="text-lg sm:text-xl font-bold text-sx-ink font-display">
           3. Clean Konami ID &amp; Listing Accuracy Rules
         </h2>
@@ -70,7 +77,7 @@ export default function TermsPage() {
         </ol>
       </section>
 
-      <section className="space-y-3 pt-6 border-t border-sx-border">
+      <section id="delivery-inspection" className="scroll-mt-24 space-y-3 pt-6 border-t border-sx-border">
         <h2 className="text-lg sm:text-xl font-bold text-sx-ink font-display">
           4. Payment, 12h Delivery, 24h Inspection &amp; Payout
         </h2>
@@ -90,7 +97,7 @@ export default function TermsPage() {
         </ul>
       </section>
 
-      <section className="space-y-3 pt-6 border-t border-sx-border">
+      <section id="external-governing-law" className="scroll-mt-24 space-y-3 pt-6 border-t border-sx-border">
         <h2 className="text-lg sm:text-xl font-bold text-sx-ink font-display">
           5. External Transactions, Prohibited Conduct &amp; Governing Law
         </h2>

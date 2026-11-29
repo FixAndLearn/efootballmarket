@@ -7,6 +7,8 @@
 # Testing
 /coverage
 /.tmp-test-build/
+/playwright-report/
+/test-results/
 
 # Next.js build output
 /.next/

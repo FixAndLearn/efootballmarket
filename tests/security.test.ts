@@ -333,5 +333,19 @@ test("Site-wide visual, asset, and UX regression guards hold", () => {
   assert.equal(readRepoFile("src/app/(marketplace)/orders/[id]/chat/page.tsx").includes("isUserAdmin"), true);
   assert.equal(readRepoFile("src/app/(marketplace)/pay/[id]/page.tsx").includes('listing.status !== "published"'), true);
   assert.equal(readRepoFile("src/app/(marketplace)/news/[slug]/page.tsx").includes("safelyDecodeSlug"), true);
+
+  // Walkthrough clip & legal TOC regression checks
+  const clipPath = path.join(ROOT, "public/videos/konami-id-escrow-guide.webp");
+  assert.equal(fs.existsSync(clipPath), true, "Animated escrow walkthrough WebP must exist");
+  const clipBuf = fs.readFileSync(clipPath);
+  assert.equal(clipBuf.length > 50_000 && clipBuf.length <= 512 * 1024, true, "Walkthrough WebP must be 50KB-512KB");
+  assert.equal(clipBuf.subarray(0, 4).toString("ascii"), "RIFF");
+  assert.equal(clipBuf.subarray(8, 12).toString("ascii"), "WEBP");
+  assert.equal(clipBuf.includes(Buffer.from("ANIM")), true, "Walkthrough WebP must contain ANIM frames");
+
+  const privacySrc = readRepoFile("src/app/privacy/page.tsx");
+  const termsSrc = readRepoFile("src/app/terms/page.tsx");
+  assert.equal(privacySrc.includes('id="cookies-adsense"'), true);
+  assert.equal(termsSrc.includes('id="delivery-inspection"'), true);
 });
 

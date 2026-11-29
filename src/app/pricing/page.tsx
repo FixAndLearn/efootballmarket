@@ -46,8 +46,15 @@ export default function PriceTransparencyPage() {
         { label: "Buyer fee", value: "KES 0" },
         { label: "Held after confirm", value: "20% for 7 days" },
       ]}
+      sections={[
+        { id: "buyer-pays", label: "1. What the Buyer Pays" },
+        { id: "seller-pays", label: "2. What the Seller Pays & Calculator" },
+        { id: "money-flow", label: "3. Where Money Sits & When" },
+        { id: "zero-fees", label: "4. What Is Never Charged" },
+        { id: "refund-fees", label: "5. Refunds & Fees" },
+      ]}
     >
-      <section className="space-y-3">
+      <section id="buyer-pays" className="scroll-mt-24 space-y-3">
         <h2 className="text-lg sm:text-xl font-bold text-sx-ink font-display">
           1. What the buyer pays
         </h2>
@@ -67,7 +74,7 @@ export default function PriceTransparencyPage() {
         </div>
       </section>
 
-      <section className="space-y-3 pt-6 border-t border-sx-border">
+      <section id="seller-pays" className="scroll-mt-24 space-y-3 pt-6 border-t border-sx-border">
         <h2 className="text-lg sm:text-xl font-bold text-sx-ink font-display">
           2. What the seller pays
         </h2>
@@ -111,7 +118,7 @@ export default function PriceTransparencyPage() {
         <FeeBreakdownCalculator />
       </section>
 
-      <section className="space-y-3 pt-6 border-t border-sx-border">
+      <section id="money-flow" className="scroll-mt-24 space-y-3 pt-6 border-t border-sx-border">
         <h2 className="text-lg sm:text-xl font-bold text-sx-ink font-display">
           3. Where the money physically sits, and when
         </h2>
@@ -153,7 +160,7 @@ export default function PriceTransparencyPage() {
         </div>
       </section>
 
-      <section className="space-y-3 pt-6 border-t border-sx-border">
+      <section id="zero-fees" className="scroll-mt-24 space-y-3 pt-6 border-t border-sx-border">
         <h2 className="text-lg sm:text-xl font-bold text-sx-ink font-display">
           4. What is not charged, ever
         </h2>
@@ -166,7 +173,7 @@ export default function PriceTransparencyPage() {
         </ul>
       </section>
 
-      <section className="space-y-3 pt-6 border-t border-sx-border">
+      <section id="refund-fees" className="scroll-mt-24 space-y-3 pt-6 border-t border-sx-border">
         <h2 className="text-lg sm:text-xl font-bold text-sx-ink font-display">
           5. Refunds and the fee
         </h2>

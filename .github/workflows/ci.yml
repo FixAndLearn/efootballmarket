@@ -1,0 +1,79 @@
+name: CI & Visual Contrast Audit
+
+on:
+  push:
+    branches: [main, "arena/**"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      preview_url:
+        description: "Optional live Vercel Preview URL to test (leave blank for local build)"
+        required: false
+        type: string
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality-and-security:
+    name: Tests, Typecheck, Lint & Media Guards
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+      - run: npm ci
+      - run: npm test
+      - run: npm run typecheck
+      - run: npm run lint -- --no-cache
+      - name: Verify Konami ID animated escrow guide clip
+        run: |
+          node -e '
+            const fs = require("fs");
+            const sharp = require("sharp");
+            (async () => {
+              const p = "public/videos/konami-id-escrow-guide.webp";
+              if (!fs.existsSync(p)) throw new Error("Missing " + p);
+              const bytes = fs.statSync(p).size;
+              if (bytes > 512 * 1024) throw new Error("Walkthrough clip too large: " + bytes);
+              const meta = await sharp(p, { animated: true }).metadata();
+              console.log("Verified walkthrough clip:", { bytes, pages: meta.pages, pageHeight: meta.pageHeight });
+              if ((meta.pages || 0) < 4) throw new Error("Expected >= 4 animated frames");
+            })();
+          '
+
+  playwright-visual-audit:
+    name: Playwright Light/Dark Contrast & Layout Audit
+    needs: quality-and-security
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Build Next.js app (when targeting local server)
+        if: ${{ !inputs.preview_url }}
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co' }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'placeholder-anon-key' }}
+          NEXT_PUBLIC_APP_URL: "http://127.0.0.1:3000"
+        run: npm run build
+      - name: Run Playwright visual & WCAG contrast suite
+        env:
+          PLAYWRIGHT_BASE_URL: ${{ inputs.preview_url || '' }}
+        run: npm run test:e2e
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: playwright-visual-report
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 14

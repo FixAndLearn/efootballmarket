@@ -23,12 +23,18 @@ export default function EscrowGuaranteePage() {
         { value: "24 Hours", label: "In-Game Login Check" },
         { value: "5% (50–500)", label: "Seller Fee Cap (KES)" },
       ]}
+      sections={[
+        { id: "walkthrough", label: "Konami ID Escrow Guide" },
+        { id: "who-holds", label: "1. Who Holds Your Money" },
+        { id: "four-stages", label: "2. The 4 Order Stages" },
+        { id: "fees", label: "3. Complete Fee Schedule" },
+      ]}
     >
-      <section>
+      <section id="walkthrough" className="scroll-mt-24">
         <KonamiIdExplainerVideo />
       </section>
 
-      <section className="space-y-3">
+      <section id="who-holds" className="scroll-mt-24 space-y-3">
         <h2 className="text-lg sm:text-xl font-bold text-sx-ink font-display">
           1. Who Holds Your Money During an Order
         </h2>
@@ -43,7 +49,7 @@ export default function EscrowGuaranteePage() {
         </ul>
       </section>
 
-      <section className="space-y-3 pt-6 border-t border-sx-border">
+      <section id="four-stages" className="scroll-mt-24 space-y-3 pt-6 border-t border-sx-border">
         <h2 className="text-lg sm:text-xl font-bold text-sx-ink font-display">
           2. The 4 Stages on Every Order
         </h2>
