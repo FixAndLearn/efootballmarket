@@ -223,8 +223,8 @@ test("Interactive upgrades & TOC jump links behave accurately", async ({ page })
   await page.goto("/escrow-guarantee", { waitUntil: "load" });
   const animatedImg = page.locator('img[src="/videos/konami-id-escrow-guide.webp"]');
   await expect(animatedImg).toBeVisible();
-  await page.getByRole("button", { name: "Interactive Steps" }).click();
-  await expect(page.getByText("01. Pay M-Pesa Till 1572931")).toBeVisible();
+  await page.getByRole("button", { name: "Interactive Steps", exact: true }).click();
+  await expect(page.getByText("01. Pay M-Pesa Till 1572931").first()).toBeVisible();
 
   // 3. Quick-Jump TOC on /privacy & /terms
   await page.goto("/privacy", { waitUntil: "load" });
@@ -240,6 +240,6 @@ test("Interactive upgrades & TOC jump links behave accurately", async ({ page })
 
   // 5. Helpful 404 page
   await page.goto("/this-route-does-not-exist-404", { waitUntil: "load" });
-  await expect(page.getByText("Live Squads")).toBeVisible();
+  await expect(page.getByText("Live Squads").first()).toBeVisible();
   await expect(page.getByText("Scammer Check").first()).toBeVisible();
 });
