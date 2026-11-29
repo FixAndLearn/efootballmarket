@@ -199,13 +199,70 @@ for (const theme of ["light", "dark"] as ThemeMode[]) {
         });
 
         page.on("pageerror", (err) => {
-          consoleErrors.push(err.message);
+          const stackSummary = err.stack
+            ? err.stack.split("\n").slice(0, 6).join(" | ")
+            : "";
+          consoleErrors.push(
+            stackSummary ? `${err.message} [stack: ${stackSummary}]` : err.message
+          );
         });
+
+        await page.addInitScript(() => {
+          (window as unknown as { __efmHydrationDebug?: unknown[] }).__efmHydrationDebug = [];
+          window.addEventListener("error", (ev) => {
+            const err = ev.error as (Error & { cause?: unknown; digest?: string }) | undefined;
+            const cause =
+              err && err.cause instanceof Error
+                ? `${err.cause.message} :: ${(err.cause.stack || "").split("\n").slice(0, 5).join(" | ")}`
+                : err?.cause
+                  ? String(err.cause)
+                  : undefined;
+            (window as unknown as { __efmHydrationDebug?: unknown[] }).__efmHydrationDebug?.push({
+              readyState: document.readyState,
+              message: ev.message,
+              digest: err?.digest,
+              cause,
+              stack: err?.stack ? err.stack.split("\n").slice(0, 6).join(" | ") : undefined,
+              headCount: document.head?.children.length ?? 0,
+              bodyPendingTemplates: document.querySelectorAll("template[id]").length,
+            });
+          });
+        });
+
+        if (process.env.PLAYWRIGHT_BASE_URL) {
+          await page.waitForTimeout(350);
+        }
 
         const res = await page.goto(route.path, { waitUntil: "load" });
         await page.evaluate(() => document.fonts.ready);
         await page.waitForTimeout(250);
         expect(res?.status(), `Unexpected status for ${route.path}`).toBeLessThan(400);
+
+        let hydrationDebugSummary = "";
+        if (consoleErrors.length > 0) {
+          const debugData = await page.evaluate(() => {
+            const html = document.documentElement?.innerHTML || "";
+            const markerIdx = html.indexOf("<!--$!-->");
+            const headSummary = Array.from(document.head?.children || [])
+              .slice(0, 25)
+              .map((el) => {
+                const tag = el.tagName.toLowerCase();
+                const id = el.id ? `#${el.id}` : "";
+                const rel = el.getAttribute("rel") ? `[rel=${el.getAttribute("rel")}]` : "";
+                const asAttr = el.getAttribute("as") ? `[as=${el.getAttribute("as")}]` : "";
+                const srcOrHref = el.getAttribute("src") || el.getAttribute("href") || "";
+                return `${tag}${id}${rel}${asAttr}${srcOrHref ? `(${srcOrHref.slice(0, 48)})` : ""}`;
+              });
+            return {
+              windowErrors: (window as unknown as { __efmHydrationDebug?: unknown[] }).__efmHydrationDebug || [],
+              headSummary,
+              hasFallbackMarker: markerIdx !== -1,
+              markerContext: markerIdx !== -1 ? html.slice(Math.max(0, markerIdx - 120), markerIdx + 220) : null,
+            };
+          });
+          const headers = res?.headers() || {};
+          hydrationDebugSummary = ` | x-vercel-cache=${headers["x-vercel-cache"] || "none"} | debug=${JSON.stringify(debugData)}`;
+        }
 
         const audit = await auditContrastAndLayout(page);
         expect(audit.horizontalOverflow, `Horizontal overflow on ${route.path} (${theme})`).toBeLessThanOrEqual(2);
@@ -213,7 +270,7 @@ for (const theme of ["light", "dark"] as ThemeMode[]) {
         expect(audit.brokenImages, `Broken <img> elements on ${route.path}`).toEqual([]);
         expect(
           consoleErrors,
-          `Uncaught page errors on ${route.path}${consoleDiagnostics.length ? ` | console: ${consoleDiagnostics.join(" || ")}` : ""}`
+          `Uncaught page errors on ${route.path}${consoleDiagnostics.length ? ` | console: ${consoleDiagnostics.join(" || ")}` : ""}${hydrationDebugSummary}`
         ).toEqual([]);
         expect(
           audit.lowContrastSamples,
