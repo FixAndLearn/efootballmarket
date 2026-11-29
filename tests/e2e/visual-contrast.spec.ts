@@ -243,26 +243,40 @@ test("Interactive upgrades & TOC jump links behave accurately", async ({ page })
   await expect(page.getByRole("heading", { name: "Trust, Safety & Policies Hub" })).toBeVisible();
   await expect(page.locator("#policy-directory")).toBeAttached();
 
-  // 4. Footer keeps 5-column layout, elaborates every policy, and opens normally in same tab
+  // 4. Clean single-row footer renders on public pages, opens Manage cookies & same-tab links, and stays hidden on tools/auth/docs
   await page.goto("/about", { waitUntil: "load" });
   const footer = page.locator("footer");
-  await expect(footer.getByRole("heading", { name: "Policies & Terms" })).toBeVisible();
-  await expect(footer.getByText("18+ rules, Clean ID & Till 1572931 law")).toBeVisible();
+  await expect(footer).toBeVisible();
+  await expect(footer.getByRole("link", { name: "Terms" })).toBeVisible();
+  await expect(footer.getByRole("link", { name: "Policies" })).toBeVisible();
+
+  const manageCookiesBtn = footer.getByRole("button", { name: "Manage cookies" });
+  await expect(manageCookiesBtn).toBeVisible();
+  await manageCookiesBtn.click();
+  await expect(page.getByRole("region", { name: "Cookie preferences" })).toBeVisible();
+  await page.getByRole("button", { name: "Close cookie preferences" }).click();
+
   const termsFooterLink = footer.locator('a[href="/terms"]').first();
   await expect(termsFooterLink).not.toHaveAttribute("target", "_blank");
   await termsFooterLink.scrollIntoViewIfNeeded();
   await termsFooterLink.click();
   await expect(page).toHaveURL(/\/terms$/);
+  await expect(page.locator("footer")).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Terms of Service", level: 1 })).toBeVisible();
 
-  // 5. Red Flag Checklist on /scammer-check
+  await page.goto("/login", { waitUntil: "load" });
+  await expect(page.locator("footer")).toHaveCount(0);
+
+  // 5. Red Flag Checklist on /scammer-check (also hides footer clutter)
   await page.goto("/scammer-check", { waitUntil: "load" });
+  await expect(page.locator("footer")).toHaveCount(0);
   await expect(page.getByText("0 red flags ticked")).toBeVisible();
   await page.locator('input[type="checkbox"]').first().check();
   await expect(page.getByText("1 red flag spotted")).toBeVisible();
 
   // 6. Helpful 404 page
   await page.goto("/this-route-does-not-exist-404", { waitUntil: "load" });
+  await expect(page.locator("footer")).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Page or Squad Not Found" })).toBeVisible();
   await expect(page.getByText("Browse verified listings")).toBeVisible();
   await expect(page.getByText("Check 07.../01... numbers")).toBeVisible();

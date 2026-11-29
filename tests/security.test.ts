@@ -14,6 +14,7 @@ import {
 } from "@/lib/security/guards";
 import { redactAccidentalPii, sanitizePublicUsername } from "@/lib/security/publicSanitizer";
 import { evaluatePasswordPolicy } from "@/lib/security/passwordPolicy";
+import { shouldShowFooter } from "@/lib/layout/footerVisibility";
 import { ListingService } from "@/services/listingService";
 
 const ROOT = process.cwd();
@@ -355,7 +356,34 @@ test("Site-wide visual, asset, and UX regression guards hold", () => {
   assert.equal(fraudPolicySrc.includes('id="verified-receipts"'), true);
   assert.equal(policiesHubSrc.includes('id="policy-directory"'), true);
   assert.equal(footerSrc.includes("SITE_POLICIES"), true);
-  assert.equal(footerSrc.includes("footerSummary"), true);
-  assert.equal(footerSrc.includes("All Policies Hub"), true);
+  assert.equal(footerSrc.includes("footerLabel"), true);
+  assert.equal(footerSrc.includes("shouldShowFooter"), true);
+  assert.equal(footerSrc.includes("Manage cookies"), true);
+
+  // Clean minimal footer appears only on primary public discovery/editorial/info pages
+  for (const visibleRoute of ["/", "/browse", "/marketplace", "/news", "/news/guide-1", "/blog", "/tournaments", "/about", "/contact"]) {
+    assert.equal(shouldShowFooter(visibleRoute), true, `Expected footer on ${visibleRoute}`);
+  }
+  for (const hiddenRoute of [
+    "/login",
+    "/register",
+    "/dashboard/buyer",
+    "/orders/123",
+    "/orders/123/chat",
+    "/pay/123",
+    "/listings/123",
+    "/seller/create-listing",
+    "/admin",
+    "/scammer-check",
+    "/compare",
+    "/wanted",
+    "/tournaments/host",
+    "/policies",
+    "/terms",
+    "/privacy",
+    "/pricing",
+  ]) {
+    assert.equal(shouldShowFooter(hiddenRoute), false, `Expected footer hidden on ${hiddenRoute}`);
+  }
 });
 

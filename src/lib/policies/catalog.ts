@@ -12,6 +12,7 @@ export interface SitePolicyItem {
   href: string;
   title: string;
   shortTitle: string;
+  footerLabel: string;
   footerSummary: string;
   category: string;
   highlight: string;
@@ -27,6 +28,7 @@ export const SITE_POLICIES: SitePolicyItem[] = [
     href: "/terms",
     title: "Terms of Service",
     shortTitle: "Terms of Service",
+    footerLabel: "Terms",
     footerSummary: "18+ rules, Clean ID & Till 1572931 law",
     category: "Core Agreement",
     highlight: "Till 1572931 · Kenya Law",
@@ -46,6 +48,7 @@ export const SITE_POLICIES: SitePolicyItem[] = [
     href: "/privacy",
     title: "Privacy & Cookies",
     shortTitle: "Privacy & Cookies",
+    footerLabel: "Privacy",
     footerSummary: "Kenya DPA 2019, AES-256 & Consent v2",
     category: "Kenya DPA 2019",
     highlight: "AES-256 · Consent v2",
@@ -65,6 +68,7 @@ export const SITE_POLICIES: SitePolicyItem[] = [
     href: "/pricing",
     title: "Pricing & Fees",
     shortTitle: "Pricing & Fees",
+    footerLabel: "Pricing",
     footerSummary: "0% buyer fee · 5% seller (cap KES 500)",
     category: "Fees & Payouts",
     highlight: "0% Buyer · 5% Cap KES 500",
@@ -84,6 +88,7 @@ export const SITE_POLICIES: SitePolicyItem[] = [
     href: "/dispute-policy",
     title: "Refunds & Disputes",
     shortTitle: "Refunds & Disputes",
+    footerLabel: "Disputes",
     footerSummary: "24h check, 7-day 20% hold & proof",
     category: "Buyer Protection",
     highlight: "24h Window · 7-Day Hold",
@@ -103,6 +108,7 @@ export const SITE_POLICIES: SitePolicyItem[] = [
     href: "/escrow-guarantee",
     title: "Escrow & Fees",
     shortTitle: "Escrow & Fees",
+    footerLabel: "Escrow",
     footerSummary: "4 order stages, video guide & fees",
     category: "4-Stage Walkthrough",
     highlight: "Video Guide · Fees",
@@ -122,6 +128,7 @@ export const SITE_POLICIES: SitePolicyItem[] = [
     href: "/seller/guidelines",
     title: "Seller Standards",
     shortTitle: "Seller Standards",
+    footerLabel: "Seller Rules",
     footerSummary: "Unlinked Link Data, OVR & 12h OTP",
     category: "Seller Rules",
     highlight: "Not Linked · 12h OTP",
@@ -141,6 +148,7 @@ export const SITE_POLICIES: SitePolicyItem[] = [
     href: "/fraud-prevention",
     title: "Anti-Fraud Policy",
     shortTitle: "Anti-Fraud Policy",
+    footerLabel: "Anti-Fraud",
     footerSummary: "Verified receipts & free appeals",
     category: "Account Defense",
     highlight: "Daraja · Free Appeals",
