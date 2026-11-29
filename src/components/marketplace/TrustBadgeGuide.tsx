@@ -32,9 +32,17 @@ export function TrustBadgeGuide() {
       <DetailTabLink href="/escrow-guarantee">
         Badge &amp; Escrow Details
       </DetailTabLink>
-      <p className="w-full border-t border-sx-border pt-2 text-[11px] leading-relaxed text-sx-muted">
+      <p className="hidden sm:block w-full border-t border-sx-border pt-2 text-[11px] leading-relaxed text-sx-muted">
         ID-Verified means identity documents and the matching M-Pesa line were checked. EFM Checked means seller contact and a live in-game ownership check were reviewed without collecting ID documents or login credentials. Neither badge guarantees a listing; confirm squad details in-game during eligible checkout inspection.
       </p>
+      <details className="sm:hidden w-full border-t border-sx-border pt-2">
+        <summary className="cursor-pointer select-none text-[11px] font-semibold text-sx-ink-soft hover:text-sx-ink">
+          What ID-Verified &amp; EFM Checked check
+        </summary>
+        <p className="mt-1.5 text-[11px] leading-relaxed text-sx-muted">
+          ID-Verified means identity documents and the matching M-Pesa line were checked. EFM Checked means seller contact and a live in-game ownership check were reviewed without collecting ID documents or login credentials. Neither badge guarantees a listing; confirm squad details in-game during eligible checkout inspection.
+        </p>
+      </details>
     </div>
   );
 }

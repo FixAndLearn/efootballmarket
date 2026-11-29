@@ -31,6 +31,7 @@ export function CompareButton({ listing, variant = "icon" }: CompareButtonProps)
       <button
         type="button"
         onClick={handleClick}
+        aria-pressed={active}
         title={
           limitFlash
             ? "Max 4 squads in compare tray"
@@ -64,6 +65,7 @@ export function CompareButton({ listing, variant = "icon" }: CompareButtonProps)
           : "Add to Compare"
       }
       aria-label={active ? "Remove squad from comparison" : "Add squad to comparison"}
+      aria-pressed={active}
       className={`h-8 px-2.5 rounded-full backdrop-blur-md border text-[10.5px] font-bold inline-flex items-center gap-1 transition cursor-pointer ${
         limitFlash
           ? "bg-amber-500/95 border-amber-300 text-slate-950"

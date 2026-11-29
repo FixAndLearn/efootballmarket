@@ -7,6 +7,7 @@ import {
   PUBLIC_SELLER_PROFILE_SELECT,
   sanitizeListingForPublic,
 } from "@/lib/security/publicSanitizer";
+import { tokenizeSearchQuery } from "@/lib/marketplace/listingFilters";
 
 function listingDisplaySnapshot(listing: Listing): string {
   return JSON.stringify([
@@ -112,34 +113,34 @@ export function useRealtimeListings(options: UseRealtimeListingsOptions = {}) {
         if (!listing.manager_name?.toLowerCase().includes(mgr)) return false;
       }
       if (filters.search) {
-        const q = filters.search.toLowerCase().trim();
-        const titleMatch = listing.title?.toLowerCase().includes(q);
-        const descMatch = listing.description?.toLowerCase().includes(q);
-        const teamNameMatch = listing.dream_team_name?.toLowerCase().includes(q);
-        const managerMatch = listing.manager_name?.toLowerCase().includes(q);
-        const playersMatch = (listing.key_players_list || []).some((p) =>
-          p.toLowerCase().includes(q)
-        );
-        const normalizedQuery = q.replace(/\s+/g, "");
-        const ovrPlusMatch = /^(\d{4})\+$/.test(normalizedQuery)
-          ? (listing.overall_team_strength || 0) >= Number(normalizedQuery.slice(0, -1))
-          : false;
-        const exactOvrMatch = /^\d{4}$/.test(normalizedQuery)
-          ? String(listing.overall_team_strength || "") === normalizedQuery
-          : false;
-        const ovrTextMatch = /^(\d{4})$/.test(normalizedQuery)
-          ? exactOvrMatch
-          : String(listing.overall_team_strength || "").includes(q);
-        if (
-          !titleMatch &&
-          !descMatch &&
-          !teamNameMatch &&
-          !managerMatch &&
-          !playersMatch &&
-          !ovrPlusMatch &&
-          !ovrTextMatch
-        ) {
-          return false;
+        const { minOvrPlus, tokens } = tokenizeSearchQuery(filters.search);
+        if (minOvrPlus !== undefined) {
+          if ((listing.overall_team_strength || 0) < minOvrPlus) return false;
+        } else if (tokens.length > 0) {
+          const titleLower = listing.title?.toLowerCase() || "";
+          const descLower = listing.description?.toLowerCase() || "";
+          const teamLower = listing.dream_team_name?.toLowerCase() || "";
+          const managerLower = listing.manager_name?.toLowerCase() || "";
+          const playersLower = (listing.key_players_list || []).map((p) => p.toLowerCase());
+          const ovrString = String(listing.overall_team_strength || "");
+
+          for (const rawToken of tokens) {
+            const ovrPlusToken = rawToken.match(/^(\d{4})\+$/);
+            if (ovrPlusToken) {
+              if ((listing.overall_team_strength || 0) < Number(ovrPlusToken[1])) return false;
+              continue;
+            }
+            const t = rawToken.toLowerCase();
+            const exactOvrMatch = /^\d{4}$/.test(t) ? ovrString === t : ovrString.includes(t);
+            const tokenMatches =
+              titleLower.includes(t) ||
+              descLower.includes(t) ||
+              teamLower.includes(t) ||
+              managerLower.includes(t) ||
+              playersLower.some((p) => p.includes(t)) ||
+              exactOvrMatch;
+            if (!tokenMatches) return false;
+          }
         }
       }
       return true;

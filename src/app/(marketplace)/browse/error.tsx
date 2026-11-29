@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { Button } from "@/components/ui/Button";
+import { Button, getButtonClasses } from "@/components/ui/Button";
 import { AlertCircle, ArrowRight, RotateCcw, Search, Sparkles } from "lucide-react";
 import { formatCurrency, formatSmartListingTitle, getShortPlatformLabel } from "@/lib/utils";
 import { Listing } from "@/types/database";
@@ -65,11 +65,12 @@ export default function BrowseError({
             <RotateCcw className="mr-1.5 h-4 w-4" />
             Retry Browse
           </Button>
-          <Link href="/browse">
-            <Button type="button" variant="outline" size="sm">
-              <Search className="mr-1.5 h-4 w-4" />
-              Clear filters
-            </Button>
+          <Link
+            href="/browse"
+            className={getButtonClasses({ variant: "outline", size: "sm" })}
+          >
+            <Search className="h-4 w-4" />
+            Clear filters
           </Link>
         </div>
       </div>
@@ -159,8 +160,11 @@ export default function BrowseError({
       <div className="mt-7 rounded-xl border border-sx-border bg-sx-subtle p-4 text-center">
         <p className="text-sm font-semibold text-sx-ink">Looking for a particular squad?</p>
         <p className="mt-1 text-xs text-sx-muted">Post what you need and participating sellers can respond.</p>
-        <Link href="/wanted" className="mt-3 inline-flex">
-          <Button variant="secondary" size="sm">Open Wanted Board</Button>
+        <Link
+          href="/wanted"
+          className={`mt-3 ${getButtonClasses({ variant: "secondary", size: "sm" })}`}
+        >
+          Open Wanted Board
         </Link>
       </div>
     </section>

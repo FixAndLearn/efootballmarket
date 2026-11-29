@@ -124,11 +124,11 @@ export function ListingCard({
       activeImage!.includes("images.unsplash.com"));
 
   return (
-    <article className="group sx-card-lift relative w-full h-full flex flex-col rounded-2xl bg-sx-subtle border border-sx-border hover:border-sx-green-border overflow-hidden shadow-raised hover:shadow-floating">
+    <article className="group sx-card-lift relative w-full h-full flex flex-col rounded-2xl bg-sx-subtle border border-sx-border hover:border-sx-green-border shadow-raised hover:shadow-floating">
       {/* 1. Squad Screenshot + Multi-Photo Scrubber */}
       <div
         onMouseLeave={() => setImgIdx(0)}
-        className="block relative aspect-[4/3] w-full bg-sx-stone overflow-hidden border-b border-sx-border"
+        className="block relative aspect-[4/3] w-full bg-sx-stone overflow-hidden rounded-t-2xl border-b border-sx-border"
       >
         <Link
           href={`/listings/${listing.id}`}
@@ -142,7 +142,7 @@ export function ListingCard({
               fill
               priority={priority}
               loading={priority ? "eager" : "lazy"}
-              sizes="(max-width: 640px) 94vw, (max-width: 1024px) 46vw, 24vw"
+              sizes="(max-width: 640px) 94vw, (max-width: 1024px) 46vw, 300px"
               unoptimized={!canOptimize}
               onError={() => {
                 setFailedImages((prev) => ({ ...prev, [activeImage]: true }));

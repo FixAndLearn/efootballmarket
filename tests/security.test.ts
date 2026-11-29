@@ -25,6 +25,10 @@ import {
 } from "@/lib/home/homepageInsights";
 import { evaluatePasswordPolicy } from "@/lib/security/passwordPolicy";
 import { normalizeAppPathname, shouldShowFooter } from "@/lib/layout/footerVisibility";
+import {
+  parseListingFilterParams,
+  tokenizeSearchQuery,
+} from "@/lib/marketplace/listingFilters";
 import { ListingService } from "@/services/listingService";
 
 const ROOT = process.cwd();
@@ -545,5 +549,83 @@ test("Page 1 smart query parser, spotlight deduplication, market tiers, and publ
   assert.equal(cacheSrc.includes("unstable_cache"), true);
   assert.equal(cacheSrc.includes("PUBLIC_HOMEPAGE_TAG"), true);
 });
+
+test("Page 2 browse filter validation, tokenizer, API parity, and HTML guards hold", () => {
+  // 1. Unknown enums and malformed integers must be dropped cleanly
+  const badQuery = parseListingFilterParams({
+    platform: "invalid_console" as any,
+    playstyle: "bogus_style" as any,
+    sortBy: "hacked" as any,
+    minStrength: "abc",
+    minCoins: "-50",
+    minEpics: "NaN",
+    minPrice: "5000",
+    maxPrice: "1000",
+    page: "0",
+    swap: "1",
+    search: "  Tevez Puskas  ",
+  });
+  assert.equal(badQuery.platform, undefined);
+  assert.equal(badQuery.playstyle, undefined);
+  assert.equal(badQuery.sortBy, "newest");
+  assert.equal(badQuery.minStrength, undefined);
+  assert.equal(badQuery.minCoins, undefined);
+  assert.equal(badQuery.minEpics, undefined);
+  assert.equal(badQuery.priceRangeInverted, true);
+  assert.equal(badQuery.minPrice, undefined);
+  assert.equal(badQuery.maxPrice, undefined);
+  assert.equal(badQuery.page, 1);
+  assert.equal(badQuery.allowsSwap, true);
+  assert.equal(badQuery.search, "Tevez Puskas");
+
+  // 2. Valid params parse accurately
+  const validQuery = parseListingFilterParams(
+    new URLSearchParams("platform=ios&minPrice=500&maxPrice=3000&minCoins=100&sortBy=price_asc&page=2")
+  );
+  assert.equal(validQuery.platform, "ios");
+  assert.equal(validQuery.minPrice, 500);
+  assert.equal(validQuery.maxPrice, 3000);
+  assert.equal(validQuery.priceRangeInverted, false);
+  assert.equal(validQuery.minCoins, 100);
+  assert.equal(validQuery.sortBy, "price_asc");
+  assert.equal(validQuery.page, 2);
+
+  // 3. Multi-word search tokenizer strips PostgREST delimiters safely
+  assert.deepEqual(tokenizeSearchQuery("Blitz, (Del) Piero%"), {
+    cleanedPhrase: "Blitz Del Piero",
+    tokens: ["Blitz", "Del", "Piero"],
+  });
+  assert.deepEqual(tokenizeSearchQuery("3200+"), {
+    cleanedPhrase: "3200+",
+    minOvrPlus: 3200,
+    tokens: [],
+  });
+  assert.deepEqual(tokenizeSearchQuery("messi Messi MESSI 111"), {
+    cleanedPhrase: "messi Messi MESSI 111",
+    tokens: ["messi", "111"],
+  });
+
+  // 4. Middleware edge HEAD count & /api/listings validation parity
+  const middlewareSrc = readRepoFile("src/middleware.ts");
+  assert.equal(middlewareSrc.includes("deleted_at=is.null"), true);
+
+  const listingsApiSrc = readRepoFile("src/app/api/listings/route.ts");
+  assert.equal(listingsApiSrc.includes("parseListingFilterParams"), true);
+
+  // 5. No nested <Link><Button> interactive controls on /browse routes or grid
+  for (const rel of [
+    "src/app/(marketplace)/browse/page.tsx",
+    "src/components/marketplace/ListingGrid.tsx",
+    "src/app/(marketplace)/browse/error.tsx",
+  ]) {
+    const src = readRepoFile(rel);
+    assert.equal(
+      /<Link\b[^>]*>[\s\S]{0,120}<Button\b/.test(src),
+      false,
+      `${rel} must not nest <Button> inside <Link>`
+    );
+  }
+});
+
 
 

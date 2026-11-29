@@ -2,6 +2,7 @@ import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { isSuperAdminEmail } from "./lib/security/adminAuth";
 import { getSupabaseCookieOptions } from "./lib/supabase/cookieOptions";
+import { BROWSE_PAGE_SIZE } from "./lib/marketplace/listingFilters";
 import type { AuthError, User } from "@supabase/supabase-js";
 
 const EXTERNAL_WEBHOOK_PATHS = [
@@ -10,9 +11,6 @@ const EXTERNAL_WEBHOOK_PATHS = [
 ];
 
 const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
-
-/** Must stay in sync with PAGE_SIZE in app/(marketplace)/browse/page.tsx. */
-const BROWSE_PAGE_SIZE = 24;
 
 /**
  * Next.js Edge Security Middleware
@@ -92,7 +90,7 @@ export async function middleware(request: NextRequest) {
       if (supabaseUrl && supabaseKey && !supabaseUrl.includes("placeholder-project")) {
         try {
           const countRes = await fetch(
-            `${supabaseUrl}/rest/v1/listings?select=id&status=eq.published`,
+            `${supabaseUrl}/rest/v1/listings?select=id&status=eq.published&deleted_at=is.null`,
             {
               method: "HEAD",
               headers: {

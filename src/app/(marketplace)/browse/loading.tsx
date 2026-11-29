@@ -40,7 +40,7 @@ export default function BrowseLoading() {
       </div>
 
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12 lg:gap-7">
-        <aside className="hidden lg:sticky lg:top-[120px] lg:col-span-3 lg:block">
+        <aside className="hidden lg:sticky lg:top-[116px] lg:col-span-3 lg:block">
           <div className="space-y-5 rounded-xl border border-sx-border bg-sx-subtle p-5">
             <Skeleton className="h-5 w-32" />
             <Skeleton className="h-10 w-full rounded-lg" />
@@ -53,7 +53,7 @@ export default function BrowseLoading() {
         </aside>
 
         <section className="min-w-0 lg:col-span-9" aria-hidden="true">
-          <div className="sticky top-14 z-20 mb-4 space-y-2.5 border-b border-sx-border bg-sx-canvas/95 py-2.5 backdrop-blur-md lg:hidden">
+          <div className="sticky top-[57px] sm:top-[65px] md:top-[106px] z-20 mb-4 space-y-2.5 border-b border-sx-border bg-sx-canvas/95 py-2.5 backdrop-blur-md lg:hidden">
             <div className="flex gap-2">
               <Skeleton className="h-11 flex-1 rounded-xl" />
               <Skeleton className="h-11 w-24 rounded-xl" />
@@ -65,17 +65,17 @@ export default function BrowseLoading() {
             </div>
           </div>
 
-          <div className="mb-4 flex items-center justify-between border-b border-sx-border pb-3">
-            <Skeleton className="h-4 w-16" />
+          <div className="mb-4 hidden lg:flex items-center justify-between border-b border-sx-border pb-3">
+            <Skeleton className="h-4 w-36" />
             <div className="flex gap-1.5">
               <Skeleton className="h-8 w-20 rounded-full" />
               <Skeleton className="h-8 w-24 rounded-full" />
-              <Skeleton className="hidden h-8 w-20 rounded-full sm:block" />
-              <Skeleton className="hidden h-8 w-24 rounded-full md:block" />
+              <Skeleton className="h-8 w-20 rounded-full" />
+              <Skeleton className="h-8 w-24 rounded-full" />
             </div>
           </div>
-          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-            {Array.from({ length: 8 }, (_, index) => (
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+            {Array.from({ length: 6 }, (_, index) => (
               <ListingCardSkeleton key={index} />
             ))}
           </div>

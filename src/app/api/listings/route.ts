@@ -5,6 +5,11 @@ import { dispatchAdminWhatsAppAlert } from "@/lib/notifications/adminAlert";
 import { isUserAdmin } from "@/lib/security/adminAuth";
 import { redactAccidentalPii, sanitizePublicUsername } from "@/lib/security/publicSanitizer";
 import { revalidatePublicHomepageCache } from "@/lib/cache/publicHomepageCache";
+import {
+  parseListingFilterParams,
+  parseNonNegativeIntParam,
+  parsePositiveIntParam,
+} from "@/lib/marketplace/listingFilters";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 
@@ -98,45 +103,28 @@ const listingCreateSchema = z.object({
 export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
-    const search = searchParams.get("search") || undefined;
-    const platform = (searchParams.get("platform") as any) || undefined;
-    const playstyle = (searchParams.get("playstyle") as any) || undefined;
-    const minPrice = searchParams.get("minPrice") ? Number(searchParams.get("minPrice")) : undefined;
-    const maxPrice = searchParams.get("maxPrice") ? Number(searchParams.get("maxPrice")) : undefined;
-    const minStrength = searchParams.get("minStrength") ? Number(searchParams.get("minStrength")) : undefined;
-    const minCoins = searchParams.get("minCoins") ? Number(searchParams.get("minCoins")) : undefined;
-    const minGp = searchParams.get("minGp") ? Number(searchParams.get("minGp")) : undefined;
-    const minEpics = searchParams.get("minEpics") ? Number(searchParams.get("minEpics")) : undefined;
-    const allowsSwap = searchParams.get("swap") === "1";
-    const manager = searchParams.get("manager") || undefined;
-    const sortBy = (searchParams.get("sortBy") as any) || "newest";
-    const limitParam = searchParams.get("limit");
-    const offsetParam = searchParams.get("offset");
-    const requestedLimit = limitParam === null ? 20 : Number(limitParam);
-    const requestedOffset = offsetParam === null ? 0 : Number(offsetParam);
-    const limit = Number.isFinite(requestedLimit)
-      ? Math.min(100, Math.max(1, Math.trunc(requestedLimit)))
-      : 20;
-    const offset = Number.isFinite(requestedOffset)
-      ? Math.min(50_000, Math.max(0, Math.trunc(requestedOffset)))
-      : 0;
+    const normalized = parseListingFilterParams(searchParams);
+    const parsedLimit = parsePositiveIntParam(searchParams.get("limit"));
+    const parsedOffset = parseNonNegativeIntParam(searchParams.get("offset"));
+    const limit = Math.min(100, Math.max(1, parsedLimit ?? 20));
+    const offset = Math.min(50_000, parsedOffset ?? 0);
 
     const supabase = await createServerSupabaseClient();
     const service = new ListingService(supabase);
 
     const result = await service.getListings({
-      search,
-      platform,
-      playstyle,
-      minPrice,
-      maxPrice,
-      minStrength,
-      minCoins,
-      minGp,
-      minEpics,
-      allowsSwap,
-      manager,
-      sortBy,
+      search: normalized.search,
+      platform: normalized.platform,
+      playstyle: normalized.playstyle,
+      minPrice: normalized.minPrice,
+      maxPrice: normalized.maxPrice,
+      minStrength: normalized.minStrength,
+      minCoins: normalized.minCoins,
+      minGp: normalized.minGp,
+      minEpics: normalized.minEpics,
+      allowsSwap: normalized.allowsSwap,
+      manager: normalized.manager,
+      sortBy: normalized.sortBy,
       limit,
       offset,
     });

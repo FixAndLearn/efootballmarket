@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { ShieldCheck, Shield, ShieldAlert, Crown, CheckCircle2, HelpCircle, Star, X, BadgeCheck } from "lucide-react";
 import { Profile } from "@/types/database";
 import { getSellerTier } from "@/lib/utils/sellerTier";
@@ -17,6 +17,17 @@ export function VerifiedSellerBadge({
   showPopover = true,
 }: VerifiedSellerBadgeProps) {
   const [popoverOpen, setPopoverOpen] = useState(false);
+
+  useEffect(() => {
+    if (!popoverOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setPopoverOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [popoverOpen]);
 
   const salesCount = Number(seller?.completed_sales_count || 0);
   const rating = Number(seller?.seller_rating || 0);
@@ -75,6 +86,7 @@ export function VerifiedSellerBadge({
         }}
         onMouseEnter={() => showPopover && setPopoverOpen(true)}
         onMouseLeave={() => showPopover && setPopoverOpen(false)}
+        aria-expanded={showPopover ? popoverOpen : undefined}
         title={tier.description}
         className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border font-semibold transition-colors ${
           showPopover ? "cursor-pointer" : "cursor-default"
@@ -91,7 +103,7 @@ export function VerifiedSellerBadge({
             e.preventDefault();
             e.stopPropagation();
           }}
-          className="absolute bottom-full right-0 sm:left-0 sm:right-auto mb-2 z-50 w-72 p-3.5 rounded-xl bg-sx-canvas border border-sx-border-strong shadow-xl space-y-2.5 text-left pointer-events-auto"
+          className="absolute bottom-full left-0 mb-2 z-50 w-64 max-w-[calc(100vw-2.5rem)] p-3.5 rounded-xl bg-sx-canvas border border-sx-border-strong shadow-xl space-y-2.5 text-left pointer-events-auto"
         >
           <div className="flex items-start justify-between gap-2 border-b border-sx-border pb-2">
             <div>
@@ -101,7 +113,7 @@ export function VerifiedSellerBadge({
             <button
               type="button"
               onClick={() => setPopoverOpen(false)}
-              className="p-0.5 text-sx-muted hover:text-sx-ink sm:hidden"
+              className="p-0.5 text-sx-muted hover:text-sx-ink"
               aria-label="Close badge info"
             >
               <X className="w-3.5 h-3.5" />

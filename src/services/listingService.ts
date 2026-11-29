@@ -6,6 +6,11 @@ import {
   PUBLIC_SELLER_PROFILE_SELECT,
   sanitizeListingForPublic,
 } from "@/lib/security/publicSanitizer";
+import {
+  tokenizeSearchQuery,
+  VALID_PLATFORMS,
+  VALID_PLAYSTYLES,
+} from "@/lib/marketplace/listingFilters";
 
 export interface ListingFilterParams {
   search?: string;
@@ -66,41 +71,44 @@ export class ListingService {
       offset = 0,
     } = filters;
 
+    const safeLimit = Number.isFinite(limit) ? Math.min(100, Math.max(1, Math.floor(limit))) : 20;
+    const safeOffset = Number.isFinite(offset) ? Math.min(50_000, Math.max(0, Math.floor(offset))) : 0;
+
     let query = this.supabase
       .from("listings")
       .select(`*, seller:profiles(${PUBLIC_SELLER_PROFILE_SELECT}), images:listing_images(*)`, { count: "exact" })
       .eq("status", "published")
       .is("deleted_at", null);
 
-    if (platform && platform !== "all") {
+    if (platform && platform !== "all" && VALID_PLATFORMS.has(platform)) {
       query = query.eq("platform", platform);
     }
 
-    if (playstyle && playstyle !== "all") {
+    if (playstyle && playstyle !== "all" && VALID_PLAYSTYLES.has(playstyle)) {
       query = query.eq("primary_playstyle", playstyle);
     }
 
-    if (minPrice !== undefined && minPrice > 0) {
+    if (minPrice !== undefined && Number.isFinite(minPrice) && minPrice > 0) {
       query = query.gte("price", minPrice);
     }
 
-    if (maxPrice !== undefined && maxPrice > 0) {
+    if (maxPrice !== undefined && Number.isFinite(maxPrice) && maxPrice > 0) {
       query = query.lte("price", maxPrice);
     }
 
-    if (minStrength !== undefined && minStrength > 0) {
+    if (minStrength !== undefined && Number.isFinite(minStrength) && minStrength > 0) {
       query = query.gte("overall_team_strength", minStrength);
     }
 
-    if (minCoins !== undefined && minCoins > 0) {
+    if (minCoins !== undefined && Number.isFinite(minCoins) && minCoins > 0) {
       query = query.gte("coin_balance", minCoins);
     }
 
-    if (minGp !== undefined && minGp > 0) {
+    if (minGp !== undefined && Number.isFinite(minGp) && minGp > 0) {
       query = query.gte("gp_balance", minGp);
     }
 
-    if (minEpics !== undefined && minEpics > 0) {
+    if (minEpics !== undefined && Number.isFinite(minEpics) && minEpics > 0) {
       query = query.gte("epic_players_count", minEpics);
     }
 
@@ -109,30 +117,36 @@ export class ListingService {
     }
 
     if (manager && manager.trim() !== "") {
-      query = query.ilike("manager_name", `%${manager.trim()}%`);
+      const cleanManager = manager.trim().replace(/[,()*"%\\]/g, " ").replace(/\s+/g, " ").trim();
+      if (cleanManager) {
+        query = query.ilike("manager_name", `%${cleanManager}%`);
+      }
     }
 
     if (search && search.trim() !== "") {
-      const sanitizedTerm = search.trim().replace(/[,()%]/g, " ").replace(/\s+/g, " ").trim();
-      if (sanitizedTerm) {
-        const ovrPlusMatch = sanitizedTerm.match(/^(\d{4})\+$/);
-        const exactOvrMatch = sanitizedTerm.match(/^(\d{4})$/);
+      const { minOvrPlus, tokens } = tokenizeSearchQuery(search);
+      if (minOvrPlus !== undefined) {
+        query = query.gte("overall_team_strength", minOvrPlus);
+      } else {
+        for (const token of tokens) {
+          const ovrPlusToken = token.match(/^(\d{4})\+$/);
+          if (ovrPlusToken) {
+            query = query.gte("overall_team_strength", Number(ovrPlusToken[1]));
+            continue;
+          }
 
-        if (ovrPlusMatch) {
-          const minOvr = Number(ovrPlusMatch[1]);
-          query = query.gte("overall_team_strength", minOvr);
-        } else {
+          const exactOvrToken = token.match(/^(\d{4})$/);
           const orClauses = [
-            `title.ilike.%${sanitizedTerm}%`,
-            `description.ilike.%${sanitizedTerm}%`,
-            `manager_name.ilike.%${sanitizedTerm}%`,
-            `dream_team_name.ilike.%${sanitizedTerm}%`,
+            `title.ilike.%${token}%`,
+            `description.ilike.%${token}%`,
+            `manager_name.ilike.%${token}%`,
+            `dream_team_name.ilike.%${token}%`,
           ];
           if (!filters._skipPlayerSearchCol) {
-            orClauses.push(`player_search_text.ilike.%${sanitizedTerm}%`);
+            orClauses.push(`player_search_text.ilike.%${token}%`);
           }
-          if (exactOvrMatch) {
-            orClauses.push(`overall_team_strength.eq.${Number(exactOvrMatch[1])}`);
+          if (exactOvrToken) {
+            orClauses.push(`overall_team_strength.eq.${Number(exactOvrToken[1])}`);
           }
           query = query.or(orClauses.join(","));
         }
@@ -162,7 +176,7 @@ export class ListingService {
         break;
     }
 
-    query = query.range(offset, offset + limit - 1);
+    query = query.range(safeOffset, safeOffset + safeLimit - 1);
 
     const { data, count, error } = await query;
 

@@ -288,6 +288,24 @@ test("Interactive upgrades & TOC jump links behave accurately", async ({ page })
   await expect(page.getByText("KES 15,600", { exact: true }).first()).toBeVisible();
   await expect(page.getByText("KES 500", { exact: true }).first()).toBeVisible();
 
+  // 0b. Page 2 (/browse): Smart query parsing inside Browse + invalid query guard
+  const browseRes = await gotoAuditRoute(page, "/browse");
+  expect(browseRes?.status(), "Unexpected status on /browse").toBeLessThan(400);
+  await expect(page.getByRole("heading", { name: "Browse Squads", level: 1 })).toBeVisible();
+  const browseSearchInput = page.locator('input[placeholder*="ios under 3k"]:visible').first();
+  await expect(browseSearchInput).toBeVisible();
+  await browseSearchInput.fill("ios under 3k");
+  await browseSearchInput.press("Enter");
+  await expect(page).toHaveURL(/\/browse\?(?=.*platform=ios)(?=.*maxPrice=3000)/, { timeout: 15000 });
+
+  const invalidBrowseRes = await gotoAuditRoute(
+    page,
+    "/browse?platform=bogus&minCoins=abc&minPrice=5000&maxPrice=1000"
+  );
+  expect(invalidBrowseRes?.status(), "Unexpected status on malformed /browse query").toBeLessThan(400);
+  await expect(page.getByText("Your minimum price is higher than your maximum")).toBeVisible();
+  await expect(page.getByText("NaN+ Coins")).toHaveCount(0);
+
   // 1. Live Fee & Payout Calculator on /pricing
   const pricingRes = await gotoAuditRoute(page, "/pricing");
   expect(pricingRes?.status(), "Unexpected status on /pricing").toBeLessThan(400);

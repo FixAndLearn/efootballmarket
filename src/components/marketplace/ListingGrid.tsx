@@ -4,7 +4,7 @@ import React from "react";
 import Link from "next/link";
 import { Listing } from "@/types/database";
 import { SearchX, ArrowRight, RotateCcw, X } from "lucide-react";
-import { Button } from "@/components/ui/Button";
+import { getButtonClasses } from "@/components/ui/Button";
 import { ListingCard } from "./ListingCard";
 import { AdBanner } from "@/components/common/AdBanner";
 import { useRealtimeListings } from "@/hooks/useRealtimeListings";
@@ -56,8 +56,8 @@ export function ListingGrid({ listings: initialListings, filters, isLoading = fa
 
   if (isLoading) {
     return (
-      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-5">
-        {Array.from({ length: 8 }).map((_, index) => (
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+        {Array.from({ length: 6 }).map((_, index) => (
           <div key={index} className="space-y-3 animate-pulse">
             <div className="aspect-[4/3] bg-sx-stone rounded-md" />
             <div className="h-4 bg-sx-elevated rounded w-4/5" />
@@ -82,11 +82,12 @@ export function ListingGrid({ listings: initialListings, filters, isLoading = fa
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <Link href={`/listings/${newListingAlert.id}`}>
-              <Button variant="primary" size="sm">
-                <span>View</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </Button>
+            <Link
+              href={`/listings/${newListingAlert.id}`}
+              className={getButtonClasses({ variant: "primary", size: "sm" })}
+            >
+              <span>View</span>
+              <ArrowRight className="w-3.5 h-3.5" />
             </Link>
             <button
               type="button"
@@ -117,23 +118,26 @@ export function ListingGrid({ listings: initialListings, filters, isLoading = fa
 
           <div className="flex flex-wrap items-center justify-center gap-3">
             {hasActiveFilters ? (
-              <Link href="/browse">
-                <Button variant="primary" size="sm">
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Reset Filters</span>
-                </Button>
+              <Link
+                href="/browse"
+                className={getButtonClasses({ variant: "primary", size: "sm" })}
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Reset Filters</span>
               </Link>
             ) : (
-              <Link href="/seller/create-listing">
-                <Button variant="primary" size="sm">
-                  Sell Your Squad
-                </Button>
+              <Link
+                href="/seller/create-listing"
+                className={getButtonClasses({ variant: "primary", size: "sm" })}
+              >
+                Sell Your Squad
               </Link>
             )}
-            <Link href="/wanted">
-              <Button variant="outline" size="sm">
-                Post Buyer Request
-              </Button>
+            <Link
+              href="/wanted"
+              className={getButtonClasses({ variant: "outline", size: "sm" })}
+            >
+              Post Buyer Request
             </Link>
           </div>
 
@@ -141,8 +145,8 @@ export function ListingGrid({ listings: initialListings, filters, isLoading = fa
             <div className="flex flex-wrap items-center justify-center gap-1.5 pt-5 text-xs">
               <span className="text-sx-muted mr-1">Try popular:</span>
               {[
-                { label: "Under KES 1,000", href: "/browse?maxPrice=1000" },
-                { label: "3150+ OVR", href: "/browse?minStrength=3150" },
+                { label: "Under KES 1,500", href: "/browse?maxPrice=1500" },
+                { label: "3200+ OVR", href: "/browse?minStrength=3200" },
                 { label: "Android Squads", href: "/browse?platform=android" },
                 { label: "Lowest Price", href: "/browse?sortBy=price_asc" },
               ].map((chip) => (
@@ -158,18 +162,18 @@ export function ListingGrid({ listings: initialListings, filters, isLoading = fa
           )}
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
           {listings.map((listing, index) => (
             <React.Fragment key={listing.id}>
               <ListingCard
                 listing={listing}
-                priority={index < 2}
+                priority={index < 3}
                 initialFavorited={favoriteStatuses[listing.id]}
                 favoriteStatusLoading={
                   favoriteStatusesLoading && favoriteStatuses[listing.id] === undefined
                 }
               />
-              {index === 7 && listings.length > 8 && (
+              {index === 5 && listings.length > 6 && (
                 <div className="col-span-full">
                   <AdBanner slot="browse_in_feed_grid" format="in-feed" hasContent={true} />
                 </div>
