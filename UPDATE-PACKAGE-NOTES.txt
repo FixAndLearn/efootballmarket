@@ -1,0 +1,11 @@
+eFootballMarket EFM Trust Check + missing badge fix
+
+BADGE FIX: is_verified_seller was hidden when the database seller_tier was set to new/established/trusted because tier status returned first. Explicit ID verification now takes precedence over unverified sales tiers (recall restrictions remain highest priority), so the existing ID-Verified badge can actually render on listings/storefronts.
+
+NEW LOW-DATA EFM TRUST CHECK: /seller/verification is now an application/status page. It reuses the seller's saved M-Pesa/WhatsApp contact; asks only for in-game display name, platform, optional reviewer note, and consent to a short live in-game ownership check. It explicitly never requests government ID documents, Konami password, OTP, recovery code, or remote access. Requests are rate-limited and stored in a new service-role-only table. Admins review via Admin Console > EFM Trust Checks; can start review, request information, approve, decline, or revoke. Approval sets a separate public is_efm_trust_verified marker and displays an EFM Checked badge (distinct from ID-Verified). Notifications, audit logging, and privacy/terms/badge guide copy updated.
+
+REQUIRED DB STEP BEFORE DEPLOY: In Supabase SQL Editor, run the migration file `supabase/migrations/20261117193000_efm_seller_trust_check.sql` from this package. It adds the table/columns, public read permission for the non-sensitive badge boolean, and a trigger preventing self-awarding the badge. This migration has NOT been applied by this assistant. Deploying app code before applying it can break public listing queries that select the new badge flag.
+
+Validation passed: npm run build; npm run typecheck; npm run lint -- --no-cache. Not deployed. No live Supabase records were changed. ZIP integrity passed.
+
+Also includes earlier local updates. Excludes .env/private credentials, dependencies/build caches, previous ZIP exports, and public/videos/konami-id-escrow-guide.mp4.
