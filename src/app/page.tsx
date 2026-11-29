@@ -27,7 +27,7 @@ import { SmartSearchBar } from "@/components/marketplace/SmartSearchBar";
 import { RecentlyViewedRow } from "@/components/marketplace/RecentlyViewedRow";
 import { QuietAlertOptIn } from "@/components/common/QuietAlertOptIn";
 import { getCategoryLabel } from "@/lib/data/editorialGuides";
-import { Button } from "@/components/ui/Button";
+import { getButtonClasses } from "@/components/ui/Button";
 import { DetailTabLink } from "@/components/ui/DetailTabLink";
 import { formatCurrency, getPlatformLabel } from "@/lib/utils";
 import {
@@ -174,10 +174,15 @@ async function CommunityActivitySection() {
                   <p className="text-xs text-sx-muted">
                     Looking for a specific OVR or Epic card? Post what you want and let sellers come to you.
                   </p>
-                  <Link href="/wanted" className="shrink-0">
-                    <Button variant="outline" size="sm">
-                      Post Request
-                    </Button>
+                  <Link
+                    href="/wanted"
+                    className={getButtonClasses({
+                      variant: "outline",
+                      size: "sm",
+                      className: "shrink-0",
+                    })}
+                  >
+                    Post Request
                   </Link>
                 </div>
               )}
@@ -204,10 +209,15 @@ async function CommunityActivitySection() {
                   Post your target OVR, players, and KES budget for sellers to match.
                 </span>
               </div>
-              <Link href="/wanted" className="shrink-0">
-                <Button variant="outline" size="sm">
-                  Request a Squad
-                </Button>
+              <Link
+                href="/wanted"
+                className={getButtonClasses({
+                  variant: "outline",
+                  size: "sm",
+                  className: "shrink-0",
+                })}
+              >
+                Request a Squad
               </Link>
             </div>
           </div>
@@ -429,24 +439,28 @@ export default async function HomePage() {
               {/* Primary CTAs: side-by-side on mobile & desktop */}
               <div className="space-y-3 sm:space-y-3.5 pt-0.5 sm:pt-1">
                 <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 sm:gap-3">
-                  <Link href="/browse" className="sm:w-auto">
-                    <Button
-                      variant="primary"
-                      size="lg"
-                      className="w-full sm:w-auto min-h-[44px] sm:min-h-[46px] px-3 sm:px-6 text-xs sm:text-sm whitespace-nowrap"
-                    >
-                      <span>Browse Squads{totalSquads > 0 ? ` (${totalSquads})` : ""}</span>
-                      <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-                    </Button>
+                  <Link
+                    href="/browse"
+                    className={getButtonClasses({
+                      variant: "primary",
+                      size: "lg",
+                      className:
+                        "w-full sm:w-auto min-h-[44px] sm:min-h-[46px] px-3 sm:px-6 text-xs sm:text-sm whitespace-nowrap",
+                    })}
+                  >
+                    <span>Browse Squads{totalSquads > 0 ? ` (${totalSquads})` : ""}</span>
+                    <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
                   </Link>
-                  <Link href="/seller/create-listing" className="sm:w-auto">
-                    <Button
-                      variant="outline"
-                      size="lg"
-                      className="w-full sm:w-auto min-h-[44px] sm:min-h-[46px] px-3 sm:px-6 text-xs sm:text-sm whitespace-nowrap"
-                    >
-                      <span>Sell Your Squad</span>
-                    </Button>
+                  <Link
+                    href="/seller/create-listing"
+                    className={getButtonClasses({
+                      variant: "outline",
+                      size: "lg",
+                      className:
+                        "w-full sm:w-auto min-h-[44px] sm:min-h-[46px] px-3 sm:px-6 text-xs sm:text-sm whitespace-nowrap",
+                    })}
+                  >
+                    <span>Sell Your Squad</span>
                   </Link>
                 </div>
 
@@ -507,15 +521,25 @@ export default async function HomePage() {
                 </p>
               </div>
               <div className="w-full md:w-auto flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
-                <Link href="/browse">
-                  <Button variant="primary" size="md" className="w-full sm:w-auto h-10">
-                    Browse Catalogue
-                  </Button>
+                <Link
+                  href="/browse"
+                  className={getButtonClasses({
+                    variant: "primary",
+                    size: "md",
+                    className: "w-full sm:w-auto h-10",
+                  })}
+                >
+                  Browse Catalogue
                 </Link>
-                <Link href="/seller/create-listing">
-                  <Button variant="outline" size="md" className="w-full sm:w-auto h-10">
-                    Sell Your Squad
-                  </Button>
+                <Link
+                  href="/seller/create-listing"
+                  className={getButtonClasses({
+                    variant: "outline",
+                    size: "md",
+                    className: "w-full sm:w-auto h-10",
+                  })}
+                >
+                  Sell Your Squad
                 </Link>
               </div>
             </div>
@@ -531,10 +555,15 @@ export default async function HomePage() {
               </div>
               <div className="w-full md:w-auto flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
                 <QuietAlertOptIn topic="new_squads" compact />
-                <Link href="/seller/create-listing">
-                  <Button variant="outline" size="md" className="w-full sm:w-auto h-10">
-                    Sell Your Squad
-                  </Button>
+                <Link
+                  href="/seller/create-listing"
+                  className={getButtonClasses({
+                    variant: "outline",
+                    size: "md",
+                    className: "w-full sm:w-auto h-10",
+                  })}
+                >
+                  Sell Your Squad
                 </Link>
               </div>
             </div>

@@ -180,6 +180,7 @@ for (const theme of ["light", "dark"] as ThemeMode[]) {
       }, testInfo) => {
         const failedSameOriginAssets: string[] = [];
         const consoleErrors: string[] = [];
+        const consoleDiagnostics: string[] = [];
 
         await applyThemeBeforeLoad(page, theme);
 
@@ -188,6 +189,12 @@ for (const theme of ["light", "dark"] as ThemeMode[]) {
           const status = res.status();
           if (status >= 400 && (url.includes("/images/") || url.includes("/videos/") || url.includes("/_next/static/"))) {
             failedSameOriginAssets.push(`${status} ${url}`);
+          }
+        });
+
+        page.on("console", (msg) => {
+          if (msg.type() === "error") {
+            consoleDiagnostics.push(msg.text().slice(0, 600));
           }
         });
 
@@ -204,7 +211,10 @@ for (const theme of ["light", "dark"] as ThemeMode[]) {
         expect(audit.horizontalOverflow, `Horizontal overflow on ${route.path} (${theme})`).toBeLessThanOrEqual(2);
         expect(failedSameOriginAssets, `Failed static assets on ${route.path}`).toEqual([]);
         expect(audit.brokenImages, `Broken <img> elements on ${route.path}`).toEqual([]);
-        expect(consoleErrors, `Uncaught page errors on ${route.path}`).toEqual([]);
+        expect(
+          consoleErrors,
+          `Uncaught page errors on ${route.path}${consoleDiagnostics.length ? ` | console: ${consoleDiagnostics.join(" || ")}` : ""}`
+        ).toEqual([]);
         expect(
           audit.lowContrastSamples,
           `WCAG contrast failures on ${route.path} (${theme})`
@@ -225,7 +235,8 @@ test("Interactive upgrades & TOC jump links behave accurately", async ({ page })
   await applyThemeBeforeLoad(page, "light");
 
   // 0. Page 1 (/): Interactive Smart Query Parser + Escrow Breakdown Simulator
-  await page.goto("/", { waitUntil: "load" });
+  const homeRes = await page.goto("/", { waitUntil: "load" });
+  expect(homeRes?.status(), "Unexpected status on /").toBeLessThan(400);
   const heroSearch = page.getByRole("combobox", { name: "Search squads by player, OVR, or coach" });
   await expect(heroSearch).toBeVisible();
   await heroSearch.fill("gullit ios under 3k 3200+ swap");

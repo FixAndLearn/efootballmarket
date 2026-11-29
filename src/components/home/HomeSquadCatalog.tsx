@@ -9,7 +9,7 @@ import {
   computeHomeMarketTiers,
   MarketTierTabId,
 } from "@/lib/home/homepageInsights";
-import { Button } from "@/components/ui/Button";
+import { Button, getButtonClasses } from "@/components/ui/Button";
 import { ArrowDownUp, ArrowRight, ChevronDown } from "lucide-react";
 
 type HomeTabId =
@@ -161,7 +161,7 @@ export function HomeSquadCatalog({
                     : "bg-sx-subtle hover:bg-sx-stone border-sx-border hover:border-sx-border-strong"
                 }`}
               >
-                <div className="flex items-center justify-between gap-2">
+                <span className="flex items-center justify-between gap-2 w-full">
                   <span className="text-[11px] font-bold uppercase tracking-wider text-sx-muted truncate">
                     {tier.title}
                   </span>
@@ -174,13 +174,13 @@ export function HomeSquadCatalog({
                   >
                     {tier.count}
                   </span>
-                </div>
-                <div className="text-sm sm:text-base font-extrabold font-mono text-sx-ink mt-1">
+                </span>
+                <span className="block text-sm sm:text-base font-extrabold font-mono text-sx-ink mt-1">
                   {tier.headlineStat}
-                </div>
-                <div className="text-[11px] text-sx-muted mt-0.5 truncate">
+                </span>
+                <span className="block text-[11px] text-sx-muted mt-0.5 truncate">
                   {tier.sublabel}
-                </div>
+                </span>
               </button>
             );
           })}
@@ -282,15 +282,16 @@ export function HomeSquadCatalog({
                 </span>
               </Button>
             )}
-            <Link href={activeTabMeta?.browseHref || "/browse"}>
-              <Button variant="outline" size="md">
-                <span>
-                  {activeTab === "all"
-                    ? `View All ${totalSquads} Squad Listings`
-                    : `Browse All ${activeTabMeta.label} Squads`}
-                </span>
-                <ArrowRight className="w-4 h-4" />
-              </Button>
+            <Link
+              href={activeTabMeta?.browseHref || "/browse"}
+              className={getButtonClasses({ variant: "outline", size: "md" })}
+            >
+              <span>
+                {activeTab === "all"
+                  ? `View All ${totalSquads} Squad Listings`
+                  : `Browse All ${activeTabMeta.label} Squads`}
+              </span>
+              <ArrowRight className="w-4 h-4" />
             </Link>
           </div>
         )}
@@ -304,10 +305,15 @@ export function HomeSquadCatalog({
             These shortcuts filter the newest listings shown on the homepage. Open the full catalogue to check every active squad for {activeTabMeta?.label.toLowerCase()} matches, or switch back to Latest Squads.
           </p>
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2 pt-1">
-            <Link href={activeTabMeta?.browseHref || "/browse"}>
-              <Button variant="primary" size="sm" className="w-full sm:w-auto">
-                <span>Browse {activeTabMeta?.label} Squads</span>
-              </Button>
+            <Link
+              href={activeTabMeta?.browseHref || "/browse"}
+              className={getButtonClasses({
+                variant: "primary",
+                size: "sm",
+                className: "w-full sm:w-auto",
+              })}
+            >
+              <span>Browse {activeTabMeta?.label} Squads</span>
             </Link>
             <Button
               type="button"

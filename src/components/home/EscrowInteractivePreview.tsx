@@ -106,24 +106,26 @@ export function EscrowInteractivePreview() {
               type="button"
               aria-pressed={isSelected}
               onClick={() => setActiveIdx(idx)}
-              className={`text-left p-4 rounded-xl border transition-colors cursor-pointer space-y-1 ${
+              className={`text-left p-4 rounded-xl border transition-colors cursor-pointer space-y-1 flex flex-col items-stretch ${
                 isSelected
                   ? "bg-sx-canvas border-sx-green-border shadow-raised ring-1 ring-sx-green-border/50"
                   : "bg-sx-canvas hover:bg-sx-stone/40 border-sx-border"
               }`}
             >
-              <div className="flex items-center justify-between gap-2">
+              <span className="flex items-center justify-between gap-2">
                 <span className="text-[10px] font-mono font-bold text-sx-green-text">
                   STEP {item.num}
                 </span>
                 {isSelected && (
                   <span className="w-2 h-2 rounded-full bg-sx-green" aria-hidden="true" />
                 )}
-              </div>
-              <h3 className="text-sm font-bold text-sx-ink font-display">
+              </span>
+              <span className="block text-sm font-bold text-sx-ink font-display">
                 {item.step}
-              </h3>
-              <p className="text-xs text-sx-muted leading-relaxed">{item.shortDesc}</p>
+              </span>
+              <span className="block text-xs text-sx-muted leading-relaxed">
+                {item.shortDesc}
+              </span>
             </button>
           );
         })}
