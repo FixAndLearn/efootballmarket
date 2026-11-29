@@ -270,6 +270,14 @@ test("Every isUserAdmin call passes is_suspended and SEO 404 guards remain intac
   );
   assert.equal(migrationSql.includes("REVOKE UPDATE ON public.profiles FROM anon;"), true);
   assert.equal(migrationSql.includes("ALTER EXTENSION"), false);
+
+  const anonRlsMigration = readRepoFile("supabase/migrations/20261129165458_fix_anon_listings_rls.sql");
+  assert.equal(anonRlsMigration.includes('CREATE POLICY "Public published listings viewable"'), true);
+  assert.equal(anonRlsMigration.includes("TO anon"), true);
+
+  const homePageSrc = readRepoFile("src/app/page.tsx");
+  assert.equal(homePageSrc.includes("Promise.allSettled"), true);
+  assert.equal(homePageSrc.includes("listingsLoadError"), true);
 });
 
 test("Site-wide visual, asset, and UX regression guards hold", () => {

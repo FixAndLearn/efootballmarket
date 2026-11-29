@@ -81,7 +81,7 @@ export function HomeSquadCatalog({ listings, totalSquads }: HomeSquadCatalogProp
           <ListingCard
             key={listing.id}
             listing={listing}
-            priority={activeTab === "all" && idx < 2}
+            priority={idx < 2}
             initialFavorited={favoriteStatuses[listing.id]}
             favoriteStatusLoading={
               favoriteStatusesLoading && favoriteStatuses[listing.id] === undefined
@@ -113,19 +113,23 @@ export function HomeSquadCatalog({ listings, totalSquads }: HomeSquadCatalogProp
             No recent squads in this quick view
           </p>
           <p className="text-xs text-sx-muted max-w-md mx-auto leading-relaxed">
-            These shortcuts filter the newest listings shown on the homepage. Open the full catalogue to check every active squad for {activeTabMeta?.label.toLowerCase()} matches, or post a request if you have a specific target.
+            These shortcuts filter the newest listings shown on the homepage. Open the full catalogue to check every active squad for {activeTabMeta?.label.toLowerCase()} matches, or switch back to Latest Squads.
           </p>
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2 pt-1">
             <Link href={activeTabMeta?.browseHref || "/browse"}>
               <Button variant="primary" size="sm" className="w-full sm:w-auto">
-                <span>Browse matching squads</span>
+                <span>Browse {activeTabMeta?.label} Squads</span>
               </Button>
             </Link>
-            <Link href="/wanted">
-              <Button variant="outline" size="sm" className="w-full sm:w-auto">
-                <span>Post a wanted request</span>
-              </Button>
-            </Link>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="w-full sm:w-auto"
+              onClick={() => setActiveTab("all")}
+            >
+              Show Latest Squads
+            </Button>
           </div>
         </div>
       )}

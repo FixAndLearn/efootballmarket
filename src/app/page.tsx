@@ -321,20 +321,11 @@ async function GuidesSection() {
 export default async function HomePage() {
   const supabase = await createServerSupabaseClient();
   const listingService = new ListingService(supabase);
+  const metricsClient = hasServiceRoleKey() ? createAdminClient() : supabase;
 
   let listings: Listing[] = [];
   let totalSquads = 0;
-
-  try {
-    const listingsResult = await listingService
-      .getListings({ limit: 16, sortBy: "newest" })
-      .catch(() => ({ listings: [], totalCount: 0 }));
-
-    listings = listingsResult.listings || [];
-    totalSquads = listingsResult.totalCount || listings.length;
-  } catch (err) {
-    console.error("HomePage listings query error:", err);
-  }
+  let listingsLoadError = false;
 
   // Real platform metrics — no hardcoded numbers. If the RPC is unavailable we
   // render nothing rather than invent a statistic.
@@ -344,9 +335,22 @@ export default async function HomePage() {
     registered_traders: number;
     active_tournaments: number;
   } | null = null;
-  try {
-    const metricsClient = hasServiceRoleKey() ? createAdminClient() : supabase;
-    const { data, error } = await metricsClient.rpc("get_public_platform_metrics");
+
+  const [listingsOutcome, metricsOutcome] = await Promise.allSettled([
+    listingService.getListings({ limit: 36, sortBy: "newest" }),
+    metricsClient.rpc("get_public_platform_metrics"),
+  ]);
+
+  if (listingsOutcome.status === "fulfilled") {
+    listings = listingsOutcome.value.listings || [];
+    totalSquads = listingsOutcome.value.totalCount || listings.length;
+  } else {
+    listingsLoadError = true;
+    console.error("HomePage listings query error:", listingsOutcome.reason);
+  }
+
+  if (metricsOutcome.status === "fulfilled") {
+    const { data, error } = metricsOutcome.value;
     if (!error && data && typeof data === "object") {
       const raw = data as Record<string, unknown>;
       const countValue = (value: unknown) => {
@@ -359,9 +363,11 @@ export default async function HomePage() {
         registered_traders: countValue(raw.registered_traders),
         active_tournaments: countValue(raw.active_tournaments),
       };
+    } else if (error) {
+      console.error("HomePage platform metrics RPC error:", error.message);
     }
-  } catch (metricsErr) {
-    console.error("HomePage platform metrics error:", metricsErr);
+  } else {
+    console.error("HomePage platform metrics error:", metricsOutcome.reason);
   }
 
   // Top squad with a screenshot for the contextual hero preview card
@@ -413,10 +419,10 @@ export default async function HomePage() {
       />
 
       {/* 1. SQUAD-FIRST HERO SCREEN */}
-      <section className="pt-3 pb-6 sm:pt-8 sm:pb-10">
+      <section className="pt-3 pb-5 sm:pt-7 sm:pb-9">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="rounded-3xl bg-sx-subtle border border-sx-border shadow-raised grid grid-cols-1 lg:grid-cols-12 items-stretch overflow-hidden">
-            <div className="lg:col-span-7 min-w-0 p-4 sm:p-9 lg:p-11 flex flex-col justify-between space-y-4 sm:space-y-6">
+            <div className="lg:col-span-7 min-w-0 p-4 sm:p-8 lg:p-10 flex flex-col justify-between space-y-3.5 sm:space-y-5">
               <div className="space-y-3 sm:space-y-4">
                 {totalSquads > 0 && (
                   <div className="inline-flex flex-wrap items-center gap-2 px-3 py-1 rounded-full bg-sx-canvas border border-sx-border text-[11px] font-medium text-sx-muted">
@@ -429,7 +435,7 @@ export default async function HomePage() {
                   </div>
                 )}
 
-                <h1 className="text-[27px] sm:text-[40px] lg:text-[46px] font-extrabold font-display tracking-[-0.035em] text-sx-ink leading-[1.08] sm:leading-[1.06] text-balance">
+                <h1 className="text-[26px] sm:text-[38px] lg:text-[44px] font-extrabold font-display tracking-[-0.035em] text-sx-ink leading-[1.08] sm:leading-[1.06] text-balance">
                   Find Your Next eFootball Squad in Kenya.
                 </h1>
 
@@ -439,9 +445,9 @@ export default async function HomePage() {
                   Squad details are seller-provided, not pre-audited. Eligible checkout orders include a 24-hour in-game inspection window.
                 </p>
 
-                {/* Quick Filter Pills */}
-                <div className="flex items-center gap-1.5 flex-wrap text-[11px] sm:text-xs">
-                  <span className="text-sx-muted font-medium mr-0.5">Popular:</span>
+                {/* Quick Filter Pills: single-line rail on mobile to keep live stock closer to the fold */}
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar sm:flex-wrap sm:overflow-visible text-[11px] sm:text-xs pb-0.5 sm:pb-0">
+                  <span className="text-sx-muted font-medium mr-0.5 shrink-0">Popular:</span>
                   {[
                     { label: "Under KES 1,000", href: "/browse?maxPrice=1000" },
                     { label: "3200+ OVR", href: "/browse?minStrength=3200" },
@@ -453,7 +459,7 @@ export default async function HomePage() {
                     <Link
                       key={pill.label}
                       href={pill.href}
-                      className="min-h-[32px] inline-flex items-center px-3 py-1 rounded-full bg-sx-stone/80 hover:bg-sx-elevated border border-sx-border-strong/70 hover:border-sx-green-text text-sx-ink font-semibold transition-colors"
+                      className="min-h-[32px] shrink-0 whitespace-nowrap inline-flex items-center px-3 py-1 rounded-full bg-sx-stone/80 hover:bg-sx-elevated border border-sx-border-strong/70 hover:border-sx-green-text text-sx-ink font-semibold transition-colors"
                     >
                       {pill.label}
                     </Link>
@@ -461,24 +467,24 @@ export default async function HomePage() {
                 </div>
               </div>
 
-              {/* Primary CTAs: Browse Squads beside Sell Your Squad */}
-              <div className="space-y-3 sm:space-y-4 pt-0.5 sm:pt-1">
-                <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2.5 sm:gap-3">
-                  <Link href="/browse" className="w-full sm:w-auto">
+              {/* Primary CTAs: side-by-side on mobile & desktop */}
+              <div className="space-y-3 sm:space-y-3.5 pt-0.5 sm:pt-1">
+                <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 sm:gap-3">
+                  <Link href="/browse" className="sm:w-auto">
                     <Button
                       variant="primary"
                       size="lg"
-                      className="w-full sm:w-auto min-h-[46px] whitespace-nowrap"
+                      className="w-full sm:w-auto min-h-[44px] sm:min-h-[46px] px-3 sm:px-6 text-xs sm:text-sm whitespace-nowrap"
                     >
                       <span>Browse Squads{totalSquads > 0 ? ` (${totalSquads})` : ""}</span>
-                      <ArrowRight className="w-4 h-4 shrink-0" />
+                      <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
                     </Button>
                   </Link>
-                  <Link href="/seller/create-listing" className="w-full sm:w-auto">
+                  <Link href="/seller/create-listing" className="sm:w-auto">
                     <Button
                       variant="outline"
                       size="lg"
-                      className="w-full sm:w-auto min-h-[46px] whitespace-nowrap"
+                      className="w-full sm:w-auto min-h-[44px] sm:min-h-[46px] px-3 sm:px-6 text-xs sm:text-sm whitespace-nowrap"
                     >
                       <span>Sell Your Squad</span>
                     </Button>
@@ -523,6 +529,13 @@ export default async function HomePage() {
                       <span>
                         In Stock &middot; {getShortPlatformLabel(heroSpotlightSquad.platform)} &middot;{" "}
                         {heroSpotlightSquad.overall_team_strength} OVR
+                        {((heroSpotlightSquad.epic_players_count || 0) +
+                          (heroSpotlightSquad.big_time_players_count || 0)) > 0
+                          ? ` · ${
+                              (heroSpotlightSquad.epic_players_count || 0) +
+                              (heroSpotlightSquad.big_time_players_count || 0)
+                            } Epics`
+                          : ""}
                       </span>
                     </div>
                     <p className="text-sm font-bold text-white truncate mt-0.5 font-display">
@@ -545,8 +558,8 @@ export default async function HomePage() {
         </div>
       </section>
 
-      {/* 2. AVAILABLE SQUADS GRID (With Instant Zero-Reload Category Tabs) */}
-      <section className="py-8 sm:py-10 border-t border-sx-border">
+      {/* 2. AVAILABLE SQUADS GRID (Inventory First, Instant Zero-Reload Category Tabs) */}
+      <section className="py-7 sm:py-10 border-t border-sx-border">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-5">
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
             <div>
@@ -566,10 +579,31 @@ export default async function HomePage() {
             </Link>
           </div>
 
-          <WhatsAppChannelBanner variant="compact" />
-
           {listings.length > 0 ? (
             <HomeSquadCatalog listings={listings} totalSquads={totalSquads} />
+          ) : listingsLoadError ? (
+            <div className="rounded-xl bg-sx-subtle border border-sx-border p-6 flex flex-col md:flex-row items-start md:items-center justify-between gap-5">
+              <div className="space-y-1.5 max-w-lg">
+                <h3 className="text-base font-bold text-sx-ink font-display">
+                  Could not load open squads right now
+                </h3>
+                <p className="text-xs sm:text-sm text-sx-muted leading-relaxed">
+                  We had a temporary connection hiccup fetching live squads. Please refresh or open the full browse catalogue.
+                </p>
+              </div>
+              <div className="w-full md:w-auto flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                <Link href="/browse">
+                  <Button variant="primary" size="md" className="w-full sm:w-auto h-10">
+                    Browse Catalogue
+                  </Button>
+                </Link>
+                <Link href="/seller/create-listing">
+                  <Button variant="outline" size="md" className="w-full sm:w-auto h-10">
+                    Sell Your Squad
+                  </Button>
+                </Link>
+              </div>
+            </div>
           ) : (
             <div className="rounded-xl bg-sx-subtle border border-sx-border p-6 flex flex-col md:flex-row items-start md:items-center justify-between gap-5">
               <div className="space-y-1.5 max-w-lg">
@@ -590,11 +624,10 @@ export default async function HomePage() {
               </div>
             </div>
           )}
+
+          <WhatsAppChannelBanner variant="compact" />
         </div>
       </section>
-
-      {/* 2B. RECENTLY INSPECTED SQUADS (Aligned Full-Width Section) */}
-      <RecentlyViewedRow title="Continue Inspecting" minItems={1} />
 
       {/* 3. OUR MARKETPLACE, ESCROW & CONCIERGE SERVICES */}
       <section className="py-9 sm:py-11 border-t border-sx-border">
@@ -617,7 +650,7 @@ export default async function HomePage() {
             </Link>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4">
             {[
               {
                 icon: Store,
@@ -625,6 +658,7 @@ export default async function HomePage() {
                 desc: "Browse seller-listed Android, iOS, PS5 & PC accounts. Squad stats and player names are seller-provided, not pre-audited; eligible checkout orders include a 24-hour buyer inspection and escrow hold.",
                 cta: "List or Browse Squads",
                 href: "/seller/create-listing",
+                spanClass: "lg:col-span-3",
               },
               {
                 icon: Target,
@@ -632,6 +666,7 @@ export default async function HomePage() {
                 desc: "Looking for 3150+ OVR or specific Epics like Gullit, Vieira, or Blitz Curler Son? Post your KES budget and let our desk and participating sellers respond.",
                 cta: "Request Your Dream Squad",
                 href: "/wanted",
+                spanClass: "lg:col-span-3",
               },
               {
                 icon: ArrowLeftRight,
@@ -639,6 +674,7 @@ export default async function HomePage() {
                 desc: "Browse squads marked open to swaps and send a proposal from the listing page. A proposal is not an order; only marketplace checkout has buyer protection.",
                 cta: "Browse Swap-Open Squads",
                 href: "/browse?swap=1",
+                spanClass: "lg:col-span-2",
               },
               {
                 icon: Trophy,
@@ -646,6 +682,7 @@ export default async function HomePage() {
                 desc: "Enter competitive 1v1 fixtures or host 4–16 player knockout tournaments for your clan with automated brackets and M-Pesa prize pool custody.",
                 cta: "Explore or Host Cups",
                 href: "/tournaments",
+                spanClass: "lg:col-span-2",
               },
               {
                 icon: ShieldAlert,
@@ -653,6 +690,7 @@ export default async function HomePage() {
                 desc: "Check any 07.../01... phone number for verified fraud reports before trading, or chat with Brian Okibo's Nairobi desk for Konami ID rebinding support.",
                 cta: "Run Trader Phone Check",
                 href: "/scammer-check",
+                spanClass: "sm:col-span-2 lg:col-span-2",
               },
             ].map((srv) => {
               const Icon = srv.icon;
@@ -660,7 +698,7 @@ export default async function HomePage() {
                 <Link
                   key={srv.title}
                   href={srv.href}
-                  className="group p-5 rounded-2xl bg-sx-subtle hover:bg-sx-stone border border-sx-border hover:border-sx-green-border transition flex flex-col justify-between space-y-4"
+                  className={`group p-5 rounded-2xl bg-sx-subtle hover:bg-sx-stone border border-sx-border hover:border-sx-green-border transition flex flex-col justify-between space-y-4 ${srv.spanClass}`}
                 >
                   <div className="space-y-2.5">
                     <div className="w-9 h-9 rounded-xl bg-sx-canvas border border-sx-border flex items-center justify-center text-sx-green-text group-hover:border-sx-green-border transition-colors">
@@ -681,6 +719,9 @@ export default async function HomePage() {
           </div>
         </div>
       </section>
+
+      {/* 3B. RECENTLY INSPECTED SQUADS (Below initial fold to eliminate repeat-visit CLS) */}
+      <RecentlyViewedRow title="Continue Inspecting" minItems={1} />
 
       {/* 4. COMPACT 4-STEP ESCROW STRIP */}
       <section className="py-8 sm:py-9 border-t border-sx-border bg-sx-subtle">

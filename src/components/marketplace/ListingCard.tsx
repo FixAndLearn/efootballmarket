@@ -100,7 +100,9 @@ export function ListingCard({
   }, [listing.images]);
 
   const [imgIdx, setImgIdx] = useState(0);
-  const activeImage = galleryImages[imgIdx]?.image_url || galleryImages[0]?.image_url;
+  const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
+  const candidateImage = galleryImages[imgIdx]?.image_url || galleryImages[0]?.image_url;
+  const activeImage = candidateImage && !failedImages[candidateImage] ? candidateImage : undefined;
 
   const isAvailable = listing.status === "published";
 
@@ -142,6 +144,9 @@ export function ListingCard({
               loading={priority ? "eager" : "lazy"}
               sizes="(max-width: 640px) 94vw, (max-width: 1024px) 46vw, 24vw"
               unoptimized={!canOptimize}
+              onError={() => {
+                setFailedImages((prev) => ({ ...prev, [activeImage]: true }));
+              }}
               className="object-cover object-top transition-transform duration-500 ease-premium group-hover:scale-[1.03]"
             />
           ) : (
@@ -215,8 +220,9 @@ export function ListingCard({
                   e.stopPropagation();
                   setImgIdx((prev) => (prev + 1) % galleryImages.length);
                 }}
+                aria-label={`Next squad screenshot (${imgIdx + 1} of ${galleryImages.length})`}
                 title="Tap to cycle squad screenshots"
-                className="pointer-events-auto px-1.5 py-0.5 rounded-md bg-black/75 border border-white/15 text-[10px] font-mono font-bold text-white inline-flex items-center gap-1 cursor-pointer"
+                className="pointer-events-auto h-7 px-2 rounded-md bg-black/80 border border-white/15 text-[10px] font-mono font-bold text-white inline-flex items-center gap-1 cursor-pointer"
               >
                 <Images className="w-2.5 h-2.5 text-emerald-300" />
                 <span>

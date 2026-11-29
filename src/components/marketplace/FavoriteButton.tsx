@@ -149,7 +149,7 @@ export function FavoriteButton({
       aria-pressed={favorited}
       aria-busy={loading || statusLoading || localStatusLoading}
       title={favorited ? "Saved in Watchlist" : "Save Squad to Watchlist"}
-      className={`w-7 h-7 rounded-full border flex items-center justify-center transition disabled:opacity-60 disabled:cursor-wait ${
+      className={`w-8 h-8 rounded-full border flex items-center justify-center transition disabled:opacity-60 disabled:cursor-wait ${
         favorited
           ? "bg-sx-canvas border-sx-red-border text-sx-red-text"
           : "bg-sx-canvas/90 hover:bg-sx-canvas border-sx-border text-sx-muted hover:text-sx-ink"

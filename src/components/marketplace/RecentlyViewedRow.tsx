@@ -70,6 +70,7 @@ export function RecentlyViewedRow({
   title?: string;
 }) {
   const [items, setItems] = useState<RecentSquadSummary[]>([]);
+  const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     try {
@@ -136,13 +137,16 @@ export function RecentlyViewedRow({
                 className="group flex items-center gap-3 p-2.5 rounded-xl bg-sx-canvas border border-sx-border hover:border-sx-green-border transition-colors"
               >
                 <div className="relative w-16 h-12 rounded-lg bg-sx-stone border border-sx-border overflow-hidden shrink-0">
-                  {item.imageUrl ? (
+                  {item.imageUrl && !failedImages[item.id] ? (
                     <Image
                       src={item.imageUrl}
                       alt={item.title}
                       fill
                       sizes="64px"
                       unoptimized={!canOptimize}
+                      onError={() =>
+                        setFailedImages((prev) => ({ ...prev, [item.id]: true }))
+                      }
                       className="object-cover"
                     />
                   ) : (

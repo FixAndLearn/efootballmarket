@@ -109,6 +109,9 @@ async function auditContrastAndLayout(page: Page) {
     for (const img of Array.from(document.querySelectorAll("img"))) {
       const style = getComputedStyle(img);
       if (style.display === "none" || style.visibility === "hidden") continue;
+      if (img.loading === "lazy" && img.getBoundingClientRect().top > window.innerHeight && !img.complete) {
+        continue;
+      }
       if (!img.complete || img.naturalWidth === 0) {
         brokenImages.push(img.getAttribute("src") || "(unnamed img)");
       }
