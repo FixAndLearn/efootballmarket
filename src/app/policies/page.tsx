@@ -18,7 +18,7 @@ export default function PoliciesHubPage() {
     <StandaloneDocLayout
       badge="Trust & Policy Center"
       title="Trust, Safety & Policies Hub"
-      subtitle="Every legal agreement, fee schedule, buyer refund rule, seller handover standard, and anti-fraud control on eFootballMarket Kenya—clearly explained in one place. Open any policy freely here or launch it in its own tab."
+      subtitle="Every legal agreement, fee schedule, buyer refund rule, seller handover standard, and anti-fraud control on eFootballMarket Kenya—explained clearly in one place. Select any policy to read smoothly inside the site or open a separate reference tab."
       keyFacts={[
         { value: "7 Policies", label: "Full Marketplace Rulebook" },
         { value: "Till 1572931", label: "Official Payment Hold" },
@@ -37,7 +37,7 @@ export default function PoliciesHubPage() {
             1. Complete Policy Directory (7 Documents)
           </h2>
           <p className="text-xs sm:text-sm text-sx-muted">
-            Each policy covers a clear part of buying, selling, or participating in tournaments. Choose <strong>Open Policy</strong> to read smoothly in this view, or <strong>Open Tab</strong> to keep a separate reference tab open alongside checkout or listing setup.
+            Each policy covers a clear part of buying, selling, or participating in tournaments. Choose <strong>Open Policy</strong> to read smoothly in this view, or <strong>Open in New Tab</strong> to keep a separate reference tab open alongside checkout or listing setup.
           </p>
         </div>
 
@@ -104,7 +104,7 @@ export default function PoliciesHubPage() {
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-sx-canvas hover:bg-sx-stone border border-sx-border text-xs font-bold text-sx-ink transition-colors"
                 >
-                  <span>Open Tab</span>
+                  <span>Open in New Tab</span>
                   <ArrowUpRight className="w-3.5 h-3.5 text-sx-green-text" />
                 </Link>
               </div>

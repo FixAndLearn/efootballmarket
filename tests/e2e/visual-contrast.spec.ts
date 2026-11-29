@@ -229,29 +229,30 @@ test("Interactive upgrades & TOC jump links behave accurately", async ({ page })
   await page.getByRole("button", { name: "Interactive Steps", exact: true }).click();
   await expect(page.getByText("01. Pay M-Pesa Till 1572931").first()).toBeVisible();
 
-  // 3. Quick-Jump TOC & Policy Library Bar across /privacy, /terms, and /policies
+  // 3. Stripe/Vercel-style Legal Layout, TOC & Policy Navigation across /privacy, /terms, and /policies
   await page.goto("/privacy", { waitUntil: "load" });
   await expect(page.locator("#cookies-adsense")).toBeAttached();
-  await expect(page.getByRole("navigation", { name: "Trust and Policy Switcher" })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Policy Breadcrumb" })).toBeVisible();
+  await expect(page.getByText("In Plain English · Key Takeaways")).toBeVisible();
   await page.goto("/terms", { waitUntil: "load" });
   await expect(page.locator("#delivery-inspection")).toBeAttached();
-  await expect(page.getByRole("link", { name: "Open Tab" }).first()).toBeVisible();
+  await expect(page.getByRole("link", { name: "Open in New Tab" })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Policy pagination" })).toBeVisible();
 
   await page.goto("/policies", { waitUntil: "load" });
   await expect(page.getByRole("heading", { name: "Trust, Safety & Policies Hub" })).toBeVisible();
   await expect(page.locator("#policy-directory")).toBeAttached();
 
-  // 4. Footer Elaborated Policies + Quick Read modal + Free Open
+  // 4. Footer keeps 5-column layout, elaborates every policy, and opens normally in same tab
   await page.goto("/about", { waitUntil: "load" });
   const footer = page.locator("footer");
-  await expect(footer.getByText("Trust, Protection & Policies")).toBeVisible();
-  await footer.getByRole("button", { name: "Quick Read" }).first().click();
-  const dialog = page.getByRole("dialog");
-  await expect(dialog).toBeVisible();
-  await expect(dialog.getByRole("link", { name: "Open Full Policy" })).toBeVisible();
-  await expect(dialog.getByRole("link", { name: "Open Tab" })).toBeVisible();
-  await dialog.getByRole("button", { name: "Close policy quick reader" }).click();
-  await expect(dialog).toBeHidden();
+  await expect(footer.getByRole("heading", { name: "Policies & Terms" })).toBeVisible();
+  await expect(footer.getByText("18+ rules, Clean ID & Till 1572931 law")).toBeVisible();
+  const termsFooterLink = footer.locator('a[href="/terms"]').first();
+  await expect(termsFooterLink).not.toHaveAttribute("target", "_blank");
+  await termsFooterLink.click();
+  await expect(page).toHaveURL(/\/terms$/);
+  await expect(page.getByRole("heading", { name: "Terms of Service" })).toBeVisible();
 
   // 5. Red Flag Checklist on /scammer-check
   await page.goto("/scammer-check", { waitUntil: "load" });

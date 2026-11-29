@@ -10,7 +10,6 @@ import { Logo } from "@/components/brand/Logo";
 import { NotificationBell } from "@/components/layout/NotificationBell";
 import { ThemeToggle } from "@/components/layout/ThemeToggle";
 import { SmartSearchBar } from "@/components/marketplace/SmartSearchBar";
-import { isStandaloneDocPath } from "@/components/legal/StandaloneDocLayout";
 import { useCompareSquads } from "@/lib/compare/compareStore";
 import {
   ChevronDown,
@@ -156,10 +155,6 @@ export function Header() {
     }
     setMobileMenuOpen(nextOpen);
   };
-
-  if (isStandaloneDocPath(pathname)) {
-    return null;
-  }
 
   const isAdmin = isUserAdmin(user?.email, profile?.role, profile?.is_suspended);
   const isSeller =

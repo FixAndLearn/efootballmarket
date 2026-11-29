@@ -12,6 +12,7 @@ export interface SitePolicyItem {
   href: string;
   title: string;
   shortTitle: string;
+  footerSummary: string;
   category: string;
   highlight: string;
   audience: string;
@@ -25,12 +26,13 @@ export const SITE_POLICIES: SitePolicyItem[] = [
     id: "terms",
     href: "/terms",
     title: "Terms of Service",
-    shortTitle: "Terms",
+    shortTitle: "Terms of Service",
+    footerSummary: "18+ rules, Clean ID & Till 1572931 law",
     category: "Core Agreement",
     highlight: "Till 1572931 · Kenya Law",
     audience: "All Buyers & Sellers (18+)",
     summary:
-      "Rules covering 18+ eligibility, Clean Konami ID handover standards, 12h seller delivery, 24h buyer inspection, and Kenyan governing law.",
+      "Rules covering 18+ eligibility, Clean Konami ID handover standards, 12h seller delivery, 24h buyer inspection, tournaments, and Kenyan governing law.",
     keyPoints: [
       "Eligible marketplace checkout payments go strictly to Buy Goods Till 1572931 (KES 0 added buyer fee).",
       "Sellers have 12 hours after payment confirmation to deliver working logins and the email-change OTP.",
@@ -44,6 +46,7 @@ export const SITE_POLICIES: SitePolicyItem[] = [
     href: "/privacy",
     title: "Privacy & Cookies",
     shortTitle: "Privacy & Cookies",
+    footerSummary: "Kenya DPA 2019, AES-256 & Consent v2",
     category: "Kenya DPA 2019",
     highlight: "AES-256 · Consent v2",
     audience: "All Site Visitors",
@@ -60,8 +63,9 @@ export const SITE_POLICIES: SitePolicyItem[] = [
   {
     id: "pricing",
     href: "/pricing",
-    title: "Pricing & Fee Transparency",
+    title: "Pricing & Fees",
     shortTitle: "Pricing & Fees",
+    footerSummary: "0% buyer fee · 5% seller (cap KES 500)",
     category: "Fees & Payouts",
     highlight: "0% Buyer · 5% Cap KES 500",
     audience: "Buyers & Sellers",
@@ -80,6 +84,7 @@ export const SITE_POLICIES: SitePolicyItem[] = [
     href: "/dispute-policy",
     title: "Refunds & Disputes",
     shortTitle: "Refunds & Disputes",
+    footerSummary: "24h check, 7-day 20% hold & proof",
     category: "Buyer Protection",
     highlight: "24h Window · 7-Day Hold",
     audience: "Buyers & Moderators",
@@ -96,8 +101,9 @@ export const SITE_POLICIES: SitePolicyItem[] = [
   {
     id: "escrow-guarantee",
     href: "/escrow-guarantee",
-    title: "Escrow Protection & Guide",
-    shortTitle: "Escrow Guide",
+    title: "Escrow & Fees",
+    shortTitle: "Escrow & Fees",
+    footerSummary: "4 order stages, video guide & fees",
     category: "4-Stage Walkthrough",
     highlight: "Video Guide · Fees",
     audience: "First-Time Traders",
@@ -114,8 +120,9 @@ export const SITE_POLICIES: SitePolicyItem[] = [
   {
     id: "seller-guidelines",
     href: "/seller/guidelines",
-    title: "Seller Standards Handbook",
+    title: "Seller Standards",
     shortTitle: "Seller Standards",
+    footerSummary: "Unlinked Link Data, OVR & 12h OTP",
     category: "Seller Rules",
     highlight: "Not Linked · 12h OTP",
     audience: "Sellers",
@@ -132,8 +139,9 @@ export const SITE_POLICIES: SitePolicyItem[] = [
   {
     id: "fraud-prevention",
     href: "/fraud-prevention",
-    title: "Safety & Anti-Fraud Policy",
-    shortTitle: "Anti-Fraud",
+    title: "Anti-Fraud Policy",
+    shortTitle: "Anti-Fraud Policy",
+    footerSummary: "Verified receipts & free appeals",
     category: "Account Defense",
     highlight: "Daraja · Free Appeals",
     audience: "All Traders",
@@ -142,7 +150,7 @@ export const SITE_POLICIES: SitePolicyItem[] = [
     keyPoints: [
       "Orders unlock only after real Safaricom Till 1572931 verification — pasted SMS texts never confirm escrow.",
       "Each M-Pesa receipt code is locked to a single order to block duplicate receipt replay attacks.",
-      "Order Chat strips external phishing links and personal phone numbers before escrow is funded.",
+      "Order Chat strips external phishing links and personal payment numbers before escrow is funded.",
       "Recycled Safaricom/Airtel number owners can appeal Scammer Check entries free via support@efootballmarket.co.ke.",
     ],
     icon: "badge-check",

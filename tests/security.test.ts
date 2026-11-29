@@ -354,7 +354,8 @@ test("Site-wide visual, asset, and UX regression guards hold", () => {
   assert.equal(sellerGuideSrc.includes('id="clean-konami-id"'), true);
   assert.equal(fraudPolicySrc.includes('id="verified-receipts"'), true);
   assert.equal(policiesHubSrc.includes('id="policy-directory"'), true);
-  assert.equal(footerSrc.includes("PolicyQuickReaderModal"), true);
-  assert.equal(footerSrc.includes("Open Tab"), true);
+  assert.equal(footerSrc.includes("SITE_POLICIES"), true);
+  assert.equal(footerSrc.includes("footerSummary"), true);
+  assert.equal(footerSrc.includes("All Policies Hub"), true);
 });
 
