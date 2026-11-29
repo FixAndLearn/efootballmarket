@@ -174,21 +174,33 @@ export function ListingFilters() {
     const finalManager =
       customOverrides.manager !== undefined
         ? customOverrides.manager
-        : manager || desktopManagerRef.current?.value || "";
+        : manager ||
+          (isDesktopViewport && !isMobileDrawerOpen
+            ? desktopManagerRef.current?.value
+            : "") ||
+          "";
     let finalMinPrice =
       customOverrides.minPrice !== undefined
         ? customOverrides.minPrice
-        : minPrice || desktopMinPriceRef.current?.value || "";
+        : minPrice ||
+          (isDesktopViewport && !isMobileDrawerOpen
+            ? desktopMinPriceRef.current?.value
+            : "") ||
+          "";
     let finalMaxPrice =
       customOverrides.maxPrice !== undefined
         ? customOverrides.maxPrice
-        : maxPrice || desktopMaxPriceRef.current?.value || "";
+        : maxPrice ||
+          (isDesktopViewport && !isMobileDrawerOpen
+            ? desktopMaxPriceRef.current?.value
+            : "") ||
+          "";
     let finalSortBy =
       customOverrides.sortBy !== undefined ? customOverrides.sortBy : sortBy;
 
     // Extract natural-language tokens (e.g. "ios under 3k", "gullit 3200+ swap")
     // whenever the user submits a search query on /browse.
-    if (customOverrides.search === undefined && finalSearch.trim()) {
+    if (finalSearch.trim()) {
       const parsed = parseSquadQuery(finalSearch);
       if (parsed.hasStructuredFilters) {
         finalSearch = parsed.searchText;
