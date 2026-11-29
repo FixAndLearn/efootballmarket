@@ -11,6 +11,12 @@ import { watermarkSquadImage } from "@/lib/utils/watermark";
 import { calculateEscrowCommission } from "@/lib/utils/commission";
 import { getShortPlatformLabel, getShortPlaystyleLabel } from "@/lib/utils";
 import {
+  POPULAR_META_MANAGERS,
+  POPULAR_META_PLAYERS,
+  POPULAR_SWAP_PRESETS,
+  suggestCanonicalListingText,
+} from "@/lib/marketplace/listingFilters";
+import {
   ArrowLeft,
   ShieldCheck,
   UploadCloud,
@@ -22,6 +28,7 @@ import {
   CheckCircle2,
   Sparkles,
   Repeat2,
+  Lock,
 } from "lucide-react";
 
 interface UploadedImage {
@@ -87,6 +94,7 @@ export default function CreateListingPage() {
   const [sellerNotes, setSellerNotes] = useState("");
   const [allowsSwap, setAllowsSwap] = useState(false);
   const [swapPreferences, setSwapPreferences] = useState("");
+  const [konamiStatus, setKonamiStatus] = useState<"unlinked" | "linked_changeable">("unlinked");
   const [cleanIdConfirmed, setCleanIdConfirmed] = useState(true);
 
   useEffect(() => {
@@ -154,6 +162,25 @@ export default function CreateListingPage() {
     title.trim().length > 0 &&
     (/^\d{3,4}(\s*\+?\s*(ovr|strength))?$/i.test(title.trim()) ||
       title.trim().length <= 5);
+
+  const selectedPlayerList = keyPlayersInput
+    .split(",")
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const selectedPlayerSet = new Set(selectedPlayerList.map((p) => p.toLowerCase()));
+  const playersTypoSuggestion = suggestCanonicalListingText(keyPlayersInput);
+  const managerTypoSuggestion = suggestCanonicalListingText(managerName);
+
+  const toggleQuickPlayer = (player: string) => {
+    const lower = player.toLowerCase();
+    if (selectedPlayerSet.has(lower)) {
+      const next = selectedPlayerList.filter((p) => p.toLowerCase() !== lower);
+      setKeyPlayersInput(next.join(", "));
+    } else {
+      const next = [...selectedPlayerList, player];
+      setKeyPlayersInput(next.join(", "));
+    }
+  };
 
   const handleFilesUpload = async (fileList: FileList | File[]) => {
     if (!fileList || fileList.length === 0) return;
@@ -311,8 +338,11 @@ export default function CreateListingPage() {
           formation: formation.trim() || null,
           manager_name: managerName.trim() || null,
           key_players_list: keyPlayersArray,
-          konami_id_status: "unlinked",
-          linked_email_status: "transferable_full_access",
+          konami_id_status: konamiStatus,
+          linked_email_status:
+            konamiStatus === "unlinked"
+              ? "buyer_email_bindable"
+              : "transferable_full_access",
           allows_swap: allowsSwap,
           swap_preferences: allowsSwap ? swapPreferences.trim() || null : null,
           status: "pending_review",
@@ -407,6 +437,23 @@ export default function CreateListingPage() {
               <p>Your listing is queued. We couldn&apos;t save the initial inbox notice this time, so check your Seller Hub for its review status.</p>
             )}
             <p className="mt-2 text-xs text-sx-muted">Listing reference: <span className="font-mono">{submissionResult.id}</span></p>
+          </div>
+
+          <div className="rounded-2xl border border-sx-green-border bg-sx-green-tint/70 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <p className="text-xs font-bold text-sx-green-text uppercase tracking-wider">
+                Stand out to M-Pesa buyers
+              </p>
+              <p className="text-xs text-sx-ink-soft">
+                Verified sellers display the ID &amp; Phone Checked badge on every squad card. Takes ~2 minutes.
+              </p>
+            </div>
+            <Link
+              href="/seller/verification"
+              className="inline-flex min-h-10 shrink-0 items-center justify-center rounded-xl bg-sx-green px-4 text-xs font-bold text-white hover:bg-sx-green-hover"
+            >
+              Verify Seller ID &rarr;
+            </Link>
           </div>
 
           <div className="flex flex-col sm:flex-row justify-center gap-3">
@@ -720,23 +767,86 @@ export default function CreateListingPage() {
                 )}
               </select>
             </div>
-            <Input
-              label="Booster Manager (Optional)"
-              placeholder="e.g. Xabi Alonso 88"
-              value={managerName}
-              onChange={(e) => setManagerName(e.target.value)}
-            />
+            <div className="space-y-1.5">
+              <Input
+                label="Booster Manager (Optional)"
+                placeholder="e.g. Xabi Alonso 88"
+                value={managerName}
+                onChange={(e) => setManagerName(e.target.value)}
+              />
+              <div className="flex flex-wrap gap-1">
+                {POPULAR_META_MANAGERS.slice(0, 4).map((mgr) => (
+                  <button
+                    key={mgr}
+                    type="button"
+                    onClick={() => setManagerName(mgr)}
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border transition-colors cursor-pointer ${
+                      managerName.trim().toLowerCase() === mgr.toLowerCase()
+                        ? "bg-sx-green text-white border-sx-green"
+                        : "bg-sx-canvas border-sx-border text-sx-ink-soft hover:border-sx-green-border"
+                    }`}
+                  >
+                    {mgr}
+                  </button>
+                ))}
+              </div>
+              {managerTypoSuggestion && (
+                <button
+                  type="button"
+                  onClick={() => setManagerName(managerTypoSuggestion)}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-sx-amber-tint border border-sx-amber-border text-[11px] font-semibold text-sx-amber-text cursor-pointer"
+                >
+                  <Sparkles className="w-3 h-3" />
+                  <span>Fix spelling to &ldquo;{managerTypoSuggestion}&rdquo;</span>
+                </button>
+              )}
+            </div>
           </div>
 
-          <div>
+          <div className="space-y-2">
             <Input
               label="Notable Players (seller-reported; comma-separated)"
               placeholder="e.g. Double Booster Gullit, Vieira, Blitz Curler Salah, Maldini"
               value={keyPlayersInput}
               onChange={(e) => setKeyPlayersInput(e.target.value)}
             />
-            <p className="mt-1.5 text-[11px] leading-relaxed text-sx-muted">
-              Check each spelling and card name against your in-game roster or screenshots before publishing. These player claims are not independently pre-audited; buyers should confirm them in-game.
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-semibold text-sx-muted">
+                Quick-add stars:
+              </span>
+              {POPULAR_META_PLAYERS.map((player) => {
+                const active = selectedPlayerSet.has(player.toLowerCase());
+                return (
+                  <button
+                    key={player}
+                    type="button"
+                    onClick={() => toggleQuickPlayer(player)}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer ${
+                      active
+                        ? "bg-sx-green text-white border-sx-green"
+                        : "bg-sx-canvas border-sx-border text-sx-ink-soft hover:border-sx-green-border hover:text-sx-ink"
+                    }`}
+                  >
+                    {active ? "✓ " : "+ "}
+                    {player}
+                  </button>
+                );
+              })}
+            </div>
+            {playersTypoSuggestion && (
+              <button
+                type="button"
+                onClick={() => setKeyPlayersInput(playersTypoSuggestion)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-sx-amber-tint border border-sx-amber-border text-[11px] font-semibold text-sx-amber-text cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  Typo check: apply &ldquo;{playersTypoSuggestion}&rdquo; so player search finds your squad
+                </span>
+              </button>
+            )}
+            <p className="text-[11px] leading-relaxed text-sx-muted">
+              Check each spelling and card name against your in-game roster or screenshots before submitting. Adding your top players helps buyers find your squad in search filters.
             </p>
           </div>
 
@@ -852,13 +962,73 @@ export default function CreateListingPage() {
             </label>
 
             {allowsSwap && (
-              <Input
-                label="What kind of Swap + Top-Up do you prefer? (Optional)"
-                placeholder="e.g. 3150+ OVR Android squad + KES 1,500 cash top-up"
-                value={swapPreferences}
-                onChange={(e) => setSwapPreferences(e.target.value)}
-              />
+              <div className="space-y-2">
+                <Input
+                  label="What kind of Swap + Top-Up do you prefer? (Optional)"
+                  placeholder="e.g. 3150+ OVR Android squad + KES 1,500 cash top-up"
+                  value={swapPreferences}
+                  onChange={(e) => setSwapPreferences(e.target.value)}
+                />
+                <div className="flex flex-wrap gap-1.5">
+                  {POPULAR_SWAP_PRESETS.map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setSwapPreferences(preset)}
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer ${
+                        swapPreferences.trim() === preset
+                          ? "bg-sx-green text-white border-sx-green"
+                          : "bg-sx-subtle border-sx-border text-sx-ink-soft hover:border-sx-green-border"
+                      }`}
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
+              </div>
             )}
+          </div>
+
+          {/* Konami Link Status Selector */}
+          <div className="p-3.5 rounded-lg bg-sx-canvas border border-sx-border space-y-2.5">
+            <label className="text-xs font-semibold text-sx-ink flex items-center gap-1.5">
+              <Lock className="w-3.5 h-3.5 text-sx-green-text" />
+              <span>Konami ID &amp; Platform Link Status</span>
+            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setKonamiStatus("unlinked")}
+                className={`p-3 rounded-lg border text-left transition-colors cursor-pointer ${
+                  konamiStatus === "unlinked"
+                    ? "bg-sx-green-tint border-sx-green-border text-sx-ink"
+                    : "bg-sx-subtle border-sx-border text-sx-ink-soft hover:border-sx-border-strong"
+                }`}
+              >
+                <span className="block text-xs font-bold text-sx-green-text">
+                  Unlinked · Clean ID (Recommended)
+                </span>
+                <span className="block text-[11px] text-sx-muted mt-0.5">
+                  Google Play / Apple Game Center = Not Linked. Buyer binds their own email.
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setKonamiStatus("linked_changeable")}
+                className={`p-3 rounded-lg border text-left transition-colors cursor-pointer ${
+                  konamiStatus === "linked_changeable"
+                    ? "bg-sx-green-tint border-sx-green-border text-sx-ink"
+                    : "bg-sx-subtle border-sx-border text-sx-ink-soft hover:border-sx-border-strong"
+                }`}
+              >
+                <span className="block text-xs font-bold text-sx-ink">
+                  Linked · Changeable Email
+                </span>
+                <span className="block text-[11px] text-sx-muted mt-0.5">
+                  Konami ID email is changeable via OTP code during escrow handover.
+                </span>
+              </button>
+            </div>
           </div>
 
           {/* Clean Konami ID Confirmation */}
@@ -870,8 +1040,14 @@ export default function CreateListingPage() {
               className="mt-0.5 w-4 h-4 accent-emerald-600 cursor-pointer"
             />
             <span className="text-xs text-sx-ink leading-relaxed">
-              <strong>Clean Konami ID Confirmed:</strong> Google Play Games and Apple Game Center are{" "}
-              <strong>Not Linked</strong>, and I can submit the login + email-change OTP within 12 hours once the buyer pays into Till 1572931.{" "}
+              <strong>
+                {konamiStatus === "unlinked"
+                  ? "Clean Konami ID Confirmed:"
+                  : "Changeable Email Handover Confirmed:"}
+              </strong>{" "}
+              {konamiStatus === "unlinked"
+                ? "Google Play Games and Apple Game Center are Not Linked, and I can submit the login + email-change OTP within 12 hours once the buyer pays into Till 1572931."
+                : "The registered Konami ID email can receive the OTP code so the buyer can rebind it to their own email within 12 hours after payment into Till 1572931."}{" "}
               <Link
                 href="/news/how-to-verify-clean-konami-id-before-releasing-escrow"
                 className="text-sx-green-text underline font-semibold"
@@ -891,7 +1067,7 @@ export default function CreateListingPage() {
         <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-1">
           <p className="text-xs text-sx-muted flex items-center gap-1.5">
             <CheckCircle2 className="w-4 h-4 text-sx-green-text shrink-0" />
-            <span>Goes live immediately · Protected by Till 1572931 Escrow</span>
+            <span>Submitted for quick admin review · Protected by Till 1572931 Escrow</span>
           </p>
           <Button
             type="submit"
@@ -901,7 +1077,7 @@ export default function CreateListingPage() {
             disabled={uploadingImages}
             className="w-full sm:w-auto min-w-[220px]"
           >
-            Publish Squad Now
+            Submit Squad for Review
           </Button>
         </div>
       </form>

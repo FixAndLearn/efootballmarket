@@ -62,16 +62,31 @@ export default async function BuyerDashboardPage() {
       .order("created_at", { ascending: false })
       .limit(20);
 
-    myOffers = (myOffersRaw || []).map((o: any) => ({
-      id: o.id,
-      listing_id: o.listing_id,
-      offer_amount: Number(o.offered_price ?? o.offer_amount ?? 0),
-      currency: o.currency || "KES",
-      message: o.note ?? o.message ?? null,
-      status: o.status || "pending",
-      created_at: o.created_at,
-      listing: Array.isArray(o.listing) ? o.listing[0] : o.listing,
-    }));
+    myOffers = (myOffersRaw || []).map((o: any) => {
+      const expiresAt = o.expires_at ? Date.parse(o.expires_at) : NaN;
+      let status = o.status || "pending";
+      if (status === "accepted" && (!Number.isFinite(expiresAt) || expiresAt <= Date.now())) {
+        status = "expired";
+      } else if (status === "countered" && o.expires_at && Number.isFinite(expiresAt) && expiresAt <= Date.now()) {
+        status = "expired";
+      }
+
+      return {
+        id: o.id,
+        listing_id: o.listing_id,
+        offer_amount: Number(o.offered_price ?? o.offer_amount ?? 0),
+        counter_price:
+          o.counter_price !== null && o.counter_price !== undefined
+            ? Number(o.counter_price)
+            : null,
+        expires_at: o.expires_at ?? null,
+        currency: o.currency || "KES",
+        message: o.note ?? o.message ?? null,
+        status,
+        created_at: o.created_at,
+        listing: Array.isArray(o.listing) ? o.listing[0] : o.listing,
+      };
+    });
   } catch (err) {
     console.warn("Buyer offers fetch warning:", err);
   }

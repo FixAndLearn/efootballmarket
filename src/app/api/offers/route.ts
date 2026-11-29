@@ -13,8 +13,11 @@ import { isUserAdmin } from "@/lib/security/adminAuth";
 export const dynamic = "force-dynamic";
 
 function expireAcceptedOffer(offer: any): any {
-  if (offer.status !== "accepted") return offer;
-  const expiresAt = offer.expires_at ? Date.parse(offer.expires_at) : NaN;
+  if (offer.status !== "accepted" && offer.status !== "countered") return offer;
+  if (!offer.expires_at) {
+    return offer.status === "accepted" ? { ...offer, status: "expired" } : offer;
+  }
+  const expiresAt = Date.parse(offer.expires_at);
   if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
     return { ...offer, status: "expired" };
   }
@@ -443,14 +446,19 @@ export async function PATCH(req: NextRequest) {
       }
     }
 
-    if (!offer_id || typeof offer_id !== "string" || !isValidUuid(offer_id) || !["accept", "counter", "decline"].includes(action)) {
+    if (
+      !offer_id ||
+      typeof offer_id !== "string" ||
+      !isValidUuid(offer_id) ||
+      !["accept", "counter", "decline", "buyer_accept_counter"].includes(action)
+    ) {
       return NextResponse.json({ error: "Valid Offer ID and action are required" }, { status: 400 });
     }
 
     const supabase = await getClient();
     const { data: callerProfile, error: callerProfileError } = await supabase
       .from("profiles")
-      .select("role, is_suspended")
+      .select("role, is_suspended, phone_number")
       .eq("id", user.id)
       .maybeSingle();
     if (callerProfileError || !callerProfile) {
@@ -476,8 +484,140 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: "Offer not found" }, { status: 404 });
     }
 
+    const now = new Date();
+    const listingObj = Array.isArray(targetOffer.listing)
+      ? targetOffer.listing[0]
+      : targetOffer.listing;
+    const listingSellerId = listingObj?.seller_id;
+    const listingTitle = listingObj?.title || "eFootball Squad";
+    const listingPrice = Number(listingObj?.price || targetOffer.original_price || 0);
+
+    // Buyer accepting a seller's counter-offer -> converts into an accepted checkout offer
+    if (action === "buyer_accept_counter") {
+      const isSellerOwner = targetOffer.seller_id === user.id || listingSellerId === user.id;
+      if (isSellerOwner && !callerIsAdmin) {
+        return NextResponse.json(
+          { error: "Sellers cannot accept their own counter-offer as the buyer." },
+          { status: 403 }
+        );
+      }
+
+      const offerPhoneDigits = targetOffer.buyer_phone
+        ? normalizePhoneNumber(String(targetOffer.buyer_phone)).digits
+        : "";
+      const callerPhoneDigits = callerProfile.phone_number
+        ? normalizePhoneNumber(String(callerProfile.phone_number)).digits
+        : "";
+      const isBuyerOwner = targetOffer.buyer_id
+        ? targetOffer.buyer_id === user.id
+        : Boolean(callerPhoneDigits && offerPhoneDigits && callerPhoneDigits === offerPhoneDigits);
+
+      if (!isBuyerOwner && !callerIsAdmin) {
+        return NextResponse.json(
+          { error: "Forbidden: Only the buyer who made this offer can accept the seller's counter-offer." },
+          { status: 403 }
+        );
+      }
+
+      if (targetOffer.status !== "countered") {
+        return NextResponse.json(
+          { error: "This offer does not have an active counter-offer to accept." },
+          { status: 409 }
+        );
+      }
+      if (targetOffer.expires_at && Date.parse(targetOffer.expires_at) <= Date.now()) {
+        return NextResponse.json({ error: "This counter-offer has expired." }, { status: 409 });
+      }
+      if (listingObj?.status !== "published" || listingObj?.deleted_at) {
+        return NextResponse.json({ error: "The listing is no longer available." }, { status: 409 });
+      }
+      const offerText = `${targetOffer.note || ""} ${targetOffer.message || ""}`.trim();
+      if (offerText.startsWith("[SWAP PROPOSAL]")) {
+        return NextResponse.json(
+          { error: "Swap proposals must be coordinated separately from purchase checkout." },
+          { status: 409 }
+        );
+      }
+
+      const agreedCounter = Number(targetOffer.counter_price);
+      if (
+        !Number.isFinite(agreedCounter) ||
+        agreedCounter < 100 ||
+        (listingPrice > 100 && agreedCounter >= listingPrice)
+      ) {
+        return NextResponse.json(
+          { error: "The seller's counter-offer amount is no longer valid for this listing." },
+          { status: 409 }
+        );
+      }
+
+      const checkoutExpiresAt = new Date(now.getTime() + 12 * 3600 * 1000).toISOString();
+      const updatedDiscount =
+        listingPrice > 0
+          ? Math.max(0, Math.round(((listingPrice - agreedCounter) / listingPrice) * 100))
+          : Number(targetOffer.discount_percentage || 0);
+
+      const { data: acceptedRow, error: buyerAcceptError } = await supabase
+        .from("listing_offers")
+        .update({
+          status: "accepted",
+          buyer_id: targetOffer.buyer_id || user.id,
+          offered_price: agreedCounter,
+          offer_amount: agreedCounter,
+          discount_percentage: updatedDiscount,
+          expires_at: checkoutExpiresAt,
+          updated_at: now.toISOString(),
+        })
+        .eq("id", offer_id)
+        .eq("status", "countered")
+        .select("id")
+        .maybeSingle();
+
+      if (buyerAcceptError) {
+        console.error("Buyer accept counter failed:", buyerAcceptError.message);
+        return NextResponse.json({ error: "Could not accept this counter-offer." }, { status: 503 });
+      }
+      if (!acceptedRow) {
+        return NextResponse.json(
+          { error: "This counter-offer changed before you accepted it. Refresh and try again." },
+          { status: 409 }
+        );
+      }
+
+      const checkoutUrl = `/pay/${targetOffer.listing_id}?offerId=${encodeURIComponent(targetOffer.id)}`;
+      if (listingSellerId) {
+        try {
+          await supabase.from("notifications").insert({
+            recipient_id: listingSellerId,
+            type: "offer_response",
+            title: `Counter-Offer Accepted: KES ${agreedCounter.toLocaleString()}`,
+            message: `${targetOffer.buyer_name || "Buyer"} accepted your counter-offer of KES ${agreedCounter.toLocaleString()} for "${listingTitle}" and is heading to M-Pesa checkout.`,
+            action_url: `/dashboard/seller`,
+            is_read: false,
+          });
+        } catch (e) {
+          console.warn("Seller counter-accept notification error:", e);
+        }
+      }
+
+      return NextResponse.json({
+        success: true,
+        offer: {
+          ...targetOffer,
+          status: "accepted",
+          buyer_id: targetOffer.buyer_id || user.id,
+          offered_price: agreedCounter,
+          offer_amount: agreedCounter,
+          discount_percentage: updatedDiscount,
+          expires_at: checkoutExpiresAt,
+          updated_at: now.toISOString(),
+        },
+        checkoutUrl,
+        message: "Counter-offer accepted! Proceeding to M-Pesa Till 1572931 checkout.",
+      });
+    }
+
     // Strict ownership verification: caller MUST be the squad seller or a verified Admin.
-    const listingSellerId = (targetOffer.listing as any)?.seller_id;
     const isSellerOwner = targetOffer.seller_id === user.id || listingSellerId === user.id;
     if (!isSellerOwner && !callerIsAdmin) {
       return NextResponse.json(
@@ -493,20 +633,18 @@ export async function PATCH(req: NextRequest) {
     }
     if (
       ["accept", "counter"].includes(action) &&
-      ((targetOffer.listing as any)?.status !== "published" || (targetOffer.listing as any)?.deleted_at)
+      (listingObj?.status !== "published" || listingObj?.deleted_at)
     ) {
       return NextResponse.json({ error: "The listing is no longer available." }, { status: 409 });
     }
 
-    const now = new Date();
     let updatedStatus: ListingOffer["status"] = targetOffer.status;
     let expiresAt: string | null = targetOffer.expires_at || null;
     let finalCounter: number | null = targetOffer.counter_price ?? null;
 
     if (action === "accept") {
       updatedStatus = "accepted";
-      // Acceptance approves the buyer's original offered price. A prior seller
-      // counter is cleared; there is no buyer-accept-counter action in this API.
+      // Acceptance approves the buyer's original offered price.
       finalCounter = null;
       expiresAt = new Date(now.getTime() + 12 * 3600 * 1000).toISOString();
     } else if (action === "counter") {
@@ -515,12 +653,18 @@ export async function PATCH(req: NextRequest) {
       if (!Number.isFinite(finalCounter) || finalCounter < 100) {
         return NextResponse.json({ error: "Please enter a valid counter-offer price in KES." }, { status: 400 });
       }
+      if (listingPrice > 100 && finalCounter >= listingPrice) {
+        return NextResponse.json(
+          { error: `Counter-offer must be lower than your asking price of KES ${listingPrice.toLocaleString()}.` },
+          { status: 400 }
+        );
+      }
+      expiresAt = new Date(now.getTime() + 24 * 3600 * 1000).toISOString();
     } else if (action === "decline") {
       updatedStatus = "declined";
       expiresAt = null;
     }
 
-    const listingTitle = (targetOffer.listing as any)?.title || "eFootball Squad";
     const checkoutUrl = action === "accept"
       ? `/pay/${targetOffer.listing_id}?offerId=${encodeURIComponent(targetOffer.id)}`
       : "";

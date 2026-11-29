@@ -32,6 +32,7 @@ import {
   getKonamiIdStatusInfo,
   getPlatformLabel,
   getPlaystyleLabel,
+  getShortPlatformLabel,
 } from "@/lib/utils";
 
 export default function CompareSquadsPage() {
@@ -90,6 +91,7 @@ export default function CompareSquadsPage() {
         lowestPrice: null as number | null,
         highestOvr: null as number | null,
         mostStackedCards: null as number | null,
+        lowestKesPerEpic: null as number | null,
         mostCoins: null as number | null,
         bestDiv: null as number | null,
       };
@@ -100,6 +102,12 @@ export default function CompareSquadsPage() {
     const cards = items.map(
       (i) => i.epic_players_count + i.big_time_players_count
     );
+    const kesPerEpics = items
+      .map((i) => {
+        const total = i.epic_players_count + i.big_time_players_count;
+        return total > 0 && i.price > 0 ? Math.round(i.price / total) : null;
+      })
+      .filter((v): v is number => v !== null);
     const coins = items.map((i) => i.coin_balance);
     const divs = items.map((i) => Math.min(i.highest_division || 10, i.current_division || 10));
 
@@ -107,6 +115,7 @@ export default function CompareSquadsPage() {
       lowestPrice: prices.length ? Math.min(...prices) : null,
       highestOvr: Math.max(...ovrs),
       mostStackedCards: Math.max(...cards) > 0 ? Math.max(...cards) : null,
+      lowestKesPerEpic: kesPerEpics.length ? Math.min(...kesPerEpics) : null,
       mostCoins: Math.max(...coins) > 0 ? Math.max(...coins) : null,
       bestDiv: Math.min(...divs),
     };
@@ -279,6 +288,74 @@ export default function CompareSquadsPage() {
                 })}
               </tr>
 
+              {/* KES per Epic/Big Time Card */}
+              <tr>
+                <td className="p-3.5 font-semibold text-sx-muted bg-sx-subtle/60">
+                  Cost per Epic/BT
+                </td>
+                {items.map((sq) => {
+                  const total = sq.epic_players_count + sq.big_time_players_count;
+                  const perEpic =
+                    total > 0 && sq.price > 0 ? Math.round(sq.price / total) : null;
+                  const win =
+                    perEpic !== null &&
+                    winners.lowestKesPerEpic !== null &&
+                    perEpic === winners.lowestKesPerEpic;
+                  return (
+                    <td
+                      key={sq.id}
+                      className={`p-3.5 border-l border-sx-border font-mono font-semibold ${
+                        win ? "bg-sx-green-tint/50 text-sx-green-text" : "text-sx-ink"
+                      }`}
+                    >
+                      {perEpic !== null ? (
+                        <div className="flex items-center gap-1.5">
+                          <span>KES {perEpic.toLocaleString("en-KE")} / card</span>
+                          {win && <Trophy className="w-3.5 h-3.5 shrink-0" />}
+                        </div>
+                      ) : (
+                        <span className="text-xs text-sx-muted font-sans">—</span>
+                      )}
+                    </td>
+                  );
+                })}
+              </tr>
+
+              {/* Reported Key Players */}
+              <tr>
+                <td className="p-3.5 font-semibold text-sx-muted bg-sx-subtle/60">
+                  Key Players (Seller)
+                </td>
+                {items.map((sq) => {
+                  const players = Array.isArray(sq.key_players_list)
+                    ? sq.key_players_list.filter(Boolean)
+                    : [];
+                  return (
+                    <td key={sq.id} className="p-3.5 border-l border-sx-border">
+                      {players.length > 0 ? (
+                        <div className="flex flex-wrap gap-1">
+                          {players.slice(0, 5).map((p, idx) => (
+                            <span
+                              key={idx}
+                              className="px-2 py-0.5 rounded bg-sx-stone border border-sx-border text-[11px] font-medium text-sx-ink-soft"
+                            >
+                              {p}
+                            </span>
+                          ))}
+                          {players.length > 5 && (
+                            <span className="px-1.5 py-0.5 text-[11px] text-sx-muted font-mono">
+                              +{players.length - 5}
+                            </span>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="text-xs text-sx-muted">Not listed</span>
+                      )}
+                    </td>
+                  );
+                })}
+              </tr>
+
               {/* Coins & GP */}
               <tr>
                 <td className="p-3.5 font-semibold text-sx-muted bg-sx-subtle/60">
@@ -359,6 +436,28 @@ export default function CompareSquadsPage() {
                     </td>
                   );
                 })}
+              </tr>
+
+              {/* Seller & ID Verification */}
+              <tr>
+                <td className="p-3.5 font-semibold text-sx-muted bg-sx-subtle/60">
+                  Seller Status
+                </td>
+                {items.map((sq) => (
+                  <td key={sq.id} className="p-3.5 border-l border-sx-border space-y-1">
+                    <span className="block text-xs font-bold text-sx-ink">
+                      {sq.sellerUsername ? `@${sq.sellerUsername}` : "Seller"}
+                    </span>
+                    <span
+                      className={`inline-flex items-center gap-1 text-[11px] font-semibold ${
+                        sq.isVerifiedSeller ? "text-sx-green-text" : "text-sx-muted"
+                      }`}
+                    >
+                      <ShieldCheck className="w-3 h-3 shrink-0" />
+                      {sq.isVerifiedSeller ? "ID & Phone Checked" : "Standard Seller"}
+                    </span>
+                  </td>
+                ))}
               </tr>
 
               {/* Action Row */}
@@ -483,7 +582,11 @@ export default function CompareSquadsPage() {
                         <p className="text-xs font-bold text-sx-ink line-clamp-2 leading-tight">
                           {smart}
                         </p>
-                        <p className="text-xs font-mono font-extrabold text-sx-green-text mt-1">
+                        <p className="text-[11px] text-sx-muted font-mono mt-0.5">
+                          {getShortPlatformLabel(sq.platform)} · {sq.overall_team_strength} OVR
+                          {sq.epic_players_count > 0 ? ` · ${sq.epic_players_count} Epics` : ""}
+                        </p>
+                        <p className="text-xs font-mono font-extrabold text-sx-green-text mt-0.5">
                           {formatCurrency(sq.price, sq.currency)}
                         </p>
                       </div>

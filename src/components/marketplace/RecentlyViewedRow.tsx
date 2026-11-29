@@ -55,6 +55,24 @@ export function recordRecentlyViewedSquad(listing: Listing) {
 export function RecentlyViewedTracker({ listing }: { listing: Listing }) {
   useEffect(() => {
     recordRecentlyViewedSquad(listing);
+
+    if (typeof window === "undefined" || !listing?.id || listing.status !== "published") {
+      return;
+    }
+
+    const sessionKey = `efm_viewed_listing_${listing.id}`;
+    try {
+      if (window.sessionStorage.getItem(sessionKey)) {
+        return;
+      }
+      window.sessionStorage.setItem(sessionKey, "1");
+    } catch {
+      // ignore storage errors
+    }
+
+    fetch(`/api/listings/${encodeURIComponent(listing.id)}/view`, {
+      method: "POST",
+    }).catch(() => {});
   }, [listing]);
 
   return null;

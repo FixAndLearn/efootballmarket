@@ -203,7 +203,7 @@ export function LiveNotificationManager() {
             id: `offer-acc-${entry.id}`,
             title: "Seller Accepted Your Bargain!",
             message: `Your offer of KES ${Number(offer.offered_price || 0).toLocaleString()} was accepted. Tap to lock via Till 1572931.`,
-            actionUrl: `/pay/${entry.listingId}?offer=${entry.id}`,
+            actionUrl: `/pay/${entry.listingId}?offerId=${encodeURIComponent(entry.id)}`,
           });
         } else if (offer.status === "countered") {
           triggerPopup({

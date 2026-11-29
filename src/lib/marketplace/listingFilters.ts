@@ -846,3 +846,72 @@ export function countMatchingListingsForWanted(
     browseHref: qs ? `/browse?${qs}` : "/browse",
   };
 }
+
+export const POPULAR_META_PLAYERS: ReadonlyArray<string> = [
+  "Gullit",
+  "Vieira",
+  "Messi",
+  "Mbappe",
+  "Maldini",
+  "Eto'o",
+  "Cruyff",
+  "Bergkamp",
+  "Beckenbauer",
+  "Rummenigge",
+  "Son Heung-Min",
+  "Ronaldinho",
+  "Scholes",
+  "Neymar",
+  "Shevchenko",
+  "Gerrard",
+];
+
+export const POPULAR_META_MANAGERS: ReadonlyArray<string> = [
+  "Xabi Alonso 88",
+  "Beckenbauer",
+  "Capello",
+  "Mourinho",
+  "Rijkaard",
+  "Cruyff",
+  "Deschamps",
+];
+
+export const POPULAR_SWAP_PRESETS: ReadonlyArray<string> = [
+  "Similar OVR + Cash Top-Up",
+  "3200+ OVR Android Squad + Top-Up",
+  "Lower OVR + KES 1,500+ Cash Top-Up",
+  "Direct iOS / Android Trade",
+];
+
+const LISTING_TYPO_SUGGESTIONS: ReadonlyArray<[RegExp, string]> = [
+  [/\bbargkamp\b/gi, "Bergkamp"],
+  [/\bgerald\b/gi, "Gerrard"],
+  [/\bbackenbauer\b|\bbeckenbaur\b/gi, "Beckenbauer"],
+  [/\bmorinho\b/gi, "Mourinho"],
+  [/\bcryuff\b/gi, "Cruyff"],
+  [/\bkavaratskhelia\b/gi, "Kvaratskhelia"],
+  [/\bvan\s+baten\b/gi, "Van Basten"],
+  [/\bgaol\s+poacher\b/gi, "Goal Poacher"],
+  [/\bedger\s+david['’]?s\b/gi, "Edgar Davids"],
+  [/\bdavid['’]?s\b/gi, "Davids"],
+  [/\bandry\s+shevchenko\b/gi, "Andriy Shevchenko"],
+  [/\bderosi\b/gi, "De Rossi"],
+];
+
+/**
+ * Checks seller-entered player names or manager names for common typos
+ * observed in real marketplace listings and returns a clean corrected
+ * suggestion string, or null when no typo pattern matches.
+ */
+export function suggestCanonicalListingText(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  let next = trimmed;
+  for (const [pattern, replacement] of LISTING_TYPO_SUGGESTIONS) {
+    next = next.replace(pattern, replacement);
+  }
+
+  return next !== trimmed ? next : null;
+}
+

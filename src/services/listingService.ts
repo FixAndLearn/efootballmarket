@@ -246,8 +246,13 @@ export class ListingService {
 
   /**
    * Retrieves a single listing by its primary ID, with sanitized public seller info and images.
+   * Pass `{ trackView: true }` only when recording an intentional view directly;
+   * metadata/checkout/API reads keep `trackView: false` to avoid crawler/SSR double-counting.
    */
-  async getListingById(id: string): Promise<Listing | null> {
+  async getListingById(
+    id: string,
+    options?: { trackView?: boolean }
+  ): Promise<Listing | null> {
     const sbUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
     if (!sbUrl || sbUrl.includes("placeholder-project")) {
       return null;
@@ -269,10 +274,11 @@ export class ListingService {
         return null;
       }
 
-      // Non-blocking view increment so SSR TTFB never waits on analytics RPC
-      void Promise.resolve(
-        this.supabase.rpc("increment_listing_views", { listing_id: id })
-      ).catch(() => {});
+      if (options?.trackView) {
+        void Promise.resolve(
+          this.supabase.rpc("increment_listing_views", { listing_id: id })
+        ).catch(() => {});
+      }
 
       return sanitizeListingForPublic(data as unknown as Listing);
     } catch (err) {

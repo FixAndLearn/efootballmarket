@@ -35,6 +35,7 @@ import {
   groupDuplicateReposts,
   matchesListingFacet,
   parseListingFilterParams,
+  suggestCanonicalListingText,
   tokenizeSearchQuery,
   type BrowseFacetEntry,
 } from "@/lib/marketplace/listingFilters";
@@ -838,7 +839,41 @@ test("Page 2 browse filter validation, tokenizer, API parity, and HTML guards ho
   const ciSrc = readRepoFile(".github/workflows/ci.yml");
   assert.equal(ciSrc.includes("desktop-light"), true);
   assert.equal(ciSrc.includes("mobile-dark"), true);
+
+  // 9. Verify unified checkout routing, real session view tracking, counter-accept API, and create-listing fixes
+  assert.equal(
+    suggestCanonicalListingText("Dennis Bargkamp, Steven Gerald, edger David's"),
+    "Dennis Bergkamp, Steven Gerrard, Edgar Davids"
+  );
+  assert.equal(suggestCanonicalListingText("F. Backenbauer"), "F. Beckenbauer");
+  assert.equal(suggestCanonicalListingText("Gullit, Vieira"), null);
+
+  const buyNowSrc = readRepoFile("src/components/marketplace/BuyNowButton.tsx");
+  assert.equal(buyNowSrc.includes("/pay/"), true);
+  assert.equal(buyNowSrc.includes("/api/orders"), false);
+
+  const createListingSrc = readRepoFile("src/app/seller/create-listing/page.tsx");
+  assert.equal(createListingSrc.includes("Goes live immediately"), false);
+  assert.equal(createListingSrc.includes("Submitted for quick admin review"), true);
+  assert.equal(createListingSrc.includes("linked_changeable"), true);
+  assert.equal(createListingSrc.includes("/seller/verification"), true);
+
+  const offersApiSrc = readRepoFile("src/app/api/offers/route.ts");
+  assert.equal(offersApiSrc.includes("buyer_accept_counter"), true);
+  assert.equal(offersApiSrc.includes('.eq("status", "countered")'), true);
+
+  const viewApiSrc = readRepoFile("src/app/api/listings/[id]/view/route.ts");
+  assert.equal(viewApiSrc.includes("increment_listing_views"), true);
+  assert.equal(viewApiSrc.includes("BOT_UA_PATTERN"), true);
+
+  const listingServiceSrc = readRepoFile("src/services/listingService.ts");
+  assert.equal(listingServiceSrc.includes("options?.trackView"), true);
+
+  const comparePageSrc = readRepoFile("src/app/(marketplace)/compare/page.tsx");
+  assert.equal(comparePageSrc.includes("Cost per Epic/BT"), true);
+  assert.equal(comparePageSrc.includes("Key Players (Seller)"), true);
 });
+
 
 
 

@@ -30,6 +30,7 @@ import {
 } from "@/components/marketplace/RecentlyViewedRow";
 import { ListingActionsBar } from "@/components/marketplace/ListingActionsBar";
 import { ListingStickyBottomBar } from "@/components/marketplace/ListingStickyBottomBar";
+import { SaveSearchAlertButton } from "@/components/marketplace/SaveSearchAlertButton";
 import { KonamiTransferChecklistTrigger } from "@/components/escrow/KonamiTransferChecklistModal";
 import { AdBanner } from "@/components/common/AdBanner";
 import { Button } from "@/components/ui/Button";
@@ -40,6 +41,7 @@ import {
   ArrowRightLeft,
   CheckCircle2,
   Edit3,
+  Eye,
   Lock,
   MessageCircle,
   ShieldCheck,
@@ -346,6 +348,23 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
                 <span>ID: #{listing.id.slice(0, 8).toUpperCase()}</span>
                 <span>&middot;</span>
                 <span>Region: {listing.region || "Global"}</span>
+                {(Number(listing.views_count || 0) > 0 || Number(listing.favorites_count || 0) > 0) && (
+                  <>
+                    <span>&middot;</span>
+                    <span className="inline-flex items-center gap-1 text-sx-ink-soft font-semibold">
+                      <Eye className="w-3 h-3 text-sx-green-text" />
+                      {Number(listing.views_count || 0) > 0
+                        ? `${Number(listing.views_count).toLocaleString("en-KE")} views`
+                        : null}
+                      {Number(listing.views_count || 0) > 0 && Number(listing.favorites_count || 0) > 0
+                        ? " · "
+                        : null}
+                      {Number(listing.favorites_count || 0) > 0
+                        ? `${Number(listing.favorites_count).toLocaleString("en-KE")} saves`
+                        : null}
+                    </span>
+                  </>
+                )}
               </div>
               <h1 className="text-2xl sm:text-3xl font-bold text-sx-ink font-display">
                 {displayTitle}
@@ -655,7 +674,7 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
                 )}
               </div>
             ) : listing.status !== "published" ? (
-              <div className="p-4 rounded-xl bg-sx-stone border border-sx-border text-center space-y-2">
+              <div className="p-4 rounded-xl bg-sx-stone border border-sx-border text-center space-y-3">
                 <Lock className="w-5 h-5 text-sx-amber-text mx-auto" />
                 <h3 className="text-sm font-bold text-sx-ink">
                   {listing.status === "sold" ? "Account Sold" : "Locked in Escrow"}
@@ -665,25 +684,53 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
                     ? "This squad has already been delivered to a buyer."
                     : "A buyer is currently completing their 24-hour inspection."}
                 </p>
-                <Link href="/browse" className="inline-block pt-1">
-                  <Button variant="secondary" size="sm">
-                    Browse Available Squads
-                  </Button>
-                </Link>
+                <div className="flex flex-col items-center gap-2 pt-1">
+                  <SaveSearchAlertButton
+                    filters={{
+                      platform: listing.platform,
+                      minStrength: Math.max(2000, (listing.overall_team_strength || 3000) - 50),
+                      maxPrice: Number(listing.price || 0) || undefined,
+                    }}
+                    currentBrowseHref={`/browse?platform=${encodeURIComponent(
+                      listing.platform
+                    )}&minStrength=${Math.max(2000, (listing.overall_team_strength || 3000) - 50)}`}
+                    variant="empty"
+                    buttonLabel="Alert Me on Similar Squads"
+                  />
+                  <Link href="/browse" className="inline-block">
+                    <Button variant="secondary" size="sm">
+                      Browse Available Squads
+                    </Button>
+                  </Link>
+                </div>
               </div>
             ) : listing.reserved_until && new Date(listing.reserved_until) > new Date() ? (
-              <div className="p-4 rounded-xl bg-sx-amber-tint border border-sx-amber-border text-center space-y-2">
+              <div className="p-4 rounded-xl bg-sx-amber-tint border border-sx-amber-border text-center space-y-3">
                 <Clock className="w-5 h-5 text-sx-amber-text mx-auto" />
                 <h3 className="text-sm font-bold text-sx-ink">Reserved · Checkout in progress</h3>
                 <p className="text-xs text-sx-muted">
                   Another buyer is paying for this squad right now. If they do not
                   complete payment it frees up again within 30 minutes.
                 </p>
-                <Link href="/browse" className="inline-block pt-1">
-                  <Button variant="secondary" size="sm">
-                    Browse Other Squads
-                  </Button>
-                </Link>
+                <div className="flex flex-col items-center gap-2 pt-1">
+                  <SaveSearchAlertButton
+                    filters={{
+                      platform: listing.platform,
+                      minStrength: Math.max(2000, (listing.overall_team_strength || 3000) - 50),
+                      maxPrice: Number(listing.price || 0) || undefined,
+                    }}
+                    currentBrowseHref={`/browse?platform=${encodeURIComponent(
+                      listing.platform
+                    )}&minStrength=${Math.max(2000, (listing.overall_team_strength || 3000) - 50)}`}
+                    variant="empty"
+                    buttonLabel="Alert Me on Similar Squads"
+                  />
+                  <Link href="/browse" className="inline-block">
+                    <Button variant="secondary" size="sm">
+                      Browse Other Squads
+                    </Button>
+                  </Link>
+                </div>
               </div>
             ) : (
               <div className="space-y-2.5">
@@ -700,6 +747,23 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
                   listingCurrency={listing.currency}
                   overallTeamStrength={listing.overall_team_strength}
                 />
+                <div className="pt-1 text-center">
+                  <Link
+                    href={`/browse?platform=${encodeURIComponent(
+                      listing.platform
+                    )}&minStrength=${Math.max(
+                      2000,
+                      (listing.overall_team_strength || 3000) - 50
+                    )}`}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-sx-green-text hover:underline"
+                  >
+                    <span>
+                      Compare similar {getPlatformLabel(listing.platform)} (
+                      {Math.max(2000, (listing.overall_team_strength || 3000) - 50)}+ OVR) squads
+                    </span>
+                    <ArrowRight className="w-3 h-3" />
+                  </Link>
+                </div>
               </div>
             )}
 

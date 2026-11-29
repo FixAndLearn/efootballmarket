@@ -35,6 +35,7 @@ interface MakeOfferModalProps {
   buyerDefaultName?: string;
   buyerDefaultPhone?: string;
   buyerId?: string;
+  onSubmitted?: (offer: any) => void;
 }
 
 export function MakeOfferModal({
@@ -44,6 +45,7 @@ export function MakeOfferModal({
   buyerDefaultName = "",
   buyerDefaultPhone = "",
   buyerId,
+  onSubmitted,
 }: MakeOfferModalProps) {
   const [mounted, setMounted] = useState(false);
 
@@ -145,6 +147,7 @@ export function MakeOfferModal({
         rememberWatchedOffer(String(data.offer.id), listing.id);
       }
 
+      onSubmitted?.(data.offer);
       setSubmittedData({
         offer: data.offer,
         whatsappUrl: data.whatsappUrl,

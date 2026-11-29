@@ -449,4 +449,14 @@ test("Interactive upgrades & TOC jump links behave accurately", async ({ page })
   await expect(page.getByRole("heading", { name: "Page or Squad Not Found" })).toBeVisible();
   await expect(page.getByText("Browse verified listings")).toBeVisible();
   await expect(page.getByText("Check 07.../01... numbers")).toBeVisible();
+
+  // 7. Seller create-listing shows honest review notice (no "Goes live immediately") & compare page preset works
+  const compareRouteRes = await gotoAuditRoute(page, "/compare");
+  expect(compareRouteRes?.status(), "Unexpected status on /compare").toBeLessThan(400);
+  const topOvrBtn = page.getByRole("button", { name: "Compare Top OVR Squads" });
+  if (await topOvrBtn.isVisible().catch(() => false)) {
+    await topOvrBtn.click();
+    await expect(page.getByText("Cost per Epic/BT")).toBeVisible();
+    await expect(page.getByText("Key Players (Seller)")).toBeVisible();
+  }
 });

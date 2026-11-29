@@ -28,6 +28,8 @@ interface BuyerOfferItem {
   id: string;
   listing_id: string;
   offer_amount: number;
+  counter_price?: number | null;
+  expires_at?: string | null;
   currency: string;
   message: string | null;
   status: string;
@@ -60,6 +62,34 @@ export const BuyerDashboardView: React.FC<BuyerDashboardViewProps> = ({
   const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
   const [cancelError, setCancelError] = useState("");
   const [cancelNotice, setCancelNotice] = useState("");
+  const [acceptingOfferId, setAcceptingOfferId] = useState<string | null>(null);
+  const [offerActionError, setOfferActionError] = useState("");
+
+  const acceptSellerCounterOffer = async (offer: BuyerOfferItem) => {
+    setAcceptingOfferId(offer.id);
+    setOfferActionError("");
+    try {
+      const res = await fetch("/api/offers", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          offer_id: offer.id,
+          action: "buyer_accept_counter",
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || "Could not accept this counter-offer.");
+      }
+      const nextUrl =
+        data.checkoutUrl ||
+        `/pay/${offer.listing_id}?offerId=${encodeURIComponent(offer.id)}`;
+      router.push(nextUrl);
+    } catch (err: any) {
+      setOfferActionError(err?.message || "Could not accept counter-offer.");
+      setAcceptingOfferId(null);
+    }
+  };
 
   const cancelUnpaidOrder = async (order: Order) => {
     const confirmed = window.confirm(
@@ -430,7 +460,24 @@ export const BuyerDashboardView: React.FC<BuyerDashboardViewProps> = ({
           </div>
 
           <div className="divide-y divide-sx-border">
-            {myOffers.map((offer) => (
+            {offerActionError && (
+              <div className="px-5 py-3 bg-sx-red-tint border-b border-sx-red-border text-xs text-sx-red-text font-medium">
+                {offerActionError}
+              </div>
+            )}
+            {myOffers.map((offer) => {
+              const isCountered =
+                offer.status === "countered" && Number(offer.counter_price || 0) >= 100;
+              const isExpired = offer.status === "expired";
+              const expiryLabel = (() => {
+                if (!offer.expires_at) return null;
+                const ms = Date.parse(offer.expires_at) - Date.now();
+                if (!Number.isFinite(ms) || ms <= 0) return null;
+                const mins = Math.floor(ms / 60_000);
+                return mins < 60 ? `${Math.max(1, mins)}m left` : `${Math.floor(mins / 60)}h left`;
+              })();
+
+              return (
               <div
                 key={offer.id}
                 className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
@@ -443,15 +490,26 @@ export const BuyerDashboardView: React.FC<BuyerDashboardViewProps> = ({
                           ? "bg-sx-green-tint text-sx-green-text border-sx-green-border"
                           : offer.status === "declined"
                           ? "bg-sx-red-tint text-sx-red-text border-sx-red-border"
+                          : isExpired
+                          ? "bg-sx-stone text-sx-muted border-sx-border"
                           : "bg-sx-amber-tint text-sx-amber-text border-sx-amber-border"
                       }`}
                     >
                       {offer.status === "accepted"
                         ? "Accepted · Ready for Checkout"
+                        : isCountered
+                        ? `Seller Countered: ${formatCurrency(Number(offer.counter_price), offer.currency)}`
                         : offer.status === "declined"
                         ? "Declined"
+                        : isExpired
+                        ? "Expired"
                         : "Awaiting Seller Reply"}
                     </span>
+                    {expiryLabel && (offer.status === "accepted" || isCountered) && (
+                      <span className="text-[11px] font-mono font-bold text-sx-amber-text">
+                        {expiryLabel}
+                      </span>
+                    )}
                     {offer.listing && (
                       <span className="text-[11px] text-sx-muted font-mono">
                         {getPlatformLabel(offer.listing.platform)} ·{" "}
@@ -470,31 +528,49 @@ export const BuyerDashboardView: React.FC<BuyerDashboardViewProps> = ({
 
                 <div className="flex items-center justify-between sm:justify-end gap-4">
                   <div className="text-left sm:text-right">
-                    <span className="text-[11px] text-sx-muted block">Your Offer</span>
+                    <span className="text-[11px] text-sx-muted block">
+                      {isCountered ? "Counter Price" : "Your Offer"}
+                    </span>
                     <span className="text-sm font-extrabold font-mono text-sx-green-text">
-                      {formatCurrency(offer.offer_amount, offer.currency)}
+                      {formatCurrency(
+                        isCountered ? Number(offer.counter_price) : offer.offer_amount,
+                        offer.currency
+                      )}
                     </span>
                   </div>
 
                   {offer.listing && (
-                    <Link
-                      href={
-                        offer.status === "accepted"
-                          ? `/pay/${offer.listing.id}?offerId=${encodeURIComponent(offer.id)}`
-                          : `/listings/${offer.listing.id}`
-                      }
-                    >
+                    isCountered ? (
                       <Button
-                        variant={offer.status === "accepted" ? "primary" : "secondary"}
+                        type="button"
+                        variant="gold"
                         size="sm"
+                        isLoading={acceptingOfferId === offer.id}
+                        onClick={() => void acceptSellerCounterOffer(offer)}
                       >
-                        {offer.status === "accepted" ? "Checkout Now" : "View Squad"}
+                        Accept &amp; Pay
                       </Button>
-                    </Link>
+                    ) : (
+                      <Link
+                        href={
+                          offer.status === "accepted"
+                            ? `/pay/${offer.listing.id}?offerId=${encodeURIComponent(offer.id)}`
+                            : `/listings/${offer.listing.id}`
+                        }
+                      >
+                        <Button
+                          variant={offer.status === "accepted" ? "primary" : "secondary"}
+                          size="sm"
+                        >
+                          {offer.status === "accepted" ? "Checkout Now" : "View Squad"}
+                        </Button>
+                      </Link>
+                    )
                   )}
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}

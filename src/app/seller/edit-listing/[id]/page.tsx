@@ -23,6 +23,13 @@ import { useAuth } from "@/hooks/useAuth";
 import { Listing } from "@/types/database";
 import { watermarkSquadImage } from "@/lib/utils/watermark";
 import { calculateEscrowCommission } from "@/lib/utils/commission";
+import {
+  POPULAR_META_MANAGERS,
+  POPULAR_META_PLAYERS,
+  POPULAR_SWAP_PRESETS,
+  suggestCanonicalListingText,
+} from "@/lib/marketplace/listingFilters";
+import { Repeat2, Sparkles } from "lucide-react";
 
 interface UploadedImage {
   url: string;
@@ -48,8 +55,13 @@ export default function EditListingPage() {
   const [price, setPrice] = useState("");
   const [platform, setPlatform] = useState("android");
   const [overallStrength, setOverallStrength] = useState("");
+  const [epicCount, setEpicCount] = useState("");
   const [coinBalance, setCoinBalance] = useState("");
   const [managerName, setManagerName] = useState("");
+  const [keyPlayersInput, setKeyPlayersInput] = useState("");
+  const [konamiStatus, setKonamiStatus] = useState<"unlinked" | "linked_changeable" | "linked_immutable">("unlinked");
+  const [allowsSwap, setAllowsSwap] = useState(false);
+  const [swapPreferences, setSwapPreferences] = useState("");
   const [status, setStatus] = useState("published");
   const [originalStatus, setOriginalStatus] = useState("published");
 
@@ -87,8 +99,13 @@ export default function EditListingPage() {
         setPrice(String(l.price || ""));
         setPlatform(l.platform || "android");
         setOverallStrength(String(l.overall_team_strength || ""));
+        setEpicCount(String(l.epic_players_count ?? 0));
         setCoinBalance(String(l.coin_balance ?? 0));
         setManagerName(l.manager_name || "");
+        setKeyPlayersInput(Array.isArray(l.key_players_list) ? l.key_players_list.join(", ") : "");
+        setKonamiStatus((l.konami_id_status as any) || "unlinked");
+        setAllowsSwap(Boolean(l.allows_swap));
+        setSwapPreferences(l.swap_preferences || "");
         setStatus(l.status || "published");
         setOriginalStatus(l.status || "published");
 
@@ -254,8 +271,13 @@ export default function EditListingPage() {
       }
 
       const coins = coinBalance ? Number(coinBalance) : 0;
+      const epics = epicCount ? Number(epicCount) : 0;
+      const keyPlayersArray = keyPlayersInput
+        .split(",")
+        .map((p) => p.trim())
+        .filter((p) => p.length > 0);
       const coach = managerName.trim();
-      const finalDescription = `${title.trim()} - Verified ${platform.replace(/_/g, " ")} eFootball account with ${overallStrength} OVR collective strength, ${coins.toLocaleString()} eFootball coins${coach ? `, managed by ${coach}` : ""}. Buyer protection and the 24-hour inspection apply only to orders placed from a published listing and paid through eFootballMarket checkout.`;
+      const finalDescription = `${title.trim()} - Verified ${platform.replace(/_/g, " ")} eFootball account with ${overallStrength} OVR collective strength${epics > 0 ? `, ${epics} Epic cards` : ""}, ${coins.toLocaleString()} eFootball coins${coach ? `, managed by ${coach}` : ""}. Buyer protection and the 24-hour inspection apply only to orders placed from a published listing and paid through eFootballMarket checkout.`;
 
       const payload = {
         title: title.trim(),
@@ -263,8 +285,17 @@ export default function EditListingPage() {
         price: Number(price),
         platform,
         overall_team_strength: Number(overallStrength),
+        epic_players_count: epics,
         coin_balance: coins,
         manager_name: coach || null,
+        key_players_list: keyPlayersArray,
+        konami_id_status: konamiStatus,
+        linked_email_status:
+          konamiStatus === "unlinked"
+            ? "buyer_email_bindable"
+            : "transferable_full_access",
+        allows_swap: allowsSwap,
+        swap_preferences: allowsSwap ? swapPreferences.trim() || null : null,
         status,
         image_urls: images.map((img) => img.url),
       };
@@ -627,28 +658,145 @@ export default function EditListingPage() {
             <div className="space-y-1">
               <Input
                 label="Head Coach / Manager"
-                placeholder="e.g. Pep Guardiola or L. Roman"
+                placeholder="e.g. Xabi Alonso 88 or Beckenbauer"
                 value={managerName}
                 onChange={(e) => setManagerName(e.target.value)}
               />
-              <div className="flex items-center gap-1 text-[10px] text-sx-muted pt-0.5">
+              <div className="flex flex-wrap items-center gap-1 text-[10px] text-sx-muted pt-0.5">
                 <span>Quick:</span>
-                <button
-                  type="button"
-                  onClick={() => setManagerName("Pep Guardiola")}
-                  className="px-1.5 py-0.5 rounded bg-pitch-card border border-pitch-border text-sx-ink-soft hover:text-sx-amber-text"
-                >
-                  Guardiola
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setManagerName("L. Roman")}
-                  className="px-1.5 py-0.5 rounded bg-pitch-card border border-pitch-border text-sx-ink-soft hover:text-sx-amber-text"
-                >
-                  L. Roman
-                </button>
+                {POPULAR_META_MANAGERS.slice(0, 4).map((mgr) => (
+                  <button
+                    key={mgr}
+                    type="button"
+                    onClick={() => setManagerName(mgr)}
+                    className="px-1.5 py-0.5 rounded bg-pitch-card border border-pitch-border text-sx-ink-soft hover:text-sx-amber-text cursor-pointer"
+                  >
+                    {mgr}
+                  </button>
+                ))}
               </div>
+              {suggestCanonicalListingText(managerName) && (
+                <button
+                  type="button"
+                  onClick={() => setManagerName(suggestCanonicalListingText(managerName)!)}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-sx-amber-tint border border-sx-amber-border text-[10px] font-semibold text-sx-amber-text cursor-pointer"
+                >
+                  <Sparkles className="w-3 h-3" />
+                  <span>Fix: {suggestCanonicalListingText(managerName)}</span>
+                </button>
+              )}
             </div>
+          </div>
+
+          {/* Epics, Key Players, Konami Link Status & Swap Preferences */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+            <Input
+              label="Epic / Big Time Cards"
+              type="number"
+              placeholder="e.g. 12"
+              value={epicCount}
+              onChange={(e) => setEpicCount(e.target.value)}
+            />
+            <div>
+              <label className="block text-xs font-medium text-sx-ink-soft mb-1.5">
+                Konami ID Link Status
+              </label>
+              <select
+                value={konamiStatus}
+                onChange={(e) => setKonamiStatus(e.target.value as any)}
+                className="w-full bg-pitch-card border border-pitch-border rounded-lg px-3 py-2 text-xs text-sx-ink-soft focus:outline-none focus:border-brand-500"
+              >
+                <option value="unlinked">Unlinked · Clean Konami ID (Recommended)</option>
+                <option value="linked_changeable">Linked · Changeable Email</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <Input
+              label="Notable Players (comma-separated)"
+              placeholder="e.g. Gullit, Vieira, Messi, Maldini"
+              value={keyPlayersInput}
+              onChange={(e) => setKeyPlayersInput(e.target.value)}
+            />
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-semibold text-sx-muted">Quick-add:</span>
+              {POPULAR_META_PLAYERS.slice(0, 12).map((player) => {
+                const list = keyPlayersInput.split(",").map((p) => p.trim()).filter(Boolean);
+                const active = list.some((p) => p.toLowerCase() === player.toLowerCase());
+                return (
+                  <button
+                    key={player}
+                    type="button"
+                    onClick={() => {
+                      const next = active
+                        ? list.filter((p) => p.toLowerCase() !== player.toLowerCase())
+                        : [...list, player];
+                      setKeyPlayersInput(next.join(", "));
+                    }}
+                    className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer ${
+                      active
+                        ? "bg-sx-green text-white border-sx-green"
+                        : "bg-pitch-card border-pitch-border text-sx-ink-soft hover:border-sx-green-border"
+                    }`}
+                  >
+                    {active ? "✓ " : "+ "}
+                    {player}
+                  </button>
+                );
+              })}
+            </div>
+            {suggestCanonicalListingText(keyPlayersInput) && (
+              <button
+                type="button"
+                onClick={() => setKeyPlayersInput(suggestCanonicalListingText(keyPlayersInput)!)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-sx-amber-tint border border-sx-amber-border text-[11px] font-semibold text-sx-amber-text cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                <span>Fix spelling: {suggestCanonicalListingText(keyPlayersInput)}</span>
+              </button>
+            )}
+          </div>
+
+          <div className="p-3.5 rounded-xl bg-pitch-card border border-pitch-border space-y-2.5">
+            <label className="flex items-start gap-2.5 cursor-pointer text-xs text-sx-ink">
+              <input
+                type="checkbox"
+                checked={allowsSwap}
+                onChange={(e) => setAllowsSwap(e.target.checked)}
+                className="mt-0.5 w-4 h-4 accent-emerald-500 cursor-pointer"
+              />
+              <span className="font-semibold inline-flex items-center gap-1.5">
+                <Repeat2 className="w-3.5 h-3.5 text-sx-green-text" />
+                <span>Open to Squad Swap + Cash Top-Up</span>
+              </span>
+            </label>
+            {allowsSwap && (
+              <div className="space-y-2">
+                <Input
+                  label="Swap Preferences"
+                  placeholder="e.g. Similar OVR + Cash Top-Up"
+                  value={swapPreferences}
+                  onChange={(e) => setSwapPreferences(e.target.value)}
+                />
+                <div className="flex flex-wrap gap-1.5">
+                  {POPULAR_SWAP_PRESETS.map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setSwapPreferences(preset)}
+                      className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border cursor-pointer ${
+                        swapPreferences.trim() === preset
+                          ? "bg-sx-green text-white border-sx-green"
+                          : "bg-sx-canvas border-sx-border text-sx-ink-soft"
+                      }`}
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         </div>
 
