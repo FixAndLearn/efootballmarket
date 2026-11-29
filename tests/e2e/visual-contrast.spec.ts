@@ -305,20 +305,45 @@ for (const theme of ["light", "dark"] as ThemeMode[]) {
                 }
                 return out;
               };
-              const scriptId = top?.location?.scriptId || matchedScripts[0];
-              let snippets: Record<string, string> | undefined;
-              if (scriptId) {
-                const srcRes = await cdp.send("Debugger.getScriptSource", { scriptId });
-                snippets = {
-                  rD: srcRes.scriptSource.slice(34850, 35300),
-                  oq: srcRes.scriptSource.slice(84250, 84850),
-                };
+              const callerId = caller?.callFrameId;
+              let runtimeState: unknown = null;
+              if (callerId) {
+                const evalRes = await cdp.send("Debugger.evaluateOnCallFrame", {
+                  callFrameId: callerId,
+                  returnByValue: true,
+                  expression: `(() => {
+                    const desc = (node) => {
+                      if (!node) return null;
+                      if (node.nodeType === 3) return { nodeType: 3, text: (node.nodeValue || "").slice(0, 80) };
+                      if (node.nodeType === 8) return { nodeType: 8, data: (node.data || "").slice(0, 80) };
+                      return {
+                        nodeType: node.nodeType,
+                        tag: node.tagName,
+                        id: node.id || null,
+                        cls: typeof node.className === "string" ? node.className.slice(0, 60) : null,
+                        outer: node.outerHTML ? node.outerHTML.slice(0, 220) : null
+                      };
+                    };
+                    const mainEl = document.querySelector("main#main-content");
+                    return {
+                      rP_type: typeof rP !== "undefined" && rP ? String(rP.type && (rP.type.displayName || rP.type.name || rP.type)) : null,
+                      rP_sn: typeof rP !== "undefined" && rP && rP.stateNode ? desc(rP.stateNode) : null,
+                      rN: typeof rN !== "undefined" ? desc(rN) : "undef",
+                      rN_next: typeof rN !== "undefined" && rN ? desc(rN.nextSibling) : null,
+                      r_: typeof r_ !== "undefined" ? r_ : "undef",
+                      bodyChildren: Array.from(document.body.childNodes).map((c) => desc(c)),
+                      mainNextSiblings: mainEl ? [desc(mainEl.nextSibling), desc(mainEl.nextSibling && mainEl.nextSibling.nextSibling)] : null,
+                      footerCount: document.querySelectorAll("footer").length,
+                      footerParent: (() => { const f = document.querySelector("footer"); return f && f.parentNode ? desc(f.parentNode) : null; })()
+                    };
+                  })()`,
+                });
+                runtimeState = evalRes.result.value ?? evalRes.exceptionDetails;
               }
               cdpDebug = {
                 hitColumn: top?.location?.columnNumber,
+                runtimeState,
                 topLocals: await readLocals(top),
-                callerLocals: await readLocals(caller),
-                snippets,
               };
             } catch (dbgErr) {
               cdpDebug = { dbgErr: String(dbgErr) };
