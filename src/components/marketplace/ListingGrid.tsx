@@ -401,6 +401,7 @@ export function ListingGrid({
             >
               <button
                 type="button"
+                aria-label="Grid"
                 aria-pressed={viewMode === "grid"}
                 onClick={() => toggleViewMode("grid")}
                 title="Screenshot Grid View"
@@ -415,6 +416,7 @@ export function ListingGrid({
               </button>
               <button
                 type="button"
+                aria-label="Table"
                 aria-pressed={viewMode === "table"}
                 onClick={() => toggleViewMode("table")}
                 title="Compact Spec Table View"
