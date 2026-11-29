@@ -24,7 +24,7 @@ import {
   selectSpotlightSquads,
 } from "@/lib/home/homepageInsights";
 import { evaluatePasswordPolicy } from "@/lib/security/passwordPolicy";
-import { shouldShowFooter } from "@/lib/layout/footerVisibility";
+import { normalizeAppPathname, shouldShowFooter } from "@/lib/layout/footerVisibility";
 import { ListingService } from "@/services/listingService";
 
 const ROOT = process.cwd();
@@ -379,9 +379,14 @@ test("Site-wide visual, asset, and UX regression guards hold", () => {
   assert.equal(footerSrc.includes("Manage cookies"), true);
 
   // Clean minimal footer appears only on primary public discovery/editorial/info pages
-  for (const visibleRoute of ["/", "/browse", "/marketplace", "/news", "/news/guide-1", "/blog", "/tournaments", "/about", "/contact"]) {
+  for (const visibleRoute of ["/", "/index", "/index/", "/browse", "/browse/", "/marketplace", "/news", "/news/guide-1", "/blog", "/tournaments", "/about", "/contact"]) {
     assert.equal(shouldShowFooter(visibleRoute), true, `Expected footer on ${visibleRoute}`);
   }
+  assert.equal(normalizeAppPathname("/index"), "/");
+  assert.equal(normalizeAppPathname("/index/"), "/");
+  assert.equal(normalizeAppPathname("/browse/"), "/browse");
+  assert.equal(shouldShowFooter(null), false);
+  assert.equal(shouldShowFooter(undefined), false);
   for (const hiddenRoute of [
     "/login",
     "/register",

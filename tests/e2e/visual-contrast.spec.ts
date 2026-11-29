@@ -172,12 +172,32 @@ async function auditContrastAndLayout(page: Page) {
   });
 }
 
+async function gotoAuditRoute(
+  page: Page,
+  routePath: string,
+  onBeforeWafRetry?: () => void
+) {
+  if (process.env.PLAYWRIGHT_BASE_URL) {
+    await page.waitForTimeout(1200);
+  }
+  let res = await page.goto(routePath, { waitUntil: "load" });
+  if (process.env.PLAYWRIGHT_BASE_URL && (res?.status() === 403 || res?.status() === 429)) {
+    await page.waitForTimeout(15000);
+    onBeforeWafRetry?.();
+    res = await page.goto(routePath, { waitUntil: "load" });
+  }
+  return res;
+}
+
 for (const theme of ["light", "dark"] as ThemeMode[]) {
   test.describe(`Visual, Contrast & Asset Audit [${theme}]`, () => {
     for (const route of PUBLIC_ROUTES) {
       test(`${route.name} (${route.path}) renders cleanly with high contrast in ${theme} mode`, async ({
         page,
       }, testInfo) => {
+        if (process.env.PLAYWRIGHT_BASE_URL) {
+          test.slow();
+        }
         const failedSameOriginAssets: string[] = [];
         const consoleErrors: string[] = [];
         const consoleDiagnostics: string[] = [];
@@ -207,186 +227,14 @@ for (const theme of ["light", "dark"] as ThemeMode[]) {
           );
         });
 
-        await page.addInitScript(() => {
-          (window as unknown as { __efmHydrationDebug?: unknown[] }).__efmHydrationDebug = [];
-          window.addEventListener("error", (ev) => {
-            const err = ev.error as (Error & { cause?: unknown; digest?: string }) | undefined;
-            const cause =
-              err && err.cause instanceof Error
-                ? `${err.cause.message} :: ${(err.cause.stack || "").split("\n").slice(0, 5).join(" | ")}`
-                : err?.cause
-                  ? String(err.cause)
-                  : undefined;
-            (window as unknown as { __efmHydrationDebug?: unknown[] }).__efmHydrationDebug?.push({
-              readyState: document.readyState,
-              message: ev.message,
-              digest: err?.digest,
-              cause,
-              stack: err?.stack ? err.stack.split("\n").slice(0, 6).join(" | ") : undefined,
-              headCount: document.head?.children.length ?? 0,
-              bodyPendingTemplates: document.querySelectorAll("template[id]").length,
-            });
-          });
+        const res = await gotoAuditRoute(page, route.path, () => {
+          failedSameOriginAssets.length = 0;
+          consoleErrors.length = 0;
+          consoleDiagnostics.length = 0;
         });
-
-        let cdpDebug: Record<string, unknown> | null = null;
-        if (process.env.PLAYWRIGHT_BASE_URL && route.path === "/" && theme === "light" && testInfo.project.name === "desktop-chromium") {
-          const cdp = await page.context().newCDPSession(page);
-          await cdp.send("Debugger.enable");
-          const matchedScripts: string[] = [];
-          cdp.on("Debugger.scriptParsed", (ev) => {
-            if (ev.url.includes("4bd1b696")) {
-              matchedScripts.push(ev.scriptId);
-            }
-          });
-          await cdp.send("Debugger.setBreakpointByUrl", {
-            urlRegex: "4bd1b696-.*\\.js",
-            lineNumber: 0,
-            columnNumber: 35050,
-          });
-          await cdp.send("Debugger.setBreakpointByUrl", {
-            urlRegex: "4bd1b696-.*\\.js",
-            lineNumber: 0,
-            columnNumber: 35061,
-          });
-          cdp.on("Debugger.paused", async (pausedEv) => {
-            try {
-              const top = pausedEv.callFrames[0];
-              const caller = pausedEv.callFrames[1];
-              const readLocals = async (frame: typeof top | undefined) => {
-                if (!frame) return [];
-                const localScope = frame.scopeChain.find((s) => s.type === "local");
-                if (!localScope?.object?.objectId) return [];
-                const props = await cdp.send("Runtime.getProperties", {
-                  objectId: localScope.object.objectId,
-                  ownProperties: true,
-                });
-                const out: Record<string, unknown>[] = [];
-                for (const p of props.result.slice(0, 8)) {
-                  if (!p.value?.objectId) {
-                    out.push({ name: p.name, value: p.value?.value });
-                    continue;
-                  }
-                  const summary = await cdp.send("Runtime.callFunctionOn", {
-                    objectId: p.value.objectId,
-                    returnByValue: true,
-                    functionDeclaration: `function() {
-                      try {
-                        if (this && typeof this === "object" && "tag" in this && "return" in this) {
-                          const chain = [];
-                          let f = this;
-                          for (let i = 0; i < 18 && f; i++, f = f.return) {
-                            const t = f.type;
-                            const name = typeof t === "string" ? t : (t && (t.displayName || t.name)) || String(t);
-                            const sn = f.stateNode;
-                            const snInfo = sn && sn.nodeType === 1
-                              ? "<" + sn.tagName.toLowerCase() + (sn.id ? "#" + sn.id : "") + (typeof sn.className === "string" && sn.className ? "." + sn.className.split(/\\s+/).slice(0, 3).join(".") : "") + ">"
-                              : sn && sn.nodeType === 3 ? "#text(" + (sn.nodeValue || "").slice(0, 40) + ")" : undefined;
-                            chain.push({ tag: f.tag, type: name.slice(0, 60), key: f.key, sn: snInfo });
-                          }
-                          const propsKeys = this.memoizedProps && typeof this.memoizedProps === "object" ? Object.keys(this.memoizedProps).slice(0, 8) : [];
-                          return { fiberChain: chain, propsKeys };
-                        }
-                        if (this && this.nodeType) {
-                          return {
-                            nodeType: this.nodeType,
-                            nodeName: this.nodeName,
-                            outerHTML: this.outerHTML ? this.outerHTML.slice(0, 300) : (this.nodeValue || "").slice(0, 120),
-                            parentHTML: this.parentNode && this.parentNode.outerHTML ? this.parentNode.outerHTML.slice(0, 260) : undefined
-                          };
-                        }
-                        return { ctor: this.constructor && this.constructor.name };
-                      } catch (err) {
-                        return { evalErr: String(err) };
-                      }
-                    }`,
-                  });
-                  out.push({ name: p.name, summary: summary.result.value });
-                }
-                return out;
-              };
-              const callerId = caller?.callFrameId;
-              let runtimeState: unknown = null;
-              if (callerId) {
-                const evalRes = await cdp.send("Debugger.evaluateOnCallFrame", {
-                  callFrameId: callerId,
-                  returnByValue: true,
-                  expression: `(() => {
-                    const desc = (node) => {
-                      if (!node) return null;
-                      if (node.nodeType === 3) return { nodeType: 3, text: (node.nodeValue || "").slice(0, 80) };
-                      if (node.nodeType === 8) return { nodeType: 8, data: (node.data || "").slice(0, 80) };
-                      return {
-                        nodeType: node.nodeType,
-                        tag: node.tagName,
-                        id: node.id || null,
-                        cls: typeof node.className === "string" ? node.className.slice(0, 60) : null,
-                        outer: node.outerHTML ? node.outerHTML.slice(0, 220) : null
-                      };
-                    };
-                    const mainEl = document.querySelector("main#main-content");
-                    return {
-                      rP_type: typeof rP !== "undefined" && rP ? String(rP.type && (rP.type.displayName || rP.type.name || rP.type)) : null,
-                      rP_sn: typeof rP !== "undefined" && rP && rP.stateNode ? desc(rP.stateNode) : null,
-                      rN: typeof rN !== "undefined" ? desc(rN) : "undef",
-                      rN_next: typeof rN !== "undefined" && rN ? desc(rN.nextSibling) : null,
-                      r_: typeof r_ !== "undefined" ? r_ : "undef",
-                      bodyChildren: Array.from(document.body.childNodes).map((c) => desc(c)),
-                      mainNextSiblings: mainEl ? [desc(mainEl.nextSibling), desc(mainEl.nextSibling && mainEl.nextSibling.nextSibling)] : null,
-                      footerCount: document.querySelectorAll("footer").length,
-                      footerParent: (() => { const f = document.querySelector("footer"); return f && f.parentNode ? desc(f.parentNode) : null; })()
-                    };
-                  })()`,
-                });
-                runtimeState = evalRes.result.value ?? evalRes.exceptionDetails;
-              }
-              cdpDebug = {
-                hitColumn: top?.location?.columnNumber,
-                runtimeState,
-                topLocals: await readLocals(top),
-              };
-            } catch (dbgErr) {
-              cdpDebug = { dbgErr: String(dbgErr) };
-            } finally {
-              await cdp.send("Debugger.resume").catch(() => {});
-            }
-          });
-        }
-
-        if (process.env.PLAYWRIGHT_BASE_URL) {
-          await page.waitForTimeout(900);
-        }
-
-        const res = await page.goto(route.path, { waitUntil: "load" });
         await page.evaluate(() => document.fonts.ready);
         await page.waitForTimeout(250);
         expect(res?.status(), `Unexpected status for ${route.path}`).toBeLessThan(400);
-
-        let hydrationDebugSummary = "";
-        if (consoleErrors.length > 0) {
-          const debugData = await page.evaluate(() => {
-            const html = document.documentElement?.innerHTML || "";
-            const markerIdx = html.indexOf("<!--$!-->");
-            const headSummary = Array.from(document.head?.children || [])
-              .slice(0, 25)
-              .map((el) => {
-                const tag = el.tagName.toLowerCase();
-                const id = el.id ? `#${el.id}` : "";
-                const rel = el.getAttribute("rel") ? `[rel=${el.getAttribute("rel")}]` : "";
-                const asAttr = el.getAttribute("as") ? `[as=${el.getAttribute("as")}]` : "";
-                const srcOrHref = el.getAttribute("src") || el.getAttribute("href") || "";
-                return `${tag}${id}${rel}${asAttr}${srcOrHref ? `(${srcOrHref.slice(0, 48)})` : ""}`;
-              });
-            return {
-              windowErrors: (window as unknown as { __efmHydrationDebug?: unknown[] }).__efmHydrationDebug || [],
-              headSummary,
-              hasFallbackMarker: markerIdx !== -1,
-              markerContext: markerIdx !== -1 ? html.slice(Math.max(0, markerIdx - 120), markerIdx + 220) : null,
-            };
-          });
-          const headers = res?.headers() || {};
-          hydrationDebugSummary = ` | x-vercel-cache=${headers["x-vercel-cache"] || "none"} | cdp=${JSON.stringify(cdpDebug)} | debug=${JSON.stringify(debugData)}`;
-        }
 
         const audit = await auditContrastAndLayout(page);
         expect(audit.horizontalOverflow, `Horizontal overflow on ${route.path} (${theme})`).toBeLessThanOrEqual(2);
@@ -394,7 +242,7 @@ for (const theme of ["light", "dark"] as ThemeMode[]) {
         expect(audit.brokenImages, `Broken <img> elements on ${route.path}`).toEqual([]);
         expect(
           consoleErrors,
-          `Uncaught page errors on ${route.path}${consoleDiagnostics.length ? ` | console: ${consoleDiagnostics.join(" || ")}` : ""}${hydrationDebugSummary}`
+          `Uncaught page errors on ${route.path}${consoleDiagnostics.length ? ` | console: ${consoleDiagnostics.join(" || ")}` : ""}`
         ).toEqual([]);
         expect(
           audit.lowContrastSamples,
@@ -413,11 +261,15 @@ for (const theme of ["light", "dark"] as ThemeMode[]) {
 }
 
 test("Interactive upgrades & TOC jump links behave accurately", async ({ page }) => {
+  if (process.env.PLAYWRIGHT_BASE_URL) {
+    test.slow();
+  }
   await applyThemeBeforeLoad(page, "light");
 
   // 0. Page 1 (/): Interactive Smart Query Parser + Escrow Breakdown Simulator
-  const homeRes = await page.goto("/", { waitUntil: "load" });
+  const homeRes = await gotoAuditRoute(page, "/");
   expect(homeRes?.status(), "Unexpected status on /").toBeLessThan(400);
+  await expect(page.locator("footer")).toBeVisible();
   const heroSearch = page.getByRole("combobox", { name: "Search squads by player, OVR, or coach" });
   await expect(heroSearch).toBeVisible();
   await heroSearch.fill("gullit ios under 3k 3200+ swap");
@@ -437,7 +289,8 @@ test("Interactive upgrades & TOC jump links behave accurately", async ({ page })
   await expect(page.getByText("KES 500", { exact: true }).first()).toBeVisible();
 
   // 1. Live Fee & Payout Calculator on /pricing
-  await page.goto("/pricing", { waitUntil: "load" });
+  const pricingRes = await gotoAuditRoute(page, "/pricing");
+  expect(pricingRes?.status(), "Unexpected status on /pricing").toBeLessThan(400);
   const calcInput = page.locator("#calc-price-input");
   await expect(calcInput).toBeVisible();
   await calcInput.fill("20000");
@@ -445,28 +298,33 @@ test("Interactive upgrades & TOC jump links behave accurately", async ({ page })
   await expect(page.getByText("Capped at KES 500", { exact: true })).toBeVisible();
 
   // 2. Animated WebP + Interactive Steps on /escrow-guarantee
-  await page.goto("/escrow-guarantee", { waitUntil: "load" });
+  const escrowRes = await gotoAuditRoute(page, "/escrow-guarantee");
+  expect(escrowRes?.status(), "Unexpected status on /escrow-guarantee").toBeLessThan(400);
   const animatedImg = page.locator('img[src="/videos/konami-id-escrow-guide.webp"]');
   await expect(animatedImg).toBeVisible();
   await page.getByRole("button", { name: "Interactive Steps", exact: true }).click();
   await expect(page.getByText("01. Pay M-Pesa Till 1572931").first()).toBeVisible();
 
   // 3. Stripe/Vercel-style Legal Layout, TOC & Policy Navigation across /privacy, /terms, and /policies
-  await page.goto("/privacy", { waitUntil: "load" });
+  const privacyRes = await gotoAuditRoute(page, "/privacy");
+  expect(privacyRes?.status(), "Unexpected status on /privacy").toBeLessThan(400);
   await expect(page.locator("#cookies-adsense")).toBeAttached();
   await expect(page.getByRole("navigation", { name: "Policy Breadcrumb" })).toBeVisible();
   await expect(page.getByText("In Plain English · Key Takeaways")).toBeVisible();
-  await page.goto("/terms", { waitUntil: "load" });
+  const termsRes = await gotoAuditRoute(page, "/terms");
+  expect(termsRes?.status(), "Unexpected status on /terms").toBeLessThan(400);
   await expect(page.locator("#delivery-inspection")).toBeAttached();
   await expect(page.getByRole("link", { name: "Open in New Tab" })).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Policy pagination" })).toBeVisible();
 
-  await page.goto("/policies", { waitUntil: "load" });
+  const policiesRes = await gotoAuditRoute(page, "/policies");
+  expect(policiesRes?.status(), "Unexpected status on /policies").toBeLessThan(400);
   await expect(page.getByRole("heading", { name: "Trust, Safety & Policies Hub" })).toBeVisible();
   await expect(page.locator("#policy-directory")).toBeAttached();
 
   // 4. Clean single-row footer renders on public pages, opens Manage cookies & same-tab links, and stays hidden on tools/auth/docs
-  await page.goto("/about", { waitUntil: "load" });
+  const aboutRes = await gotoAuditRoute(page, "/about");
+  expect(aboutRes?.status(), "Unexpected status on /about").toBeLessThan(400);
   const footer = page.locator("footer");
   await expect(footer).toBeVisible();
   await expect(footer.getByRole("link", { name: "Terms" })).toBeVisible();
@@ -486,18 +344,20 @@ test("Interactive upgrades & TOC jump links behave accurately", async ({ page })
   await expect(page.locator("footer")).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Terms of Service", level: 1 })).toBeVisible();
 
-  await page.goto("/login", { waitUntil: "load" });
+  const loginRes = await gotoAuditRoute(page, "/login");
+  expect(loginRes?.status(), "Unexpected status on /login").toBeLessThan(400);
   await expect(page.locator("footer")).toHaveCount(0);
 
   // 5. Red Flag Checklist on /scammer-check (also hides footer clutter)
-  await page.goto("/scammer-check", { waitUntil: "load" });
+  const scammerRes = await gotoAuditRoute(page, "/scammer-check");
+  expect(scammerRes?.status(), "Unexpected status on /scammer-check").toBeLessThan(400);
   await expect(page.locator("footer")).toHaveCount(0);
   await expect(page.getByText("0 red flags ticked")).toBeVisible();
   await page.locator('input[type="checkbox"]').first().check();
   await expect(page.getByText("1 red flag spotted")).toBeVisible();
 
   // 6. Helpful 404 page
-  await page.goto("/this-route-does-not-exist-404", { waitUntil: "load" });
+  await gotoAuditRoute(page, "/this-route-does-not-exist-404");
   await expect(page.locator("footer")).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Page or Squad Not Found" })).toBeVisible();
   await expect(page.getByText("Browse verified listings")).toBeVisible();

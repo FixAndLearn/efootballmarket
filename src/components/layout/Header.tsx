@@ -11,6 +11,7 @@ import { NotificationBell } from "@/components/layout/NotificationBell";
 import { ThemeToggle } from "@/components/layout/ThemeToggle";
 import { SmartSearchBar } from "@/components/marketplace/SmartSearchBar";
 import { useCompareSquads } from "@/lib/compare/compareStore";
+import { normalizeAppPathname } from "@/lib/layout/footerVisibility";
 import {
   ChevronDown,
   ExternalLink,
@@ -113,7 +114,7 @@ function CategoryStripFallback({ pathname }: { pathname: string | null }) {
 }
 
 export function Header() {
-  const pathname = usePathname();
+  const pathname = normalizeAppPathname(usePathname());
   const { user, profile, signOut } = useAuth();
   const { count: compareCount } = useCompareSquads();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);

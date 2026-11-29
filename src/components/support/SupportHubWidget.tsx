@@ -19,12 +19,13 @@ import {
   ExternalLink,
 } from "lucide-react";
 import { isStandaloneDocPath } from "@/components/legal/StandaloneDocLayout";
+import { normalizeAppPathname } from "@/lib/layout/footerVisibility";
 
 const WHATSAPP_NUMBER =
   process.env.NEXT_PUBLIC_SUPPORT_WHATSAPP || SUPPORT_WHATSAPP_DIGITS;
 
 export function SupportHubWidget() {
-  const pathname = usePathname();
+  const pathname = normalizeAppPathname(usePathname());
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 

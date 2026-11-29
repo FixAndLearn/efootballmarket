@@ -4,16 +4,26 @@ import React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { SITE_POLICIES } from "@/lib/policies/catalog";
-import { shouldShowFooter } from "@/lib/layout/footerVisibility";
+import {
+  normalizeAppPathname,
+  shouldShowFooter,
+} from "@/lib/layout/footerVisibility";
 
 export { shouldShowFooter };
 
+const NAIROBI_YEAR_FORMATTER = new Intl.DateTimeFormat("en-US", {
+  year: "numeric",
+  timeZone: "Africa/Nairobi",
+});
+
 export function Footer() {
-  const pathname = usePathname();
+  const pathname = normalizeAppPathname(usePathname());
 
   if (!shouldShowFooter(pathname)) {
     return null;
   }
+
+  const currentYear = NAIROBI_YEAR_FORMATTER.format(new Date());
 
   const openCookiePreferences = () => {
     window.dispatchEvent(new CustomEvent("efm:open-cookie-banner"));
@@ -44,7 +54,7 @@ export function Footer() {
               />
             </Link>
             <span className="whitespace-nowrap">
-              &copy; {new Date().getFullYear()} eFootballMarket Kenya
+              &copy; {currentYear} eFootballMarket Kenya
             </span>
           </div>
 

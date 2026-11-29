@@ -4,6 +4,7 @@ import Script from "next/script";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { hasAdvertisingConsent } from "@/lib/analytics";
+import { normalizeAppPathname } from "@/lib/layout/footerVisibility";
 
 interface AdSenseScriptProps {
   clientId: string;
@@ -20,7 +21,7 @@ const CONTENT_ELIGIBLE_PREFIXES = [
 ];
 
 export function AdSenseScript({ clientId }: AdSenseScriptProps) {
-  const pathname = usePathname() || "/";
+  const pathname = normalizeAppPathname(usePathname()) || "/";
   const [adsConsent, setAdsConsent] = useState(false);
 
   useEffect(() => {

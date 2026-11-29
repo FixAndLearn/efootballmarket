@@ -4,9 +4,10 @@ import { useEffect, useRef } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { Suspense } from "react";
 import { hasAnalyticsConsent } from "@/lib/analytics";
+import { normalizeAppPathname } from "@/lib/layout/footerVisibility";
 
 function RouteTrackerInner() {
-  const pathname = usePathname();
+  const pathname = normalizeAppPathname(usePathname());
   const searchParams = useSearchParams();
   const isFirstLoad = useRef(true);
 

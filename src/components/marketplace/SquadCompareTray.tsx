@@ -8,9 +8,10 @@ import { ArrowRight, ChevronDown, ChevronUp, Scale, Trash2, X } from "lucide-rea
 import { useCompareSquads, MAX_COMPARE_SQUADS } from "@/lib/compare/compareStore";
 import { isStandaloneDocPath } from "@/components/legal/StandaloneDocLayout";
 import { formatCurrency } from "@/lib/utils";
+import { normalizeAppPathname } from "@/lib/layout/footerVisibility";
 
 export function SquadCompareTray() {
-  const pathname = usePathname() || "/";
+  const pathname = normalizeAppPathname(usePathname()) || "/";
   const { items, count, remove, clear } = useCompareSquads();
   const [minimized, setMinimized] = useState(true);
 

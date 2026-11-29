@@ -5,9 +5,10 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { X } from "lucide-react";
 import { CookieConsentState, updateGoogleConsent, trackEvent } from "@/lib/analytics";
+import { normalizeAppPathname } from "@/lib/layout/footerVisibility";
 
 export function CookieConsentBanner() {
-  const pathname = usePathname();
+  const pathname = normalizeAppPathname(usePathname());
   const [isVisible, setIsVisible] = useState(false);
   const [canDismiss, setCanDismiss] = useState(false);
 

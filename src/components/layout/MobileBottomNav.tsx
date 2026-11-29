@@ -4,9 +4,10 @@ import React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Home, Search, BookOpen, ShieldAlert, Plus } from "lucide-react";
+import { normalizeAppPathname } from "@/lib/layout/footerVisibility";
 
 export function MobileBottomNav() {
-  const pathname = usePathname() || "/";
+  const pathname = normalizeAppPathname(usePathname()) || "/";
 
   const isAuthRoute =
     pathname === "/login" ||

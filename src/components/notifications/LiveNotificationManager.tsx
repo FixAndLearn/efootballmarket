@@ -17,6 +17,7 @@ import {
   updateWatchedOfferStatus,
   updateWatchedPingStatus,
 } from "@/lib/notifications/browserPush";
+import { normalizeAppPathname } from "@/lib/layout/footerVisibility";
 
 interface PopupToastItem {
   id: string;
@@ -50,7 +51,7 @@ function persistSeenIds(set: Set<string>) {
 
 export function LiveNotificationManager() {
   const router = useRouter();
-  const pathname = usePathname() || "/";
+  const pathname = normalizeAppPathname(usePathname()) || "/";
   const { user } = useAuth();
 
   const [permission, setPermission] = useState<BrowserNotifPermission>("default");
