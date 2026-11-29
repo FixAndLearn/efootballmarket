@@ -55,7 +55,7 @@ export async function GET(req: NextRequest) {
   let dispatchError: string | null = null;
   try {
     await dispatchAdminAlert({
-      eventType: "NEW_ORDER_CREATED",
+      eventType: "PAYMENT_SUBMITTED",
       orderNumber: "TEST-0000",
       listingTitle: "Alert self-test (ignore this message)",
       amount: 1,

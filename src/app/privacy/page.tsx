@@ -41,6 +41,9 @@ export default function PrivacyPage() {
             <strong>Account &amp; Seller KYC Data (Contract Performance):</strong> Username, email, hashed credentials, role, optional WhatsApp contact, and verified M-Pesa payout details.
           </li>
           <li>
+            <strong>EFM Seller Trust Check (Optional):</strong> If you apply, we use your existing profile username and M-Pesa/WhatsApp contact plus the in-game display name, platform, and any note you submit to arrange a brief live ownership check. We do not request national ID uploads, game passwords, OTPs, or recovery codes for this program.
+          </li>
+          <li>
             <strong>M-Pesa Escrow Ledgers (Contract &amp; Legal Obligation):</strong> Order ID, KES amount, Safaricom receipt code, Till <strong>1572931</strong> timestamps, and payout logs. <strong>We never know or store your M-Pesa PIN.</strong>
           </li>
           <li>

@@ -34,7 +34,7 @@ export default async function TournamentsPage() {
   let initialTournaments: Tournament[] = [];
 
   try {
-    const supabase = createServerSupabaseClient();
+    const supabase = await createServerSupabaseClient();
     const {
       data: { user: viewer },
     } = await supabase.auth.getUser();

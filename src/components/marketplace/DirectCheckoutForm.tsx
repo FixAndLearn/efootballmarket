@@ -53,6 +53,8 @@ export function DirectCheckoutForm({
   const [copiedField, setCopiedField] = useState<"" | "link" | "till" | "amount">("");
 
   const [activeOffer, setActiveOffer] = useState<ListingOffer | null>(null);
+  const [offerLoadComplete, setOfferLoadComplete] = useState(!offerId);
+  const [invalidOfferMessage, setInvalidOfferMessage] = useState("");
 
   const [stkStatus, setStkStatus] = useState<"idle" | "polling" | "confirmed" | "failed">("idle");
   const [checkoutRequestId, setCheckoutRequestId] = useState("");
@@ -78,26 +80,44 @@ export function DirectCheckoutForm({
   }, [listing.id]);
 
   useEffect(() => {
-    if (!offerId) return;
+    if (!offerId) {
+      setActiveOffer(null);
+      setInvalidOfferMessage("");
+      setOfferLoadComplete(true);
+      return;
+    }
+
     let isMounted = true;
+    setOfferLoadComplete(false);
+    setInvalidOfferMessage("");
     fetch(`/api/offers?offerId=${encodeURIComponent(offerId)}`)
-      .then((res) => res.json())
-      .then((data) => {
+      .then(async (res) => ({ ok: res.ok, data: await res.json() }))
+      .then(({ ok, data }) => {
         if (!isMounted) return;
-        if (
-          data.offer &&
-          (data.offer.status === "accepted" || data.offer.status === "countered")
-        ) {
-          setActiveOffer(data.offer);
-          if (data.offer.buyer_name) {
-            setBuyerName((prev) => prev || data.offer.buyer_name);
+        const offer = data?.offer;
+        const expiresAt = offer?.expires_at ? Date.parse(offer.expires_at) : NaN;
+        if (!ok || !offer) {
+          setInvalidOfferMessage("This offer could not be verified. Return to the listing and contact the seller before paying.");
+        } else if (offer.status === "countered") {
+          setInvalidOfferMessage("The seller proposed a counter-offer. It is not accepted for checkout yet; return to the listing to submit or confirm an offer.");
+        } else if (offer.status !== "accepted" || !Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
+          setInvalidOfferMessage("This offer is not accepted or has expired. Return to the listing before paying.");
+        } else {
+          setActiveOffer(offer);
+          if (offer.buyer_name && offer.buyer_name !== "Buyer") {
+            setBuyerName((prev) => prev || offer.buyer_name);
           }
-          if (data.offer.buyer_phone) {
-            setPhoneNumber((prev) => prev || data.offer.buyer_phone);
+          if (offer.buyer_phone && normalizePhoneNumber(offer.buyer_phone).isValid) {
+            setPhoneNumber((prev) => prev || offer.buyer_phone);
           }
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        if (isMounted) setInvalidOfferMessage("This offer could not be verified. Return to the listing and contact the seller before paying.");
+      })
+      .finally(() => {
+        if (isMounted) setOfferLoadComplete(true);
+      });
 
     return () => {
       isMounted = false;
@@ -159,13 +179,10 @@ export function DirectCheckoutForm({
   const isAvailable = listing.status === "published";
 
   const resolvedOfferPrice = activeOffer
-    ? Number(activeOffer.counter_price || activeOffer.offered_price)
+    ? Number(activeOffer.offered_price)
     : 0;
   const payablePrice = resolvedOfferPrice > 0 ? resolvedOfferPrice : Number(listing.price);
-  const isDiscounted = Boolean(
-    activeOffer &&
-      (activeOffer.status === "accepted" || activeOffer.status === "countered")
-  );
+  const isDiscounted = Boolean(activeOffer && activeOffer.status === "accepted");
   const sellerFee = calculateEscrowCommission(payablePrice);
 
   const primaryImage =
@@ -339,7 +356,7 @@ export function DirectCheckoutForm({
       ? window.location.href
       : `https://www.efootballmarket.co.ke/pay/${listing.id}`;
 
-  const whatsappShareHref = `https://wa.me/?text=${encodeURIComponent(
+  const whatsappShareHref = `https://api.whatsapp.com/send?text=${encodeURIComponent(
     `${displayTitle} (${listing.overall_team_strength} OVR) — ${formatCurrency(
       payablePrice,
       listing.currency
@@ -349,6 +366,20 @@ export function DirectCheckoutForm({
   const whatsappSupportHref = `https://wa.me/254105472373?text=${encodeURIComponent(
     `Hello eFootballMarket Support, I need assistance checking out "${displayTitle}" (KES ${payablePrice.toLocaleString()}) via Till 1572931.`
   )}`;
+
+  if (offerId && offerLoadComplete && invalidOfferMessage) {
+    return (
+      <div className="w-full max-w-xl mx-auto rounded-2xl border border-sx-amber-border bg-sx-amber-tint p-6 space-y-4">
+        <div className="flex items-start gap-3 text-sx-amber-text">
+          <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
+          <p className="text-sm leading-relaxed">{invalidOfferMessage}</p>
+        </div>
+        <Link href={`/listings/${listing.id}`} className="inline-flex text-sm font-bold text-sx-ink underline">
+          Return to the listing
+        </Link>
+      </div>
+    );
+  }
 
   return (
     <div className="w-full max-w-xl mx-auto space-y-5">
@@ -606,6 +637,7 @@ export function DirectCheckoutForm({
                 variant="primary"
                 size="lg"
                 className="w-full h-12 text-sm sm:text-base font-bold rounded-lg"
+                disabled={loading || (Boolean(offerId) && !offerLoadComplete)}
                 isLoading={loading}
               >
                 <Smartphone className="w-4 h-4" />

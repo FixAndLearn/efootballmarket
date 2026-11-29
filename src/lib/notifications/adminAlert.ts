@@ -19,6 +19,7 @@ export const ADMIN_EMAIL = process.env.ADMIN_EMAIL || "support@efootballmarket.c
 
 export type AdminEventType =
   | "PAYMENT_RECEIVED"
+  | "PAYMENT_SUBMITTED"
   | "NEW_ORDER_CREATED"
   | "NEW_USER_REGISTERED"
   | "NEW_LISTING_CREATED"
@@ -72,7 +73,19 @@ export function formatAdminWhatsAppMessage(payload: AdminAlertPayload): string {
         `*Amount:* ${formattedAmount}`,
         payload.receiptNumber ? `*Receipt:* ${payload.receiptNumber}` : "",
         payload.buyerPhone ? `*Buyer:* ${formatDisplayPhone(payload.buyerPhone)}` : "",
-        `*Status:* Funds in Escrow. Seller notified to deliver Konami ID.`,
+        `*Status:* Provider-confirmed funds are held in marketplace escrow.`,
+      ];
+      break;
+
+    case "PAYMENT_SUBMITTED":
+      header = "*PAYMENT RECEIPT SUBMITTED — REVIEW REQUIRED*";
+      lines = [
+        `*Order:* ${payload.orderNumber || "Pending order"}`,
+        `*Squad:* ${payload.listingTitle || "eFootball Account"}`,
+        payload.amount !== undefined ? `*Amount claimed:* ${formattedAmount}` : "",
+        payload.receiptNumber ? `*Receipt claim:* ${payload.receiptNumber}` : "",
+        payload.buyerPhone ? `*Buyer:* ${formatDisplayPhone(payload.buyerPhone)}` : "",
+        `*Status:* Not yet verified. Do not release goods or funds until provider confirmation.`,
       ];
       break;
 
@@ -255,17 +268,21 @@ export function getAdminWhatsAppAlertUrl(payload: AdminAlertPayload): string {
  * the error, never the alert body.
  */
 export async function dispatchAdminWhatsAppAlert(payload: AdminAlertPayload): Promise<void> {
-  const alertText = formatAdminWhatsAppMessage(payload);
-
-  const FINANCIAL_EVENTS: AdminEventType[] = [
+  // The admin inbox is intentionally restricted to actionable financial events
+  // to keep volume and transactional-email usage low. Routine registrations,
+  // listings, and order creation stay out of this inbox.
+  const ADMIN_EMAIL_EVENTS = new Set<AdminEventType>([
     "PAYMENT_RECEIVED",
-    "ESCROW_RELEASED",
+    "PAYMENT_SUBMITTED",
+    "NEW_OFFER_SUBMITTED",
     "DISPUTE_OPENED",
     "POST_RELEASE_DISPUTE_OPENED",
     "WITHDRAWAL_REQUESTED",
-    "NEW_OFFER_SUBMITTED",
-  ];
-  const isActionable = FINANCIAL_EVENTS.includes(payload.eventType);
+  ]);
+  if (!ADMIN_EMAIL_EVENTS.has(payload.eventType)) return;
+
+  const alertText = formatAdminWhatsAppMessage(payload);
+  const isActionable = true;
 
   const adminEmail = (process.env.ADMIN_EMAIL || ADMIN_EMAIL).trim();
   if (!adminEmail || adminEmail.includes("placeholder")) {

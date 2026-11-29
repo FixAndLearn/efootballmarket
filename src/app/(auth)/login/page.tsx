@@ -2,7 +2,8 @@
 
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
-import { createClient } from "@/lib/supabase/client";
+import { createClient, setRememberDevicePreference } from "@/lib/supabase/client";
+import { getMissingProfileDetails } from "@/lib/profile/completion";
 import {
   Lock,
   Mail,
@@ -49,12 +50,16 @@ function LoginForm() {
   const [email, setEmail] = useState(prefilledEmail);
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [rememberMe, setRememberMe] = useState(true);
+  const [rememberMe, setRememberMe] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [infoMessage, setInfoMessage] = useState(
     messageParam === "password-updated"
       ? "Password updated successfully. Please sign in with your new password."
+      : messageParam === "auth-callback-failed"
+      ? "Google sign-in could not complete this time. Please try again, or use email sign-in."
+      : messageParam === "google-profile-check-failed"
+      ? "We couldn’t verify your eFootballMarket profile for this Google account. Please try again, or use Sign Up if you haven’t registered yet."
       : ""
   );
 
@@ -94,13 +99,44 @@ function LoginForm() {
   const completeSignInRedirect = async () => {
     try {
       sessionStorage.removeItem("efm_pending_login_otp");
-      await fetch("/api/auth/sync-profile", {
+    } catch {
+      // Storage is optional; keep the sign-in flow going.
+    }
+
+    let needsProfileCompletion: boolean | null = null;
+    try {
+      const response = await fetch("/api/auth/sync-profile", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({}),
-      }).catch(() => {});
+      });
+      const result = await response.json().catch(() => ({}));
+      if (response.ok && result.success === true && typeof result.needsProfileCompletion === "boolean") {
+        needsProfileCompletion = result.needsProfileCompletion;
+      }
     } catch {
-      // Non-blocking
+      // A temporary sync issue should not block otherwise valid sign-in.
+    }
+
+    // If the sync endpoint was unavailable, check the signed-in user's own
+    // profile. Only missing required details trigger profile completion.
+    if (needsProfileCompletion === null) {
+      try {
+        setRememberDevicePreference(rememberMe);
+        const supabase = createClient({ rememberDevice: rememberMe });
+        const { data, error: profileError } = await supabase.rpc("get_my_profile");
+        if (!profileError) {
+          const ownProfile = Array.isArray(data) ? data[0] : data;
+          needsProfileCompletion = getMissingProfileDetails(ownProfile).length > 0;
+        }
+      } catch {
+        // Best-effort check; never lock a user out because a profile check failed.
+      }
+    }
+
+    if (needsProfileCompletion) {
+      window.location.assign("/profile?profile_setup=required");
+      return;
     }
     window.location.assign(redirect);
   };
@@ -118,7 +154,8 @@ function LoginForm() {
     }
 
     try {
-      const supabase = createClient();
+      setRememberDevicePreference(rememberMe);
+      const supabase = createClient({ rememberDevice: rememberMe });
       const { error: authError } = await supabase.auth.signInWithPassword({
         email: normalizedEmail,
         password,
@@ -185,7 +222,8 @@ function LoginForm() {
       const appOrigin = getCurrentAppOrigin();
       const emailRedirectTo = `${appOrigin}/auth/callback?redirect=${encodeURIComponent(redirect)}`;
 
-      const supabase = createClient();
+      setRememberDevicePreference(rememberMe);
+      const supabase = createClient({ rememberDevice: rememberMe });
       const { error: magicError } = await supabase.auth.signInWithOtp({
         email: normalizedEmail,
         options: {
@@ -234,7 +272,8 @@ function LoginForm() {
 
     try {
       const appOrigin = getCurrentAppOrigin();
-      const supabase = createClient();
+      setRememberDevicePreference(rememberMe);
+      const supabase = createClient({ rememberDevice: rememberMe });
       const { error: otpError } = await supabase.auth.signInWithOtp({
         email: normalizedEmail,
         options: {
@@ -281,7 +320,8 @@ function LoginForm() {
 
     try {
       const normalizedEmail = email.trim().toLowerCase();
-      const supabase = createClient();
+      setRememberDevicePreference(rememberMe);
+      const supabase = createClient({ rememberDevice: rememberMe });
       let { error: verifyErr } = await supabase.auth.verifyOtp({
         email: normalizedEmail,
         token,
@@ -319,7 +359,8 @@ function LoginForm() {
 
     try {
       const appOrigin = getCurrentAppOrigin();
-      const supabase = createClient();
+      setRememberDevicePreference(rememberMe);
+      const supabase = createClient({ rememberDevice: rememberMe });
       const { error: resendErr } = await supabase.auth.signInWithOtp({
         email: email.trim().toLowerCase(),
         options: {
@@ -361,7 +402,20 @@ function LoginForm() {
       </div>
 
       {/* 1-Tap Google Sign-In */}
-      <GoogleSignInButton redirect={redirect} label="Continue with Google" />
+      <GoogleSignInButton redirect={redirect} label="Continue with Google" intent="signin" rememberMe={rememberMe} />
+
+      <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-sx-border bg-sx-subtle/60 px-3.5 py-3">
+        <input
+          type="checkbox"
+          checked={rememberMe}
+          onChange={(event) => setRememberMe(event.target.checked)}
+          className="mt-0.5 h-4 w-4 rounded border-sx-border accent-sx-green"
+        />
+        <span>
+          <span className="block text-xs font-semibold text-sx-ink">Remember me on this device</span>
+          <span className="mt-0.5 block text-[11px] leading-relaxed text-sx-muted">Keep me signed in on this browser. Use this only on a device you trust.</span>
+        </span>
+      </label>
 
       <div className="relative flex items-center justify-center">
         <div className="border-t border-sx-border w-full" />
@@ -485,16 +539,6 @@ function LoginForm() {
               required
             />
           </div>
-
-          <label className="flex items-center gap-2.5 py-1 cursor-pointer text-xs text-sx-ink-soft">
-            <input
-              type="checkbox"
-              checked={rememberMe}
-              onChange={(e) => setRememberMe(e.target.checked)}
-              className="w-4 h-4 rounded border-sx-border-strong bg-sx-canvas text-sx-green focus:ring-sx-green"
-            />
-            <span>Stay signed in on this device</span>
-          </label>
 
           <Button type="submit" variant="primary" size="lg" className="w-full font-bold" isLoading={loading}>
             Sign In

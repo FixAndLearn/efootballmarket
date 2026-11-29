@@ -12,7 +12,7 @@ export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 export default async function SellerDashboardPage() {
-  const supabase = createServerSupabaseClient();
+  const supabase = await createServerSupabaseClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
@@ -27,7 +27,7 @@ export default async function SellerDashboardPage() {
   const { data: profile } = await primaryClient
     .from("profiles")
     .select(
-      "username, available_balance, escrow_balance, completed_sales_count, seller_rating, is_verified_seller, seller_tier, confirmed_recall_count, recall_claims_count"
+      "username, available_balance, escrow_balance, completed_sales_count, seller_rating, is_verified_seller, is_efm_trust_verified, seller_tier, confirmed_recall_count, recall_claims_count"
     )
     .eq("id", user.id)
     .maybeSingle();
@@ -61,6 +61,7 @@ export default async function SellerDashboardPage() {
     completed_sales_count: profile?.completed_sales_count || 0,
     seller_rating: Number(profile?.seller_rating || 0),
     is_verified_seller: profile?.is_verified_seller || false,
+    is_efm_trust_verified: profile?.is_efm_trust_verified || false,
     seller_tier: profile?.seller_tier || "new",
     confirmed_recall_count: Number(profile?.confirmed_recall_count || 0),
     recall_claims_count: Number(profile?.recall_claims_count || 0),

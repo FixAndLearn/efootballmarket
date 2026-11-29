@@ -16,7 +16,7 @@ export const dynamic = "force-dynamic";
  */
 export async function GET() {
   try {
-    const supabase = createServerSupabaseClient();
+    const supabase = await createServerSupabaseClient();
     const {
       data: { user },
     } = await supabase.auth.getUser();
@@ -30,13 +30,13 @@ export async function GET() {
     }
     const client = createAdminClient();
 
-    const { data: profile } = await client
+    const { data: profile, error: profileError } = await client
       .from("profiles")
       .select("role, is_suspended")
       .eq("id", user.id)
       .maybeSingle();
 
-    if (!isUserAdmin(user.email, profile?.role, profile?.is_suspended)) {
+    if (profileError || !profile || !isUserAdmin(user.email, profile.role, profile.is_suspended)) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
@@ -69,7 +69,7 @@ const resolveSchema = z.object({
 
 export async function PATCH(req: NextRequest) {
   try {
-    const supabase = createServerSupabaseClient();
+    const supabase = await createServerSupabaseClient();
     const {
       data: { user },
     } = await supabase.auth.getUser();
@@ -90,13 +90,13 @@ export async function PATCH(req: NextRequest) {
 
     const client = createAdminClient();
 
-    const { data: profile } = await client
+    const { data: profile, error: profileError } = await client
       .from("profiles")
       .select("role, is_suspended")
       .eq("id", user.id)
       .maybeSingle();
 
-    if (!isUserAdmin(user.email, profile?.role, profile?.is_suspended)) {
+    if (profileError || !profile || !isUserAdmin(user.email, profile.role, profile.is_suspended)) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 

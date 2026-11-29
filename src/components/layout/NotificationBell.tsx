@@ -163,11 +163,17 @@ export function NotificationBell() {
   }, [isOpen]);
 
   const handleToggle = () => {
+    // On phones the preview popover covers most of the viewport and obscures
+    // the page beneath it. Open the dedicated, navigable inbox instead.
+    if (typeof window !== "undefined" && window.matchMedia("(max-width: 639px)").matches) {
+      setIsOpen(false);
+      router.push("/notifications");
+      return;
+    }
+
     const nextState = !isOpen;
     setIsOpen(nextState);
-    if (nextState) {
-      fetchNotifications();
-    }
+    if (nextState) fetchNotifications();
   };
 
   const handleNotificationClick = async (item: Notification) => {
@@ -230,8 +236,10 @@ export function NotificationBell() {
         type="button"
         onClick={handleToggle}
         className="w-8 h-8 sm:w-9 sm:h-9 inline-flex items-center justify-center rounded-full bg-sx-stone hover:bg-sx-elevated border border-sx-border hover:border-sx-border-strong text-sx-ink-soft hover:text-sx-ink transition-colors relative"
-        aria-label="Notifications"
-        title="View Notifications"
+        aria-label="Open notifications inbox"
+        aria-haspopup="dialog"
+        aria-expanded={isOpen}
+        title="Open Notifications"
       >
         <Bell className="w-4 h-4" />
 
@@ -352,14 +360,15 @@ export function NotificationBell() {
           </div>
 
           {/* Footer */}
-          <div className="p-2.5 border-t border-pitch-border/80 bg-pitch-card/60 text-center">
+          <div className="p-3 border-t border-pitch-border/80 bg-pitch-card/60">
             <Link
               href="/notifications"
               onClick={() => setIsOpen(false)}
-              className="inline-flex items-center justify-center gap-1 text-xs font-semibold text-sx-green-text hover:text-sx-green-text transition-colors w-full py-1"
+              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-sx-green-border bg-sx-green-tint px-4 text-xs font-bold text-sx-green-text transition-colors hover:bg-sx-green/15 w-full"
             >
-              <span>View All Notifications Center</span>
-              <ChevronRight className="w-3.5 h-3.5" />
+              <Bell className="w-3.5 h-3.5" />
+              <span>Open full Notifications Inbox</span>
+              <ChevronRight className="w-4 h-4" />
             </Link>
           </div>
         </div>

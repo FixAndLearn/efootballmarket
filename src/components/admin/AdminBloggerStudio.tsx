@@ -328,7 +328,7 @@ export function AdminBloggerStudio({
               <span>New Post</span>
             </Button>
           )}
-          <Link href="/news" target="_blank">
+          <Link href="/news" target="_blank" rel="noopener noreferrer">
             <Button variant="outline" size="sm">
               <span>View Live Blog</span>
               <ExternalLink className="w-3.5 h-3.5" />
@@ -766,6 +766,7 @@ export function AdminBloggerStudio({
                     <Link
                       href={`/news/${item.slug}`}
                       target="_blank"
+                      rel="noopener noreferrer"
                       className="hover:text-sx-green-text transition-colors"
                     >
                       {item.title}

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useMemo } from "react";
+import { useRouter } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
 import {
@@ -15,6 +16,8 @@ import {
   CheckCircle2,
   ShieldAlert,
   Heart,
+  XCircle,
+  Loader2,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { ListingCard } from "@/components/marketplace/ListingCard";
@@ -51,8 +54,41 @@ export const BuyerDashboardView: React.FC<BuyerDashboardViewProps> = ({
   myOffers = [],
   savedListings = [],
 }) => {
+  const router = useRouter();
   const [filter, setFilter] = useState<StatusFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");
+  const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
+  const [cancelError, setCancelError] = useState("");
+  const [cancelNotice, setCancelNotice] = useState("");
+
+  const cancelUnpaidOrder = async (order: Order) => {
+    const confirmed = window.confirm(
+      `Cancel order #${order.order_number}? You can only cancel before any M-Pesa payment attempt has started.`
+    );
+    if (!confirmed) return;
+
+    setCancellingOrderId(order.id);
+    setCancelError("");
+    setCancelNotice("");
+    try {
+      const response = await fetch(`/api/orders/${encodeURIComponent(order.id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "cancel_unpaid" }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || result.success !== true) {
+        throw new Error(result.error || "Could not cancel this order.");
+      }
+
+      setCancelNotice(`Order #${order.order_number} was cancelled. No payment was taken.`);
+      router.refresh();
+    } catch (error) {
+      setCancelError(error instanceof Error ? error.message : "Could not cancel this order.");
+    } finally {
+      setCancellingOrderId(null);
+    }
+  };
 
   const actionNeededCount = useMemo(
     () =>
@@ -215,6 +251,17 @@ export const BuyerDashboardView: React.FC<BuyerDashboardViewProps> = ({
           </div>
         </div>
 
+        {cancelNotice && (
+          <div role="status" className="mx-4 mt-4 rounded-lg border border-sx-green-border bg-sx-green-tint p-3 text-xs text-sx-green-text">
+            {cancelNotice}
+          </div>
+        )}
+        {cancelError && (
+          <div role="alert" className="mx-4 mt-4 rounded-lg border border-sx-red-border bg-sx-red-tint p-3 text-xs text-sx-red-text">
+            {cancelError}
+          </div>
+        )}
+
         {/* Order Rows */}
         {orders.length === 0 ? (
           <div className="p-10 sm:p-12 text-center space-y-4">
@@ -326,7 +373,7 @@ export const BuyerDashboardView: React.FC<BuyerDashboardViewProps> = ({
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center justify-end gap-2">
                       {order.status !== "payment_pending" && (
                         <Link
                           href={`/orders/${order.id}/chat`}
@@ -346,6 +393,23 @@ export const BuyerDashboardView: React.FC<BuyerDashboardViewProps> = ({
                           <ArrowRight className="w-3.5 h-3.5" />
                         </Button>
                       </Link>
+                      {order.status === "payment_pending" && (
+                        <button
+                          type="button"
+                          title="Available only before an M-Pesa payment attempt has started"
+                          aria-label={`Cancel unpaid order ${order.order_number}`}
+                          disabled={cancellingOrderId === order.id}
+                          onClick={() => void cancelUnpaidOrder(order)}
+                          className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg border border-sx-border px-3 py-2 text-xs font-bold text-sx-red-text hover:bg-sx-red-tint disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                          {cancellingOrderId === order.id ? (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          ) : (
+                            <XCircle className="h-4 w-4" />
+                          )}
+                          <span>{cancellingOrderId === order.id ? "Cancelling…" : "Cancel order"}</span>
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>

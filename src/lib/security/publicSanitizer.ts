@@ -6,7 +6,7 @@ import { Listing, Profile } from "@/types/database";
  * `available_balance`, or `escrow_balance`.
  */
 export const PUBLIC_SELLER_PROFILE_SELECT =
-  "id, username, avatar_url, bio, country, role, is_verified_seller, is_suspended, seller_rating, total_reviews_count, completed_sales_count, seller_tier, confirmed_recall_count, recall_claims_count, created_at, updated_at";
+  "id, username, avatar_url, bio, country, is_verified_seller, is_efm_trust_verified, seller_rating, total_reviews_count, completed_sales_count, seller_tier, confirmed_recall_count, recall_claims_count, created_at, updated_at";
 
 /**
  * Columns a signed-in user may read for their OWN row.
@@ -113,6 +113,7 @@ export function sanitizePublicSellerProfile(
     country: seller.country || "KEN",
     role: seller.role || "seller",
     is_verified_seller: Boolean(seller.is_verified_seller),
+    is_efm_trust_verified: Boolean(seller.is_efm_trust_verified),
     seller_rating: Number(seller.seller_rating || 0),
     total_reviews_count: Number(seller.total_reviews_count || 0),
     completed_sales_count: Number(seller.completed_sales_count || 0),

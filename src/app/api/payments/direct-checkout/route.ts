@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createAdminClient } from "@/lib/supabase/admin";
+import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { PaymentService } from "@/services/paymentService";
 import { normalizePhoneNumber } from "@/lib/utils/phone";
@@ -74,13 +74,17 @@ export async function POST(req: NextRequest) {
     }
 
     const { listingId, phoneNumber, buyerName, offerId } = parsed.data;
+    if (process.env.NODE_ENV === "production" && !hasServiceRoleKey()) {
+      return NextResponse.json({ error: "Secure payment processing is temporarily unavailable." }, { status: 503 });
+    }
     const adminSupabase = createAdminClient();
 
     // 1. Fetch listing
     const { data: listing, error: listingError } = await adminSupabase
       .from("listings")
-      .select("*, seller:profiles(username, phone_number)")
+      .select("*, seller:profiles(username, phone_number, is_suspended)")
       .eq("id", listingId)
+      .is("deleted_at", null)
       .single();
 
     if (listingError || !listing) {
@@ -90,57 +94,23 @@ export async function POST(req: NextRequest) {
     if (listing.status !== "published") {
       return NextResponse.json({ error: "This listing is no longer available for purchase." }, { status: 400 });
     }
-
-    // 2. Determine price from a valid accepted offer, otherwise use the listing price
-    let finalPrice = Number(listing.price);
-
-    if (offerId) {
-      // Strictly verify the offer belongs to THIS listing, is accepted, and has not expired
-      try {
-        const { data: offerData } = await adminSupabase
-          .from("listing_offers")
-          .select("*")
-          .eq("id", offerId)
-          .eq("listing_id", listingId)
-          .maybeSingle();
-
-        const notExpired =
-          !offerData?.expires_at ||
-          new Date(offerData.expires_at).getTime() > Date.now();
-
-        if (
-          offerData &&
-          (offerData.status === "accepted" || offerData.status === "countered") &&
-          notExpired
-        ) {
-          const agreed =
-            offerData.status === "countered"
-              ? Number(offerData.counter_price || offerData.counter_amount || listing.price)
-              : Number(
-                  offerData.counter_price ||
-                    offerData.offered_price ||
-                    offerData.offer_amount ||
-                    listing.price
-                );
-          if (agreed >= 50) {
-            finalPrice = agreed;
-          }
-        }
-      } catch {
-        // Continue with original listing price if offer lookup fails
-      }
+    const sellerProfile = Array.isArray(listing.seller) ? listing.seller[0] : listing.seller;
+    if (!sellerProfile || sellerProfile.is_suspended) {
+      return NextResponse.json({ error: "This listing is temporarily unavailable." }, { status: 409 });
     }
 
-    // 3. Determine buyer identity
-    const serverSupabase = createServerSupabaseClient();
+    // 2. Resolve the buyer before validating any negotiated price.
+    const serverSupabase = await createServerSupabaseClient();
     const {
       data: { user },
     } = await serverSupabase.auth.getUser();
 
     const normPhone = normalizePhoneNumber(phoneNumber);
-    const internationalPhone = normPhone.isValid ? normPhone.international : phoneNumber;
-    const cleanDigits = normPhone.digits || phoneNumber.replace(/\D/g, "");
-
+    if (!normPhone.isValid) {
+      return NextResponse.json({ error: "Enter a valid M-Pesa phone number." }, { status: 400 });
+    }
+    const internationalPhone = normPhone.international;
+    const cleanDigits = normPhone.digits;
     const buyerId = user?.id;
 
     if (!buyerId) {
@@ -152,6 +122,43 @@ export async function POST(req: NextRequest) {
         },
         { status: 401 }
       );
+    }
+
+    // 3. A supplied offer ID must resolve to this buyer's live, unexpired
+    // accepted offer for this listing. Never silently fall back to list price.
+    let finalPrice = Number(listing.price);
+    if (offerId) {
+      const { data: offerData, error: offerError } = await adminSupabase
+        .from("listing_offers")
+        .select("id, buyer_id, buyer_phone, status, expires_at, offered_price, offer_amount, note, message")
+        .eq("id", offerId)
+        .eq("listing_id", listingId)
+        .maybeSingle();
+
+      if (offerError) {
+        console.error("Offer verification failed:", offerError.message);
+        return NextResponse.json({ error: "Could not verify the accepted offer. Please retry." }, { status: 503 });
+      }
+      if (!offerData) {
+        return NextResponse.json({ error: "Accepted offer not found for this listing." }, { status: 404 });
+      }
+      const offerText = `${offerData.note || ""} ${offerData.message || ""}`.trim();
+      if (offerText.startsWith("[SWAP PROPOSAL]")) {
+        return NextResponse.json({ error: "Swap proposals cannot be completed through purchase checkout." }, { status: 409 });
+      }
+      if (offerData.buyer_id ? offerData.buyer_id !== buyerId :
+          normalizePhoneNumber(String(offerData.buyer_phone || "")).digits !== cleanDigits) {
+        return NextResponse.json({ error: "This accepted offer belongs to a different buyer." }, { status: 403 });
+      }
+      const expiresAt = offerData.expires_at ? Date.parse(offerData.expires_at) : NaN;
+      if (offerData.status !== "accepted" || !Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
+        return NextResponse.json({ error: "This offer is not accepted or has expired." }, { status: 409 });
+      }
+      const agreedPrice = Number(offerData.offered_price ?? offerData.offer_amount);
+      if (!Number.isFinite(agreedPrice) || agreedPrice < 100 || agreedPrice >= Number(listing.price)) {
+        return NextResponse.json({ error: "The accepted offer price is invalid for this listing." }, { status: 409 });
+      }
+      finalPrice = agreedPrice;
     }
 
     // Ensure authenticated buyer has a public.profiles row before order FK insert
@@ -328,18 +335,50 @@ export async function POST(req: NextRequest) {
       reservedCheckout = { listingId: listing.id, orderId: createdOrder.id };
       order = createdOrder;
 
-      // 5. Create Escrow Account record
-      try {
-        await adminSupabase.from("escrow_accounts").insert({
-          order_id: order.id,
-          seller_id: listing.seller_id,
-          gross_amount: finalPrice,
-          fee_amount: calculateEscrowCommission(finalPrice),
-          net_amount: Math.max(0, finalPrice - calculateEscrowCommission(finalPrice)),
-          escrow_state: "pending",
-        });
-      } catch (err) {
-        console.warn("Escrow insert note:", err);
+    }
+
+    // Ensure every order, including a reused pending order, has a consistent
+    // escrow ledger before any provider request can be started.
+    const { data: existingEscrow, error: escrowLookupError } = await adminSupabase
+      .from("escrow_accounts")
+      .select("id, buyer_id, seller_id, gross_amount, fee_amount, net_amount, currency, escrow_state")
+      .eq("order_id", order.id)
+      .maybeSingle();
+    if (escrowLookupError) {
+      await releaseUnusedClaim();
+      return NextResponse.json({ error: "Could not verify escrow setup. Please retry." }, { status: 503 });
+    }
+
+    const expectedFee = calculateEscrowCommission(finalPrice);
+    const expectedNet = Math.max(0, finalPrice - expectedFee);
+    if (existingEscrow) {
+      if (
+        existingEscrow.buyer_id !== buyerId ||
+        existingEscrow.seller_id !== listing.seller_id ||
+        Number(existingEscrow.gross_amount) !== finalPrice ||
+        Number(existingEscrow.fee_amount) !== expectedFee ||
+        Number(existingEscrow.net_amount) !== expectedNet ||
+        existingEscrow.currency !== (listing.currency || "KES") ||
+        existingEscrow.escrow_state !== "pending"
+      ) {
+        await releaseUnusedClaim();
+        return NextResponse.json({ error: "Existing escrow setup does not match this checkout." }, { status: 409 });
+      }
+    } else {
+      const { error: escrowInsertError } = await adminSupabase.from("escrow_accounts").insert({
+        order_id: order.id,
+        buyer_id: buyerId,
+        seller_id: listing.seller_id,
+        gross_amount: finalPrice,
+        fee_amount: expectedFee,
+        net_amount: expectedNet,
+        currency: listing.currency || "KES",
+        escrow_state: "pending",
+      });
+      if (escrowInsertError) {
+        console.error("Escrow ledger insert failed:", escrowInsertError.message);
+        await releaseUnusedClaim();
+        return NextResponse.json({ error: "Could not secure escrow for this checkout. No payment was started." }, { status: 503 });
       }
     }
 

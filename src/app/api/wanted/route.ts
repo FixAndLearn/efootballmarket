@@ -148,7 +148,7 @@ export async function POST(req: NextRequest) {
 
     let userId: string | null = null;
     try {
-      const userSupabase = createServerSupabaseClient();
+      const userSupabase = await createServerSupabaseClient();
       const {
         data: { user },
       } = await userSupabase.auth.getUser();

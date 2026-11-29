@@ -1,11 +1,12 @@
 import { redirect } from "next/navigation";
 
 interface SellerOrderRedirectProps {
-  params: {
+  params: Promise<{
     id: string;
-  };
+  }>;
 }
 
-export default function SellerOrderRedirectPage({ params }: SellerOrderRedirectProps) {
-  redirect(`/orders/${params.id}`);
+export default async function SellerOrderRedirectPage({ params }: SellerOrderRedirectProps) {
+  const { id } = await params;
+  redirect(`/orders/${id}`);
 }

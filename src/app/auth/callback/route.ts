@@ -1,15 +1,19 @@
 import { createServerClient } from "@supabase/ssr";
-import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { cookies } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
+import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
+import { getSupabaseCookieOptions } from "@/lib/supabase/cookieOptions";
+import { getMissingProfileDetails } from "@/lib/profile/completion";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(request: NextRequest) {
   const requestUrl = new URL(request.url);
   const code = requestUrl.searchParams.get("code");
-  const token_hash = requestUrl.searchParams.get("token_hash");
+  const tokenHash = requestUrl.searchParams.get("token_hash");
   const type = requestUrl.searchParams.get("type");
+  const providerError = requestUrl.searchParams.get("error");
+  const authIntent = requestUrl.searchParams.get("auth_intent");
   const next = requestUrl.searchParams.get("redirect") || "/dashboard/buyer";
 
   const cleanedNext = next.trim();
@@ -22,14 +26,21 @@ export async function GET(request: NextRequest) {
   if (type === "recovery") {
     redirectTarget = "/reset-password";
   }
-  const canonicalOrigin = process.env.NEXT_PUBLIC_APP_URL || requestUrl.origin || "https://www.efootballmarket.co.ke";
-  const response = NextResponse.redirect(new URL(redirectTarget, canonicalOrigin));
 
-  const cookieStore = cookies();
+  // Keep the callback and final navigation on the same host. The PKCE/session
+  // cookies are host-scoped; redirecting from the apex host to www (or vice
+  // versa) here can make a successful OAuth exchange look like a logged-out
+  // session on the destination host.
+  const response = NextResponse.redirect(new URL(redirectTarget, requestUrl.origin));
+  const cookieStore = await cookies();
   const supabase = createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
     {
+      cookieOptions: getSupabaseCookieOptions(
+        requestUrl.hostname,
+        cookieStore.get("efm_remember_device")?.value === "1"
+      ),
       cookies: {
         getAll() {
           return cookieStore.getAll();
@@ -44,49 +55,109 @@ export async function GET(request: NextRequest) {
     }
   );
 
+  const failCallback = () => {
+    const loginUrl = new URL("/login", requestUrl.origin);
+    loginUrl.searchParams.set("message", "auth-callback-failed");
+    if (redirectTarget !== "/dashboard/buyer") {
+      loginUrl.searchParams.set("redirect", redirectTarget);
+    }
+    response.headers.set("Location", loginUrl.toString());
+  };
+
   try {
-    if (code) {
-      await supabase.auth.exchangeCodeForSession(code);
-    } else if (token_hash && type) {
-      await supabase.auth.verifyOtp({
-        token_hash,
-        type: type as any,
-      });
+    if (providerError) {
+      throw new Error("OAuth provider returned an error");
     }
 
-    // Auto-sync user profile for OAuth sign-ins (e.g. Google)
+    if (code) {
+      const { error } = await supabase.auth.exchangeCodeForSession(code);
+      if (error) throw error;
+    } else if (tokenHash && type) {
+      const { error } = await supabase.auth.verifyOtp({
+        token_hash: tokenHash,
+        type: type as any,
+      });
+      if (error) throw error;
+    } else {
+      throw new Error("Auth callback did not include an exchange code");
+    }
+
     const {
       data: { user },
+      error: userError,
     } = await supabase.auth.getUser();
+    if (userError || !user) {
+      throw userError || new Error("No authenticated user after callback exchange");
+    }
 
-    if (user && hasServiceRoleKey()) {
-      const adminSupabase = createAdminClient();
-      const { data: existingProfile } = await adminSupabase
+    const isGoogleUser =
+      user.app_metadata?.provider === "google" ||
+      (Array.isArray(user.app_metadata?.providers) && user.app_metadata.providers.includes("google")) ||
+      (user.identities || []).some((identity) => identity.provider === "google");
+    let redirectedMissingGoogleAccount = false;
+    let googleSignOutFailed = false;
+    let googleProfileSetupFailed = false;
+    let profileNeedsCompletion = false;
+
+    // Profile bootstrap is best-effort and must not turn a successful auth
+    // exchange into an apparent login failure.
+    try {
+      const profileClient = hasServiceRoleKey() ? createAdminClient() : supabase;
+      const { data: existingProfile, error: profileLookupError } = await profileClient
         .from("profiles")
-        .select("id")
+        .select("id, username, first_name, phone_number")
         .eq("id", user.id)
         .maybeSingle();
 
-      if (!existingProfile) {
+      if (!profileLookupError && existingProfile) {
+        profileNeedsCompletion = getMissingProfileDetails(existingProfile).length > 0;
+      }
+
+      if (profileLookupError) {
+        console.warn("OAuth profile lookup failed:", profileLookupError.message);
+        if (isGoogleUser && (authIntent === "signin" || authIntent === "signup")) {
+          const { error: signOutError } = await supabase.auth.signOut();
+          if (signOutError) {
+            googleSignOutFailed = true;
+            throw signOutError;
+          }
+          const recoveryPath = authIntent === "signup" ? "/register" : "/login";
+          const recoveryUrl = new URL(recoveryPath, requestUrl.origin);
+          recoveryUrl.searchParams.set("message", "google-profile-check-failed");
+          if (redirectTarget !== "/dashboard/buyer") {
+            recoveryUrl.searchParams.set("redirect", redirectTarget);
+          }
+          response.headers.set("Location", recoveryUrl.toString());
+          redirectedMissingGoogleAccount = true;
+        }
+      } else if (!existingProfile && isGoogleUser && authIntent === "signin") {
+        // Supabase OAuth can provision the auth identity before our callback.
+        // Do not bootstrap an app profile from the sign-in button: sign the
+        // session out and guide the user through the explicit registration flow.
+        const { error: signOutError } = await supabase.auth.signOut();
+        if (signOutError) {
+          googleSignOutFailed = true;
+          throw signOutError;
+        }
+
+        const registerUrl = new URL("/register", requestUrl.origin);
+        registerUrl.searchParams.set("message", "google-account-not-found");
+        if (redirectTarget !== "/dashboard/buyer") {
+          registerUrl.searchParams.set("redirect", redirectTarget);
+        }
+        response.headers.set("Location", registerUrl.toString());
+        redirectedMissingGoogleAccount = true;
+      } else if (!existingProfile) {
         const metadata = user.user_metadata || {};
         const fullName = metadata.full_name || metadata.name || "";
         const nameParts = fullName.split(" ");
         const firstName = metadata.first_name || nameParts[0] || "Trader";
         const lastName = metadata.last_name || nameParts.slice(1).join(" ") || "";
-        // A 1-2 character email local part (e.g. "a@x.com") must not become a
-        // handle: profiles_username_charset_check requires 3-24 characters.
-        const rawHandle = (
-          metadata.user_name ||
-          user.email?.split("@")[0] ||
-          ""
-        )
-          .toLowerCase()
-          .replace(/[^a-z0-9_-]/g, "")
-          .slice(0, 24);
-        const baseUsername =
-          rawHandle.length >= 3 ? rawHandle : `trader_${user.id.slice(0, 8)}`;
+        // Never derive a public handle from the provider email. A stable ID
+        // suffix is unique enough for bootstrapping and can be changed in Profile.
+        const baseUsername = `trader_${user.id.replace(/-/g, "").slice(0, 12)}`;
 
-        await adminSupabase.from("profiles").upsert(
+        const { error: profileUpsertError } = await profileClient.from("profiles").upsert(
           {
             id: user.id,
             username: baseUsername,
@@ -95,22 +166,69 @@ export async function GET(request: NextRequest) {
             phone_number: metadata.phone_number || "+254700000000",
             country: "KEN",
             email: user.email || null,
+            is_verified_seller: false,
+            available_balance: 0.0,
+            escrow_balance: 0.0,
           },
           { onConflict: "id", ignoreDuplicates: true }
         );
+        if (profileUpsertError) {
+          throw new Error(`OAuth profile bootstrap failed: ${profileUpsertError.message}`);
+        }
+        profileNeedsCompletion = getMissingProfileDetails({
+          username: baseUsername,
+          first_name: firstName,
+          phone_number: metadata.phone_number || "+254700000000",
+        }).length > 0;
 
-        await adminSupabase.from("user_roles").upsert(
+        const { error: roleUpsertError } = await profileClient.from("user_roles").upsert(
           {
             user_id: user.id,
             role_id: "buyer",
           },
           { onConflict: "user_id,role_id", ignoreDuplicates: true }
         );
+        if (roleUpsertError) {
+          throw new Error(`OAuth role bootstrap failed: ${roleUpsertError.message}`);
+        }
       }
+    } catch (profileError) {
+      console.warn("OAuth profile bootstrap failed:", profileError);
+      googleProfileSetupFailed = isGoogleUser && authIntent === "signup";
+    }
+
+    if (googleProfileSetupFailed) {
+      const { error: signOutError } = await supabase.auth.signOut();
+      if (signOutError) {
+        googleSignOutFailed = true;
+        throw signOutError;
+      }
+      const registerUrl = new URL("/register", requestUrl.origin);
+      registerUrl.searchParams.set("message", "google-profile-setup-failed");
+      if (redirectTarget !== "/dashboard/buyer") {
+        registerUrl.searchParams.set("redirect", redirectTarget);
+      }
+      response.headers.set("Location", registerUrl.toString());
+      redirectedMissingGoogleAccount = true;
+    }
+
+    if (googleSignOutFailed) {
+      throw new Error("Could not safely end the unregistered Google session");
+    }
+
+    if (profileNeedsCompletion && !redirectedMissingGoogleAccount) {
+      const profileUrl = new URL("/profile", requestUrl.origin);
+      profileUrl.searchParams.set("profile_setup", "required");
+      if (redirectTarget !== "/dashboard/buyer") {
+        profileUrl.searchParams.set("continue", redirectTarget);
+      }
+      response.headers.set("Location", profileUrl.toString());
     }
   } catch (err) {
-    console.warn("Auth callback session exchange error:", err);
+    console.warn("Auth callback exchange failed:", err);
+    failCallback();
   }
 
+  response.headers.set("Cache-Control", "no-store");
   return response;
 }

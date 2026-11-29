@@ -25,7 +25,7 @@ const reviewSchema = z.object({
 });
 
 async function requireAdmin() {
-  const supabase = createServerSupabaseClient();
+  const supabase = await createServerSupabaseClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
@@ -37,13 +37,13 @@ async function requireAdmin() {
   const adminSupabase = createAdminClient();
   const primaryClient = hasServiceRoleKey() ? adminSupabase : supabase;
 
-  const { data: callerProfile } = await primaryClient
+  const { data: callerProfile, error: callerProfileError } = await primaryClient
     .from("profiles")
     .select("role, is_suspended")
     .eq("id", user.id)
     .single();
 
-  if (!isUserAdmin(user.email, callerProfile?.role, callerProfile?.is_suspended)) {
+  if (callerProfileError || !callerProfile || !isUserAdmin(user.email, callerProfile.role, callerProfile.is_suspended)) {
     return {
       error: NextResponse.json(
         { error: "Forbidden: Admin access required." },

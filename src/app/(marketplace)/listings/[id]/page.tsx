@@ -3,7 +3,6 @@ import {
   formatCurrency,
   formatSmartListingTitle,
   getKonamiIdStatusInfo,
-  getListingPriceContext,
   getPlatformLabel,
   getPlaystyleLabel,
 } from "@/lib/utils";
@@ -58,9 +57,9 @@ import { Metadata } from "next";
 export const revalidate = 0;
 
 interface ListingDetailPageProps {
-  params: {
+  params: Promise<{
     id: string;
-  };
+  }>;
 }
 
 export async function generateMetadata({ params }: ListingDetailPageProps): Promise<Metadata> {
@@ -75,7 +74,7 @@ export async function generateMetadata({ params }: ListingDetailPageProps): Prom
       notFound();
     }
 
-    const supabase = createServerSupabaseClient();
+    const supabase = await createServerSupabaseClient();
     const listingService = new ListingService(supabase);
     const listing = await listingService.getListingById(listingId);
 
@@ -150,13 +149,14 @@ export async function generateMetadata({ params }: ListingDetailPageProps): Prom
 }
 
 export default async function ListingDetailPage({ params }: ListingDetailPageProps) {
-  const supabase = createServerSupabaseClient();
+  const { id } = await params;
+  const supabase = await createServerSupabaseClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
 
   const listingService = new ListingService(supabase);
-  const listing = await listingService.getListingById(params.id);
+  const listing = await listingService.getListingById(id);
 
   if (!listing) {
     notFound();
@@ -176,7 +176,6 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
   const isOwner = Boolean(user && listing.seller_id === user.id);
   const konamiStatus = getKonamiIdStatusInfo(listing.konami_id_status);
   const displayTitle = formatSmartListingTitle(listing);
-  const priceContext = getListingPriceContext(listing);
   const sellerReviews = listing.seller_id
     ? await getVerifiedSellerReviews(listing.seller_id, 6)
     : [];
@@ -579,22 +578,9 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
                 </div>
               </div>
 
-              {listing.status === "published" && (
-                <div
-                  className={`px-3 py-2 rounded-xl border text-xs flex items-center justify-between gap-2 ${
-                    priceContext.tier === "great_deal"
-                      ? "bg-sx-green-tint border-sx-green-border text-sx-green-text"
-                      : "bg-sx-stone border-sx-border text-sx-muted"
-                  }`}
-                >
-                  <span className="font-bold text-sx-ink shrink-0">
-                    {priceContext.label}
-                  </span>
-                  <span className="text-[11px] text-right">
-                    {priceContext.detail}
-                  </span>
-                </div>
-              )}
+              <p className="text-[11px] leading-relaxed text-sx-muted">
+                This is the seller&apos;s asking price, not a platform valuation. Compare current listings and verify seller-provided squad details in-game before deciding.
+              </p>
 
               {/* Transparent Buyer Cost Breakdown */}
               <div className="p-3 rounded-xl bg-sx-subtle border border-sx-border space-y-1.5 text-xs">

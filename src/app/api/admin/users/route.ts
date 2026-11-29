@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
   try {
-    const supabase = createServerSupabaseClient();
+    const supabase = await createServerSupabaseClient();
     const {
       data: { user },
     } = await supabase.auth.getUser();
@@ -21,13 +21,13 @@ export async function GET(req: NextRequest) {
     const primaryClient = hasServiceRoleKey() ? adminSupabase : supabase;
 
     // Check caller privileges
-    const { data: callerProfile } = await primaryClient
+    const { data: callerProfile, error: callerProfileError } = await primaryClient
       .from("profiles")
       .select("role, is_suspended")
       .eq("id", user.id)
       .single();
 
-    if (!isUserAdmin(user.email, callerProfile?.role, callerProfile?.is_suspended)) {
+    if (callerProfileError || !callerProfile || !isUserAdmin(user.email, callerProfile.role, callerProfile.is_suspended)) {
       return NextResponse.json({ error: "Forbidden: Admin access required." }, { status: 403 });
     }
 
@@ -87,7 +87,7 @@ const actionSchema = z.object({
 
 export async function PATCH(req: NextRequest) {
   try {
-    const supabase = createServerSupabaseClient();
+    const supabase = await createServerSupabaseClient();
     const {
       data: { user },
     } = await supabase.auth.getUser();
@@ -99,17 +99,17 @@ export async function PATCH(req: NextRequest) {
     const adminSupabase = createAdminClient();
     const primaryClient = hasServiceRoleKey() ? adminSupabase : supabase;
 
-    const { data: callerProfile } = await primaryClient
+    const { data: callerProfile, error: callerProfileError } = await primaryClient
       .from("profiles")
       .select("role, is_suspended")
       .eq("id", user.id)
       .single();
 
     const isCallerSuperAdmin = isSuperAdminEmail(user.email);
-    const isCallerAdmin = isUserAdmin(
-      user.email,
-      callerProfile?.role,
-      callerProfile?.is_suspended
+    const isCallerAdmin = Boolean(
+      !callerProfileError &&
+        callerProfile &&
+        isUserAdmin(user.email, callerProfile.role, callerProfile.is_suspended)
     );
 
     if (!isCallerAdmin) {
@@ -125,13 +125,21 @@ export async function PATCH(req: NextRequest) {
 
     const { targetUserId, action, reason } = parsed.data;
 
-    // Check target user email
+    // The protected-account check must fail closed. If the auth lookup fails,
+    // do not continue with a role or suspension mutation that could target the
+    // primary Super Admin while their email is temporarily unavailable.
     let targetEmail = "";
     try {
-      const { data: targetAuth } = await adminSupabase.auth.admin.getUserById(targetUserId);
+      const { data: targetAuth, error: targetAuthError } =
+        await adminSupabase.auth.admin.getUserById(targetUserId);
+      if (targetAuthError) throw targetAuthError;
       targetEmail = targetAuth?.user?.email || "";
-    } catch {
-      // Ignore
+    } catch (lookupError: any) {
+      console.error("Could not verify target account before admin action:", lookupError?.message);
+      return NextResponse.json(
+        { error: "Could not verify the target account. No changes were made; try again later." },
+        { status: 503 }
+      );
     }
 
     // IMMUTABLE PROTECTION: Primary Super Admin cannot be dismissed or banned!
@@ -142,6 +150,23 @@ export async function PATCH(req: NextRequest) {
       );
     }
 
+    // Do not report success when a privileged database mutation was rejected or
+    // the target profile does not exist. Notifications below remain best-effort.
+    const updateTargetProfile = async (updates: any) => {
+      const { data, error } = await primaryClient
+        .from("profiles")
+        .update(updates)
+        .eq("id", targetUserId)
+        .select("id")
+        .maybeSingle();
+      if (error) {
+        console.error("Admin profile update failed:", error.message);
+        return { error: "The user update could not be saved.", status: 500 };
+      }
+      if (!data) return { error: "Target user profile not found.", status: 404 };
+      return null;
+    };
+
     // Only Super Admin can grant or dismiss admin privileges!
     if ((action === "grant_admin" || action === "dismiss_admin") && !isCallerSuperAdmin) {
       return NextResponse.json(
@@ -151,11 +176,10 @@ export async function PATCH(req: NextRequest) {
     }
 
     if (action === "grant_admin") {
-      const { error: profErr } = await primaryClient
-        .from("profiles")
-        .update({ role: "admin" })
-        .eq("id", targetUserId);
-      if (profErr) throw profErr;
+      const updateFailure = await updateTargetProfile({ role: "admin" });
+      if (updateFailure) {
+        return NextResponse.json({ error: updateFailure.error }, { status: updateFailure.status });
+      }
 
       // Sync user_roles so RLS is_admin_user() stays aligned with profiles.role.
       const { error: roleErr } = await primaryClient
@@ -192,11 +216,10 @@ export async function PATCH(req: NextRequest) {
     }
 
     if (action === "dismiss_admin") {
-      const { error: profErr } = await primaryClient
-        .from("profiles")
-        .update({ role: "user" })
-        .eq("id", targetUserId);
-      if (profErr) throw profErr;
+      const updateFailure = await updateTargetProfile({ role: "user" });
+      if (updateFailure) {
+        return NextResponse.json({ error: updateFailure.error }, { status: updateFailure.status });
+      }
 
       const { error: delRoleErr } = await primaryClient
         .from("user_roles")
@@ -238,26 +261,23 @@ export async function PATCH(req: NextRequest) {
     }
 
     if (action === "ban_user") {
-      if (hasServiceRoleKey()) {
-        const { error: suspendRpcErr } = await primaryClient.rpc("admin_suspend_user_atomic", {
-          p_target_user_id: targetUserId,
-          p_report_id: null,
-          p_actor_id: user.id,
-        });
-        if (suspendRpcErr) throw suspendRpcErr;
-      } else {
-        const { error: suspendErr } = await primaryClient
-          .from("profiles")
-          .update({ is_suspended: true })
-          .eq("id", targetUserId);
-        if (suspendErr) throw suspendErr;
-
-        const { error: archiveErr } = await primaryClient
-          .from("listings")
-          .update({ status: "archived" })
-          .eq("seller_id", targetUserId)
-          .in("status", ["published"]);
-        if (archiveErr) throw archiveErr;
+      if (!hasServiceRoleKey()) {
+        return NextResponse.json(
+          { error: "Secure suspension is temporarily unavailable. No changes were made." },
+          { status: 503 }
+        );
+      }
+      const { error: suspensionError } = await adminSupabase.rpc("admin_suspend_user_atomic", {
+        p_target_user_id: targetUserId,
+        p_report_id: null,
+        p_actor_id: user.id,
+      });
+      if (suspensionError) {
+        console.error("Atomic admin suspension failed:", suspensionError.message);
+        return NextResponse.json(
+          { error: "The user could not be suspended safely; no partial suspension was committed." },
+          { status: 500 }
+        );
       }
 
       try {
@@ -285,11 +305,10 @@ export async function PATCH(req: NextRequest) {
     }
 
     if (action === "unban_user") {
-      const { error: unbanErr } = await primaryClient
-        .from("profiles")
-        .update({ is_suspended: false })
-        .eq("id", targetUserId);
-      if (unbanErr) throw unbanErr;
+      const updateFailure = await updateTargetProfile({ is_suspended: false });
+      if (updateFailure) {
+        return NextResponse.json({ error: updateFailure.error }, { status: updateFailure.status });
+      }
 
       try {
         await primaryClient.from("audit_logs").insert({
@@ -318,11 +337,10 @@ export async function PATCH(req: NextRequest) {
     if (action === "verify_seller" || action === "unverify_seller") {
       const verified = action === "verify_seller";
 
-      const { error: verifyErr } = await primaryClient
-        .from("profiles")
-        .update({ is_verified_seller: verified })
-        .eq("id", targetUserId);
-      if (verifyErr) throw verifyErr;
+      const updateFailure = await updateTargetProfile({ is_verified_seller: verified });
+      if (updateFailure) {
+        return NextResponse.json({ error: updateFailure.error }, { status: updateFailure.status });
+      }
 
       // Record the decision in the platform audit log. `seller_verifications`
       // is NOT usable here: it requires id_document_front_url and

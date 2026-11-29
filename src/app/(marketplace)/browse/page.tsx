@@ -74,7 +74,7 @@ const SORT_OPTIONS = [
 ] as const;
 
 interface BrowsePageProps {
-  searchParams: {
+  searchParams: Promise<{
     search?: string;
     platform?: Platform | "all";
     playstyle?: Playstyle | "all";
@@ -87,46 +87,47 @@ interface BrowsePageProps {
     maxPrice?: string;
     sortBy?: "newest" | "price_asc" | "price_desc" | "strength_desc" | "coins_desc" | "views";
     page?: string;
-  };
+  }>;
 }
 
 export default async function BrowsePage({ searchParams }: BrowsePageProps) {
-  const supabase = createServerSupabaseClient();
+  const resolvedSearchParams = await searchParams;
+  const supabase = await createServerSupabaseClient();
   const listingService = new ListingService(supabase);
 
-  const currentPage = Math.max(1, Math.floor(Number(searchParams.page)) || 1);
+  const currentPage = Math.max(1, Math.floor(Number(resolvedSearchParams.page)) || 1);
 
   // Drop unknown enum values instead of forwarding them to PostgREST. An
   // invalid value would 400 the whole query and render as an empty catalogue.
   const platform =
-    searchParams.platform && VALID_PLATFORMS.has(searchParams.platform)
-      ? searchParams.platform
+    resolvedSearchParams.platform && VALID_PLATFORMS.has(resolvedSearchParams.platform)
+      ? resolvedSearchParams.platform
       : undefined;
   const playstyle =
-    searchParams.playstyle && VALID_PLAYSTYLES.has(searchParams.playstyle)
-      ? searchParams.playstyle
+    resolvedSearchParams.playstyle && VALID_PLAYSTYLES.has(resolvedSearchParams.playstyle)
+      ? resolvedSearchParams.playstyle
       : undefined;
   const activeSort =
-    searchParams.sortBy && VALID_SORTS.has(searchParams.sortBy)
-      ? searchParams.sortBy
+    resolvedSearchParams.sortBy && VALID_SORTS.has(resolvedSearchParams.sortBy)
+      ? resolvedSearchParams.sortBy
       : "newest";
 
-  const minPrice = toPositiveInt(searchParams.minPrice);
-  const maxPrice = toPositiveInt(searchParams.maxPrice);
+  const minPrice = toPositiveInt(resolvedSearchParams.minPrice);
+  const maxPrice = toPositiveInt(resolvedSearchParams.maxPrice);
   // An inverted range can never match; treat it as "no price filter" rather
   // than returning a misleading zero-result catalogue.
   const priceRangeInverted =
     minPrice !== undefined && maxPrice !== undefined && minPrice > maxPrice;
 
   const filters = {
-    search: searchParams.search,
+    search: resolvedSearchParams.search,
     platform,
     playstyle,
-    minStrength: toPositiveInt(searchParams.minStrength),
-    minEpics: toPositiveInt(searchParams.minEpics),
-    minCoins: toPositiveInt(searchParams.minCoins),
-    allowsSwap: searchParams.swap === "1",
-    manager: searchParams.manager,
+    minStrength: toPositiveInt(resolvedSearchParams.minStrength),
+    minEpics: toPositiveInt(resolvedSearchParams.minEpics),
+    minCoins: toPositiveInt(resolvedSearchParams.minCoins),
+    allowsSwap: resolvedSearchParams.swap === "1",
+    manager: resolvedSearchParams.manager,
     minPrice: priceRangeInverted ? undefined : minPrice,
     maxPrice: priceRangeInverted ? undefined : maxPrice,
     sortBy: activeSort,
@@ -163,7 +164,7 @@ export default async function BrowsePage({ searchParams }: BrowsePageProps) {
     // stock is the honest destination for a stale link -- and it is guaranteed
     // to exist, unlike guessing the last page when the total is unknown.
     const params = new URLSearchParams();
-    Object.entries(searchParams || {}).forEach(([k, v]) => {
+    Object.entries(resolvedSearchParams).forEach(([k, v]) => {
       if (v && k !== "page" && !(k === "sortBy" && v === "newest")) params.set(k, v);
     });
     const qs = params.toString();
@@ -172,7 +173,7 @@ export default async function BrowsePage({ searchParams }: BrowsePageProps) {
 
   const buildQueryHref = (overrides: Record<string, string | undefined>) => {
     const params = new URLSearchParams();
-    Object.entries(searchParams || {}).forEach(([k, v]) => {
+    Object.entries(resolvedSearchParams).forEach(([k, v]) => {
       if (v) params.set(k, v);
     });
     Object.entries(overrides).forEach(([k, v]) => {
@@ -187,16 +188,16 @@ export default async function BrowsePage({ searchParams }: BrowsePageProps) {
   };
 
   const hasActiveFilters = Boolean(
-    searchParams.search ||
-      (searchParams.platform && searchParams.platform !== "all") ||
-      (searchParams.playstyle && searchParams.playstyle !== "all") ||
-      searchParams.minStrength ||
-      searchParams.minEpics ||
-      searchParams.minCoins ||
-      searchParams.swap === "1" ||
-      searchParams.manager ||
-      searchParams.minPrice ||
-      searchParams.maxPrice
+    resolvedSearchParams.search ||
+      (resolvedSearchParams.platform && resolvedSearchParams.platform !== "all") ||
+      (resolvedSearchParams.playstyle && resolvedSearchParams.playstyle !== "all") ||
+      resolvedSearchParams.minStrength ||
+      resolvedSearchParams.minEpics ||
+      resolvedSearchParams.minCoins ||
+      resolvedSearchParams.swap === "1" ||
+      resolvedSearchParams.manager ||
+      (!priceRangeInverted &&
+        (resolvedSearchParams.minPrice || resolvedSearchParams.maxPrice))
   );
 
   return (
@@ -239,6 +240,23 @@ export default async function BrowsePage({ searchParams }: BrowsePageProps) {
       {/* Plain-Language Trust Badge Guide */}
       <TrustBadgeGuide />
 
+      {priceRangeInverted && (
+        <div
+          role="alert"
+          className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-sx-amber-border bg-sx-amber-tint px-4 py-3 text-xs"
+        >
+          <p className="text-sx-ink">
+            Your minimum price is higher than your maximum, so that price filter was ignored.
+          </p>
+          <Link
+            href={buildQueryHref({ minPrice: undefined, maxPrice: undefined, page: "1" })}
+            className="font-bold text-sx-ink underline underline-offset-2 shrink-0"
+          >
+            Clear price range
+          </Link>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 items-start">
         <div className="lg:col-span-3 min-w-0 lg:sticky lg:top-[120px]">
           <ListingFilters />
@@ -273,17 +291,17 @@ export default async function BrowsePage({ searchParams }: BrowsePageProps) {
           {hasActiveFilters && (
             <div className="flex flex-wrap items-center gap-2 pb-3 border-b border-sx-border text-xs">
               <span className="text-sx-muted font-medium mr-1">Active Filters:</span>
-              {searchParams.search && (
+              {resolvedSearchParams.search && (
                 <Link
                   href={buildQueryHref({ search: undefined, page: "1" })}
                   title="Remove search filter"
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-sx-subtle hover:bg-sx-stone border border-sx-border text-sx-ink font-medium transition-colors"
                 >
-                  <span>&ldquo;{searchParams.search}&rdquo;</span>
+                  <span>&ldquo;{resolvedSearchParams.search}&rdquo;</span>
                   <X className="w-3 h-3 text-sx-muted" />
                 </Link>
               )}
-              {searchParams.swap === "1" && (
+              {resolvedSearchParams.swap === "1" && (
                 <Link
                   href={buildQueryHref({ swap: undefined, page: "1" })}
                   title="Remove swap filter"
@@ -293,73 +311,74 @@ export default async function BrowsePage({ searchParams }: BrowsePageProps) {
                   <X className="w-3 h-3" />
                 </Link>
               )}
-              {searchParams.minStrength && (
+              {resolvedSearchParams.minStrength && (
                 <Link
                   href={buildQueryHref({ minStrength: undefined, page: "1" })}
                   title="Remove minimum OVR filter"
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-sx-subtle hover:bg-sx-stone border border-sx-border text-sx-ink font-semibold transition-colors"
                 >
-                  <span>{searchParams.minStrength}+ OVR</span>
+                  <span>{resolvedSearchParams.minStrength}+ OVR</span>
                   <X className="w-3 h-3 text-sx-muted" />
                 </Link>
               )}
-              {searchParams.minEpics && (
+              {resolvedSearchParams.minEpics && (
                 <Link
                   href={buildQueryHref({ minEpics: undefined, page: "1" })}
                   title="Remove minimum Epics filter"
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-sx-subtle hover:bg-sx-stone border border-sx-border text-sx-ink font-semibold transition-colors"
                 >
-                  <span>{searchParams.minEpics}+ Epics</span>
+                  <span>{resolvedSearchParams.minEpics}+ Epics</span>
                   <X className="w-3 h-3 text-sx-muted" />
                 </Link>
               )}
-              {searchParams.platform && searchParams.platform !== "all" && (
+              {resolvedSearchParams.platform && resolvedSearchParams.platform !== "all" && (
                 <Link
                   href={buildQueryHref({ platform: undefined, page: "1" })}
                   title="Remove platform filter"
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-sx-subtle hover:bg-sx-stone border border-sx-border text-sx-ink capitalize font-medium transition-colors"
                 >
-                  <span>{searchParams.platform.replace(/_/g, " ")}</span>
+                  <span>{resolvedSearchParams.platform.replace(/_/g, " ")}</span>
                   <X className="w-3 h-3 text-sx-muted" />
                 </Link>
               )}
-              {searchParams.playstyle && searchParams.playstyle !== "all" && (
+              {resolvedSearchParams.playstyle && resolvedSearchParams.playstyle !== "all" && (
                 <Link
                   href={buildQueryHref({ playstyle: undefined, page: "1" })}
                   title="Remove playstyle filter"
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-sx-subtle hover:bg-sx-stone border border-sx-border text-sx-ink font-medium transition-colors"
                 >
-                  <span>{getPlaystyleLabel(searchParams.playstyle)}</span>
+                  <span>{getPlaystyleLabel(resolvedSearchParams.playstyle)}</span>
                   <X className="w-3 h-3 text-sx-muted" />
                 </Link>
               )}
-              {searchParams.minCoins && (
+              {resolvedSearchParams.minCoins && (
                 <Link
                   href={buildQueryHref({ minCoins: undefined, page: "1" })}
                   title="Remove minimum coins filter"
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-sx-subtle hover:bg-sx-stone border border-sx-border text-sx-ink font-medium transition-colors"
                 >
-                  <span>{Number(searchParams.minCoins).toLocaleString()}+ Coins</span>
+                  <span>{Number(resolvedSearchParams.minCoins).toLocaleString()}+ Coins</span>
                   <X className="w-3 h-3 text-sx-muted" />
                 </Link>
               )}
-              {searchParams.manager && (
+              {resolvedSearchParams.manager && (
                 <Link
                   href={buildQueryHref({ manager: undefined, page: "1" })}
                   title="Remove manager filter"
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-sx-subtle hover:bg-sx-stone border border-sx-border text-sx-ink font-medium transition-colors"
                 >
-                  <span>{searchParams.manager}</span>
+                  <span>{resolvedSearchParams.manager}</span>
                   <X className="w-3 h-3 text-sx-muted" />
                 </Link>
               )}
-              {(searchParams.minPrice || searchParams.maxPrice) && (
+              {!priceRangeInverted &&
+                (resolvedSearchParams.minPrice || resolvedSearchParams.maxPrice) && (
                 <Link
                   href={buildQueryHref({ minPrice: undefined, maxPrice: undefined, page: "1" })}
                   title="Remove price filter"
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-sx-subtle hover:bg-sx-stone border border-sx-border text-sx-ink font-mono font-medium transition-colors"
                 >
-                  <span>KES {searchParams.minPrice || "0"} – {searchParams.maxPrice || "Any"}</span>
+                  <span>KES {resolvedSearchParams.minPrice || "0"} – {resolvedSearchParams.maxPrice || "Any"}</span>
                   <X className="w-3 h-3 text-sx-muted" />
                 </Link>
               )}
@@ -385,11 +404,10 @@ export default async function BrowsePage({ searchParams }: BrowsePageProps) {
                 We couldn&apos;t load the squads
               </h2>
               <p className="text-xs sm:text-sm text-sx-muted max-w-md mx-auto leading-relaxed">
-                This is a temporary problem on our side — the marketplace itself is
-                fine and nothing about your account or any escrow order has changed.
+                We couldn&apos;t complete this catalogue request. Please try again; if it keeps happening, contact support. Viewing this page has not changed your account or any order.
               </p>
               <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-                <Link href="/browse">
+                <Link href={buildQueryHref({})}>
                   <Button variant="primary" size="sm">
                     <RotateCcw className="w-3.5 h-3.5 mr-1.5" />
                     Try again
@@ -412,36 +430,46 @@ export default async function BrowsePage({ searchParams }: BrowsePageProps) {
               aria-label="Squad catalog pagination"
               className="pt-4 border-t border-sx-border flex items-center justify-between gap-3"
             >
-              <Link
-                href={buildQueryHref({ page: String(Math.max(1, currentPage - 1)) })}
-                aria-disabled={currentPage <= 1}
-                className={`inline-flex items-center gap-1.5 min-h-[42px] px-4 py-2 rounded-lg border text-xs font-bold transition-colors ${
-                  currentPage <= 1
-                    ? "pointer-events-none opacity-45 bg-sx-subtle border-sx-border text-sx-muted"
-                    : "bg-sx-subtle hover:bg-sx-stone border-sx-border text-sx-ink"
-                }`}
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Previous</span>
-              </Link>
+              {currentPage <= 1 ? (
+                <span
+                  aria-disabled="true"
+                  className="inline-flex min-h-[42px] cursor-not-allowed items-center gap-1.5 rounded-lg border border-sx-border bg-sx-subtle px-4 py-2 text-xs font-bold text-sx-muted opacity-45"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Previous</span>
+                </span>
+              ) : (
+                <Link
+                  href={buildQueryHref({ page: String(currentPage - 1) })}
+                  className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg border border-sx-border bg-sx-subtle px-4 py-2 text-xs font-bold text-sx-ink transition-colors hover:bg-sx-stone"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Previous</span>
+                </Link>
+              )}
 
               <span className="text-xs text-sx-muted font-mono">
                 Page <strong className="text-sx-ink">{currentPage}</strong> of{" "}
                 <strong className="text-sx-ink">{totalPages}</strong>
               </span>
 
-              <Link
-                href={buildQueryHref({ page: String(Math.min(totalPages, currentPage + 1)) })}
-                aria-disabled={currentPage >= totalPages}
-                className={`inline-flex items-center gap-1.5 min-h-[42px] px-4 py-2 rounded-lg border text-xs font-bold transition-colors ${
-                  currentPage >= totalPages
-                    ? "pointer-events-none opacity-45 bg-sx-subtle border-sx-border text-sx-muted"
-                    : "bg-sx-subtle hover:bg-sx-stone border-sx-border text-sx-ink"
-                }`}
-              >
-                <span>Next</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </Link>
+              {currentPage >= totalPages ? (
+                <span
+                  aria-disabled="true"
+                  className="inline-flex min-h-[42px] cursor-not-allowed items-center gap-1.5 rounded-lg border border-sx-border bg-sx-subtle px-4 py-2 text-xs font-bold text-sx-muted opacity-45"
+                >
+                  <span>Next</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </span>
+              ) : (
+                <Link
+                  href={buildQueryHref({ page: String(currentPage + 1) })}
+                  className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg border border-sx-border bg-sx-subtle px-4 py-2 text-xs font-bold text-sx-ink transition-colors hover:bg-sx-stone"
+                >
+                  <span>Next</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </Link>
+              )}
             </nav>
           )}
 

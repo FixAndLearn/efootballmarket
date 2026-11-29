@@ -40,6 +40,7 @@ export interface SellerDashboardViewProps {
     completed_sales_count: number;
     seller_rating: number;
     is_verified_seller: boolean;
+    is_efm_trust_verified?: boolean;
     seller_tier?: string;
     confirmed_recall_count?: number;
     recall_claims_count?: number;
@@ -181,17 +182,22 @@ export function SellerDashboardView({
               )}
             </div>
           </div>
-          <div className="mt-4 text-xs">
-            {sellerProfile.is_verified_seller ? (
+          <div className="mt-4 space-y-2 text-xs">
+            {sellerProfile.is_verified_seller && (
               <span className="text-sx-green-text inline-flex items-center gap-1 font-bold text-[11px]">
-                <ShieldCheck className="w-3.5 h-3.5" /> Seller ID &amp; M-Pesa Checked
+                <ShieldCheck className="w-3.5 h-3.5" /> ID-Verified Seller
+              </span>
+            )}
+            {sellerProfile.is_efm_trust_verified ? (
+              <span className="flex items-center gap-1 text-emerald-300 font-bold text-[11px]">
+                <ShieldCheck className="w-3.5 h-3.5" /> EFM Trust-Checked
               </span>
             ) : (
               <Link
                 href="/seller/verification"
-                className="text-sx-amber-text font-semibold hover:underline text-[11px]"
+                className="inline-flex text-sx-amber-text font-semibold hover:underline text-[11px]"
               >
-                Learn About Seller Identity Checks &rarr;
+                Apply for EFM Trust Check &rarr;
               </Link>
             )}
           </div>
@@ -323,7 +329,7 @@ export function SellerDashboardView({
               const fee = calculateEscrowCommission(item.price);
               const netPayout = Math.max(0, item.price - fee);
               const payLink = `https://www.efootballmarket.co.ke/pay/${item.id}`;
-              const waShareUrl = `https://wa.me/?text=${encodeURIComponent(
+              const waShareUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(
                 `View my seller-listed eFootball squad "${item.title}" (${
                   item.overall_team_strength
                 } OVR) for ${formatCurrency(

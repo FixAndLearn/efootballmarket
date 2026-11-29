@@ -8,6 +8,35 @@ import {
   sanitizeListingForPublic,
 } from "@/lib/security/publicSanitizer";
 
+function listingDisplaySnapshot(listing: Listing): string {
+  return JSON.stringify([
+    listing.title,
+    listing.price,
+    listing.currency,
+    listing.status,
+    listing.platform,
+    listing.overall_team_strength,
+    listing.epic_players_count,
+    listing.big_time_players_count,
+    listing.highlight_players_count,
+    listing.featured_players_count,
+    listing.legend_players_count,
+    listing.coin_balance,
+    listing.gp_balance,
+    listing.current_division,
+    listing.highest_division,
+    listing.primary_playstyle,
+    listing.manager_name,
+    listing.formation,
+    listing.key_players_list,
+    listing.allows_swap,
+    listing.swap_preferences,
+    listing.favorites_count,
+    listing.images,
+    listing.seller,
+  ]);
+}
+
 export interface UseRealtimeListingsOptions {
   initialListings?: Listing[];
   filters?: {
@@ -86,12 +115,30 @@ export function useRealtimeListings(options: UseRealtimeListingsOptions = {}) {
         const q = filters.search.toLowerCase().trim();
         const titleMatch = listing.title?.toLowerCase().includes(q);
         const descMatch = listing.description?.toLowerCase().includes(q);
+        const teamNameMatch = listing.dream_team_name?.toLowerCase().includes(q);
         const managerMatch = listing.manager_name?.toLowerCase().includes(q);
         const playersMatch = (listing.key_players_list || []).some((p) =>
           p.toLowerCase().includes(q)
         );
-        const ovrMatch = String(listing.overall_team_strength || "").includes(q);
-        if (!titleMatch && !descMatch && !managerMatch && !playersMatch && !ovrMatch) {
+        const normalizedQuery = q.replace(/\s+/g, "");
+        const ovrPlusMatch = /^(\d{4})\+$/.test(normalizedQuery)
+          ? (listing.overall_team_strength || 0) >= Number(normalizedQuery.slice(0, -1))
+          : false;
+        const exactOvrMatch = /^\d{4}$/.test(normalizedQuery)
+          ? String(listing.overall_team_strength || "") === normalizedQuery
+          : false;
+        const ovrTextMatch = /^(\d{4})$/.test(normalizedQuery)
+          ? exactOvrMatch
+          : String(listing.overall_team_strength || "").includes(q);
+        if (
+          !titleMatch &&
+          !descMatch &&
+          !teamNameMatch &&
+          !managerMatch &&
+          !playersMatch &&
+          !ovrPlusMatch &&
+          !ovrTextMatch
+        ) {
           return false;
         }
       }
@@ -131,7 +178,7 @@ export function useRealtimeListings(options: UseRealtimeListingsOptions = {}) {
 
       if (!res.ok) return;
       const data = await res.json();
-      const fetched: Listing[] = data.listings || [];
+      const fetched: Listing[] = Array.isArray(data?.listings) ? data.listings : [];
 
       setListings((prev) => {
         // Check if there are newly added or removed listings
@@ -155,10 +202,10 @@ export function useRealtimeListings(options: UseRealtimeListingsOptions = {}) {
           return fetched;
         }
 
-        // Check if any prices or statuses changed
+        // Refresh on any field used by cards/detail previews, not only price/status.
         const hasFieldChanges = fetched.some((item, idx) => {
           const old = prev[idx];
-          return old && (old.price !== item.price || old.status !== item.status);
+          return !old || listingDisplaySnapshot(old) !== listingDisplaySnapshot(item);
         });
 
         if (hasFieldChanges) {
@@ -213,12 +260,23 @@ export function useRealtimeListings(options: UseRealtimeListingsOptions = {}) {
                       setNewListingAlert(null);
                     }, 6000);
 
-                    // If matches current view filters, inject at top of list
+                    // Keep the active sort and page truthful. A new item can
+                    // only be safely prepended to the first newest-sorted page.
                     if (satisfiesFilters(typedListing)) {
-                      setListings((prev) => {
-                        if (prev.some((l) => l.id === typedListing.id)) return prev;
-                        return [typedListing, ...prev];
-                      });
+                      const activeSort = sortBy || filters?.sortBy || "newest";
+                      const isFirstPage = !filters?.offset || filters.offset === 0;
+                      if (activeSort === "newest" && isFirstPage) {
+                        setListings((prev) => {
+                          if (prev.some((l) => l.id === typedListing.id)) return prev;
+                          const effectiveLimit = filters?.limit || limit;
+                          return [typedListing, ...prev].slice(0, effectiveLimit);
+                        });
+                        setLastUpdated(new Date());
+                      } else {
+                        // Price/OVR/coin sorts and older pages need a fresh
+                        // server-ordered result rather than a forced prepend.
+                        void syncListings();
+                      }
                     }
                   }
                 }
@@ -257,7 +315,7 @@ export function useRealtimeListings(options: UseRealtimeListingsOptions = {}) {
         clearTimeout(alertTimeoutRef.current);
       }
     };
-  }, [syncListings, satisfiesFilters]);
+  }, [syncListings, satisfiesFilters, filters, sortBy, limit]);
 
   // Secondary: Resilient heartbeat auto-refresh (only when browser tab is visible)
   useEffect(() => {

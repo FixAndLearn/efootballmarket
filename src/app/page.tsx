@@ -53,7 +53,7 @@ export const metadata: Metadata = {
  * above-the-fold Hero or Available Squads LCP!
  */
 async function CommunityActivitySection() {
-  const supabase = createServerSupabaseClient();
+  const supabase = await createServerSupabaseClient();
   const adminOrUser = hasServiceRoleKey() ? createAdminClient() : supabase;
 
   let tournaments: Tournament[] = [];
@@ -239,7 +239,7 @@ async function CommunityActivitySection() {
  * Streamed async RSC: Editorial Guides & Platform Updates.
  */
 async function GuidesSection() {
-  const supabase = createServerSupabaseClient();
+  const supabase = await createServerSupabaseClient();
   const newsService = new NewsService(supabase);
 
   let articles: NewsArticle[] = [];
@@ -319,7 +319,7 @@ async function GuidesSection() {
 }
 
 export default async function HomePage() {
-  const supabase = createServerSupabaseClient();
+  const supabase = await createServerSupabaseClient();
   const listingService = new ListingService(supabase);
 
   let listings: Listing[] = [];
@@ -349,25 +349,20 @@ export default async function HomePage() {
     const { data, error } = await metricsClient.rpc("get_public_platform_metrics");
     if (!error && data && typeof data === "object") {
       const raw = data as Record<string, unknown>;
+      const countValue = (value: unknown) => {
+        const parsed = Number(value);
+        return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : 0;
+      };
       platformMetrics = {
-        published_listings: Number(raw.published_listings ?? 0),
-        completed_trades: Number(raw.completed_trades ?? 0),
-        registered_traders: Number(raw.registered_traders ?? 0),
-        active_tournaments: Number(raw.active_tournaments ?? 0),
+        published_listings: countValue(raw.published_listings),
+        completed_trades: countValue(raw.completed_trades),
+        registered_traders: countValue(raw.registered_traders),
+        active_tournaments: countValue(raw.active_tournaments),
       };
     }
   } catch (metricsErr) {
     console.error("HomePage platform metrics error:", metricsErr);
   }
-
-  const lowestPrice =
-    listings.length > 0
-      ? Math.min(...listings.map((l) => Number(l.price || 0)).filter((p) => p > 0))
-      : null;
-  const peakOvr =
-    listings.length > 0
-      ? Math.max(...listings.map((l) => Number(l.overall_team_strength || 0)))
-      : null;
 
   // Top squad with a screenshot for the contextual hero preview card
   const heroSpotlightSquad =
@@ -425,24 +420,12 @@ export default async function HomePage() {
               <div className="space-y-3 sm:space-y-4">
                 {totalSquads > 0 && (
                   <div className="inline-flex flex-wrap items-center gap-2 px-3 py-1 rounded-full bg-sx-canvas border border-sx-border text-[11px] font-medium text-sx-muted">
-                    <span className="w-2 h-2 rounded-full bg-sx-green" />
+                    <span className="w-2 h-2 rounded-full bg-sx-green" aria-hidden="true" />
                     <span className="font-bold text-sx-ink">
-                      {totalSquads} Live Squads
+                      {totalSquads.toLocaleString("en-KE")} live listings
                     </span>
-                    {lowestPrice ? (
-                      <>
-                        <span>&middot;</span>
-                        <span>From {formatCurrency(lowestPrice, "KES")}</span>
-                      </>
-                    ) : null}
-                    {peakOvr && peakOvr > 3000 ? (
-                      <>
-                        <span>&middot;</span>
-                        <span className="font-mono font-semibold text-sx-green-text">
-                          Up to {peakOvr} OVR
-                        </span>
-                      </>
-                    ) : null}
+                    <span aria-hidden="true">&middot;</span>
+                    <span>Prices set by sellers</span>
                   </div>
                 )}
 
@@ -452,6 +435,9 @@ export default async function HomePage() {
 
                 {/* Predictive Squad & Service Search Bar */}
                 <SmartSearchBar variant="hero" />
+                <p className="text-[11px] sm:text-xs text-sx-muted leading-relaxed">
+                  Squad details are seller-provided, not pre-audited. Eligible checkout orders include a 24-hour in-game inspection window.
+                </p>
 
                 {/* Quick Filter Pills */}
                 <div className="flex items-center gap-1.5 flex-wrap text-[11px] sm:text-xs">

@@ -374,10 +374,10 @@ export function LiveNotificationManager() {
               </div>
               <div className="space-y-0.5">
                 <p className="text-xs font-bold text-sx-ink">
-                  Allow Instant Bargain &amp; Payment Alerts?
+                  Allow Important Marketplace Alerts?
                 </p>
                 <p className="text-[11px] text-sx-muted leading-relaxed">
-                  Get a phone or browser pop-up the moment a buyer pays Till 1572931, sends a bargain offer, or delivers logins.
+                  Get browser alerts for listing review decisions, payment updates, offers, and order delivery.
                 </p>
               </div>
             </div>

@@ -1,5 +1,5 @@
 import React from "react";
-import { Lock, Shield, ShieldCheck } from "lucide-react";
+import { BadgeCheck, Lock, Shield, ShieldCheck } from "lucide-react";
 import { DetailTabLink } from "@/components/ui/DetailTabLink";
 
 export function TrustBadgeGuide() {
@@ -19,6 +19,10 @@ export function TrustBadgeGuide() {
           <ShieldCheck className="w-3 h-3" />
           <span>ID-Verified</span>
         </span>
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-emerald-400/30 bg-emerald-400/10 text-[11px] font-semibold text-emerald-300">
+          <BadgeCheck className="w-3 h-3" />
+          <span>EFM Checked</span>
+        </span>
         <span className="hidden md:inline-flex items-center gap-1 text-sx-muted pl-1">
           <Lock className="w-3 h-3 text-sx-green-text" />
           <span>Eligible checkout orders held 24h on Till 1572931</span>
@@ -29,7 +33,7 @@ export function TrustBadgeGuide() {
         Badge &amp; Escrow Details
       </DetailTabLink>
       <p className="w-full border-t border-sx-border pt-2 text-[11px] leading-relaxed text-sx-muted">
-        Seller badges describe registration, identity checks, or completed-sale history—not an audit of a particular game account or its listed players. Confirm squad details in-game during eligible checkout inspection.
+        ID-Verified means identity documents and the matching M-Pesa line were checked. EFM Checked means seller contact and a live in-game ownership check were reviewed without collecting ID documents or login credentials. Neither badge guarantees a listing; confirm squad details in-game during eligible checkout inspection.
       </p>
     </div>
   );

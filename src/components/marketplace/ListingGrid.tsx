@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/Button";
 import { ListingCard } from "./ListingCard";
 import { AdBanner } from "@/components/common/AdBanner";
 import { useRealtimeListings } from "@/hooks/useRealtimeListings";
+import { useFavoriteStatuses } from "@/hooks/useFavoriteStatuses";
 import { formatCurrency, formatSmartListingTitle } from "@/lib/utils";
 
 export interface ListingGridProps {
@@ -37,6 +38,8 @@ export function ListingGrid({ listings: initialListings, filters, isLoading = fa
     limit: filters?.limit || 24,
     autoRefreshIntervalMs: 25000,
   });
+  const { statuses: favoriteStatuses, loading: favoriteStatusesLoading } =
+    useFavoriteStatuses(listings);
 
   const hasActiveFilters = Boolean(
     filters?.search ||
@@ -158,7 +161,14 @@ export function ListingGrid({ listings: initialListings, filters, isLoading = fa
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
           {listings.map((listing, index) => (
             <React.Fragment key={listing.id}>
-              <ListingCard listing={listing} priority={index < 2} />
+              <ListingCard
+                listing={listing}
+                priority={index < 2}
+                initialFavorited={favoriteStatuses[listing.id]}
+                favoriteStatusLoading={
+                  favoriteStatusesLoading && favoriteStatuses[listing.id] === undefined
+                }
+              />
               {index === 7 && listings.length > 8 && (
                 <div className="col-span-full">
                   <AdBanner slot="browse_in_feed_grid" format="in-feed" hasContent={true} />

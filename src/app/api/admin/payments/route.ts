@@ -22,7 +22,7 @@ export async function GET(req: NextRequest) {
 
     const adminSupabase = createAdminClient();
 
-    const [{ data: pendingOrders }, { data: pendingPayments }] = await Promise.all([
+    const [ordersResult, paymentsResult] = await Promise.all([
         adminSupabase
           .from("orders")
           .select(
@@ -38,6 +38,12 @@ export async function GET(req: NextRequest) {
           .order("created_at", { ascending: false })
           .limit(60),
       ]);
+
+    if (ordersResult.error || paymentsResult.error) {
+      throw ordersResult.error || paymentsResult.error;
+    }
+    const pendingOrders = ordersResult.data;
+    const pendingPayments = paymentsResult.data;
 
     const paymentByOrder = new Map<string, any>();
     for (const p of pendingPayments || []) {
@@ -124,16 +130,26 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "Order not found." }, { status: 404 });
       }
 
-      await adminSupabase
+      const { data: rejectedPayment, error: rejectError } = await adminSupabase
         .from("payments")
         .update({
           status: "failed",
           result_desc: reason || "Receipt did not match Till 1572931 statement",
         })
         .eq("order_id", orderId)
-        .eq("status", "pending");
+        .eq("status", "pending")
+        .select("id")
+        .maybeSingle();
 
-      await adminSupabase.from("notifications").insert({
+      if (rejectError) throw rejectError;
+      if (!rejectedPayment) {
+        return NextResponse.json(
+          { error: "No pending payment claim was changed. Refresh the queue before retrying." },
+          { status: 409 }
+        );
+      }
+
+      const { error: notificationError } = await adminSupabase.from("notifications").insert({
         recipient_id: order.buyer_id,
         type: "order_update",
         title: `Receipt Verification Update (#${order.order_number})`,
@@ -143,10 +159,13 @@ export async function POST(req: NextRequest) {
         action_url: `/orders/${order.id}`,
         is_read: false,
       });
+      if (notificationError) {
+        console.warn("Rejected receipt notification was not recorded:", notificationError.message);
+      }
 
       return NextResponse.json({
         success: true,
-        message: `Rejected unverified receipt on Order #${order.order_number} and notified buyer.`,
+        message: `Rejected unverified receipt on Order #${order.order_number}.`,
       });
     }
 

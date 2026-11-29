@@ -16,7 +16,7 @@ const deliverSchema = z.object({
 
 export async function POST(req: NextRequest) {
   try {
-    const supabase = createServerSupabaseClient();
+    const supabase = await createServerSupabaseClient();
     const {
       data: { user },
     } = await supabase.auth.getUser();
@@ -36,7 +36,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Invalid delivery data", details: sanitizedIssues }, { status: 400 });
     }
 
-    const ip = req.headers.get("x-forwarded-for") || req.ip || undefined;
+    const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+      req.headers.get("x-real-ip") ||
+      undefined;
     const adminSupabase = createAdminClient();
     const serviceRoleConfigured = hasServiceRoleKey();
     const primaryClient = serviceRoleConfigured ? adminSupabase : supabase;

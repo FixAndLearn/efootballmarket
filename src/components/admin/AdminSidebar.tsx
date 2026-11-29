@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
-import { AlertTriangle, ArrowLeft, Banknote, Crown, Flag, Layers, Newspaper, ShieldAlert, ShieldCheck, Smartphone, Users } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Banknote, BadgeCheck, ChevronDown, Crown, Flag, Layers, MessageCircle, Newspaper, ShieldAlert, ShieldCheck, Smartphone, Users } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 
 interface AdminSidebarProps {
@@ -16,10 +16,13 @@ export function AdminSidebar({ userEmail }: AdminSidebarProps) {
   const pathname = usePathname();
   const rawTab = searchParams.get("tab") || "listings";
   const activeTab = rawTab;
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   // Real-time badge counts
   const [counts, setCounts] = useState({
     pendingWithdrawals: 0,
+    pendingReviews: 0,
+    pendingVerifications: 0,
     openDisputes: 0,
     pendingReports: 0,
     pendingScammers: 0,
@@ -38,11 +41,13 @@ export function AdminSidebar({ userEmail }: AdminSidebarProps) {
           { count: withdrawalsCount },
           { count: listingsCount },
           { count: usersCount },
+          { count: pendingReviewsCount },
         ] = await Promise.all([
           supabase.from("disputes").select("*", { count: "exact", head: true }).eq("status", "open"),
           supabase.from("seller_withdrawals").select("*", { count: "exact", head: true }).eq("status", "pending"),
           supabase.from("listings").select("*", { count: "exact", head: true }),
           supabase.from("profiles").select("id", { count: "exact", head: true }),
+          supabase.from("listings").select("id", { count: "exact", head: true }).eq("status", "pending_review").is("deleted_at", null),
         ]);
 
         // Reports are RLS-locked to service role, so the count comes from the
@@ -80,12 +85,25 @@ export function AdminSidebar({ userEmail }: AdminSidebarProps) {
           // non-blocking
         }
 
+        let pendingVerifications = 0;
+        try {
+          const verificationRes = await fetch("/api/admin/seller-verifications?count=true", { cache: "no-store" });
+          if (verificationRes.ok) {
+            const verificationData = await verificationRes.json();
+            pendingVerifications = Number(verificationData.pendingVerifications || 0);
+          }
+        } catch {
+          // non-blocking
+        }
+
         setCounts({
           openDisputes: disputesCount || 0,
           pendingReports,
           pendingScammers,
           openRecallClaims,
           pendingWithdrawals: withdrawalsCount || 0,
+          pendingReviews: pendingReviewsCount || 0,
+          pendingVerifications,
           totalListings: listingsCount || 0,
           totalUsers: usersCount || 0,
         });
@@ -102,11 +120,11 @@ export function AdminSidebar({ userEmail }: AdminSidebarProps) {
   const navItems = [
     {
       id: "listings",
-      label: "Squad Listings",
+      label: "Review & Publish",
       icon: Layers,
       href: "/admin?tab=listings",
-      badge: counts.totalListings > 0 ? `${counts.totalListings}` : null,
-      badgeColor: "bg-sx-green-tint text-sx-green-text border-sx-green-border",
+      badge: counts.pendingReviews > 0 ? `${counts.pendingReviews} to review` : null,
+      badgeColor: "bg-sx-amber-tint text-sx-amber-text border-sx-amber-border", 
     },
     {
       id: "recall-claims",
@@ -141,6 +159,14 @@ export function AdminSidebar({ userEmail }: AdminSidebarProps) {
       badgeColor: "bg-sx-amber-tint text-sx-amber-text border-sx-amber-border",
     },
     {
+      id: "verifications",
+      label: "EFM Trust Checks",
+      icon: BadgeCheck,
+      href: "/admin/verifications",
+      badge: counts.pendingVerifications > 0 ? `${counts.pendingVerifications} pending` : null,
+      badgeColor: "bg-emerald-500/10 text-emerald-300 border-emerald-400/30",
+    },
+    {
       id: "payments",
       label: "Till 1572931 Payments",
       icon: Smartphone,
@@ -172,11 +198,23 @@ export function AdminSidebar({ userEmail }: AdminSidebarProps) {
       badge: null,
       badgeColor: "",
     },
+    {
+      id: "whatsapp",
+      label: "WhatsApp Channel Queue",
+      icon: MessageCircle,
+      href: "/admin?tab=whatsapp",
+      badge: null,
+      badgeColor: "",
+    },
   ];
 
   const handleNavClick = (tabId: string) => {
     if (tabId === "recall-claims") {
       router.push("/admin/recall-claims");
+      return;
+    }
+    if (tabId === "verifications") {
+      router.push("/admin/verifications");
       return;
     }
     router.push(`/admin?tab=${tabId}`, { scroll: false });
@@ -185,10 +223,14 @@ export function AdminSidebar({ userEmail }: AdminSidebarProps) {
   const isSelected = (tabId: string) =>
     tabId === "recall-claims"
       ? pathname.startsWith("/admin/recall-claims")
-      : activeTab === tabId;
+      : tabId === "verifications"
+        ? pathname.startsWith("/admin/verifications")
+        : activeTab === tabId;
+  const currentNavItem = navItems.find((item) => isSelected(item.id)) || navItems[0];
+  const CurrentNavIcon = currentNavItem.icon;
 
   return (
-    <aside className="w-full lg:w-64 bg-sx-stone border-r border-sx-border flex flex-col shrink-0">
+    <aside className="w-full lg:w-64 bg-sx-stone border-b lg:border-b-0 lg:border-r border-sx-border flex flex-col shrink-0 lg:sticky lg:top-0 lg:h-screen lg:overflow-y-auto">
       {/* Brand Header */}
       <div className="p-4 sm:p-5 border-b border-sx-border flex items-center justify-between">
         <div className="flex items-center gap-2.5">
@@ -215,32 +257,63 @@ export function AdminSidebar({ userEmail }: AdminSidebarProps) {
           OPERATIONS &amp; SECURITY
         </div>
 
-        {/* Mobile: Horizontal scrollable pill row */}
-        <div className="flex lg:hidden overflow-x-auto gap-1.5 pb-2">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const selected = isSelected(item.id);
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => handleNavClick(item.id)}
-                className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold whitespace-nowrap border transition cursor-pointer ${
-                  selected
-                    ? "bg-sx-green-tint border-emerald-500/70 text-sx-green-text shadow-md shadow-emerald-500/10 ring-1 ring-emerald-500/40"
-                    : "bg-sx-canvas border-transparent text-sx-muted hover:text-sx-ink"
-                }`}
-              >
-                <Icon className={`w-3.5 h-3.5 ${selected ? "text-sx-green-text" : "text-sx-muted"}`} />
-                <span>{item.label}</span>
-                {item.badge && (
-                  <span className={`text-[9px] px-1.5 py-0.5 rounded-full border ${item.badgeColor || "bg-sx-stone text-sx-ink-soft border-sx-border-strong"}`}>
-                    {item.badge}
-                  </span>
-                )}
-              </button>
-            );
-          })}
+        {/* Mobile: one clear current-section control, then an easy-to-scan menu */}
+        <div className="lg:hidden space-y-2">
+          <button
+            type="button"
+            aria-expanded={mobileNavOpen}
+            aria-controls="admin-mobile-navigation"
+            onClick={() => setMobileNavOpen((open) => !open)}
+            className="w-full flex items-center justify-between gap-3 rounded-xl border border-sx-green-border bg-sx-green-tint px-3 py-2.5 text-left"
+          >
+            <span className="flex min-w-0 items-center gap-2.5">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-sx-green-border bg-sx-canvas text-sx-green-text">
+                <CurrentNavIcon className="h-4 w-4" />
+              </span>
+              <span className="min-w-0">
+                <span className="block text-[10px] font-bold uppercase tracking-wide text-sx-muted">Current section</span>
+                <span className="block truncate text-sm font-bold text-sx-ink">{currentNavItem.label}</span>
+              </span>
+            </span>
+            <span className="flex shrink-0 items-center gap-1 text-xs font-semibold text-sx-green-text">
+              {mobileNavOpen ? "Close menu" : "Jump to"}
+              <ChevronDown className={`h-4 w-4 transition-transform ${mobileNavOpen ? "rotate-180" : ""}`} />
+            </span>
+          </button>
+          {mobileNavOpen && (
+            <div id="admin-mobile-navigation" className="grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-xl border border-sx-border bg-sx-canvas p-2">
+              {navItems.map((item) => {
+                const Icon = item.icon;
+                const selected = isSelected(item.id);
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      handleNavClick(item.id);
+                      setMobileNavOpen(false);
+                    }}
+                    aria-current={selected ? "page" : undefined}
+                    className={`flex min-h-11 items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-xs font-semibold transition ${
+                      selected
+                        ? "border-sx-green-border bg-sx-green-tint text-sx-green-text"
+                        : "border-transparent bg-sx-stone text-sx-ink-soft hover:border-sx-border-strong hover:text-sx-ink"
+                    }`}
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <Icon className="h-4 w-4 shrink-0" />
+                      <span className="truncate">{item.label}</span>
+                    </span>
+                    {item.badge && (
+                      <span className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[9px] ${item.badgeColor || "bg-sx-stone text-sx-ink-soft border-sx-border-strong"}`}>
+                        {item.badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* Desktop: Full interactive sidebar list */}

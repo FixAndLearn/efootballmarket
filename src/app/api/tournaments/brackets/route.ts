@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
 export async function POST(req: NextRequest) {
   try {
     const ip = getClientIp(req);
-    const supabase = createServerSupabaseClient();
+    const supabase = await createServerSupabaseClient();
     const {
       data: { user },
     } = await supabase.auth.getUser();
@@ -32,13 +32,19 @@ export async function POST(req: NextRequest) {
     }
 
     const client = hasServiceRoleKey() ? createAdminClient() : supabase;
-    const { data: callerProfile } = await client
+    const { data: callerProfile, error: callerProfileError } = await client
       .from("profiles")
       .select("role, is_suspended")
       .eq("id", user.id)
       .maybeSingle();
 
-    if (callerProfile?.is_suspended) {
+    if (callerProfileError || !callerProfile) {
+      return NextResponse.json(
+        { error: "Could not verify account status." },
+        { status: 503 }
+      );
+    }
+    if (callerProfile.is_suspended) {
       return NextResponse.json(
         { error: "Forbidden: Account is suspended." },
         { status: 403 }
@@ -57,7 +63,7 @@ export async function POST(req: NextRequest) {
     }
 
     // Strictly verify from server-authenticated session (never client body)
-    const isAdmin = isUserAdmin(user.email, callerProfile?.role, callerProfile?.is_suspended);
+    const isAdmin = isUserAdmin(user.email, callerProfile.role, callerProfile.is_suspended);
     const isModerator = tourney.created_by === user.id;
 
     if (!isAdmin && !isModerator) {

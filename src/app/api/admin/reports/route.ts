@@ -22,7 +22,7 @@ const resolveSchema = z.object({
 });
 
 async function requireAdmin() {
-  const supabase = createServerSupabaseClient();
+  const supabase = await createServerSupabaseClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
@@ -34,13 +34,13 @@ async function requireAdmin() {
   const adminSupabase = createAdminClient();
   const primaryClient = hasServiceRoleKey() ? adminSupabase : supabase;
 
-  const { data: callerProfile } = await primaryClient
+  const { data: callerProfile, error: callerProfileError } = await primaryClient
     .from("profiles")
     .select("role, is_suspended")
     .eq("id", user.id)
     .single();
 
-  if (!isUserAdmin(user.email, callerProfile?.role, callerProfile?.is_suspended)) {
+  if (callerProfileError || !callerProfile || !isUserAdmin(user.email, callerProfile.role, callerProfile.is_suspended)) {
     return {
       error: NextResponse.json(
         { error: "Forbidden: Admin access required." },
@@ -90,11 +90,13 @@ export async function GET(req: NextRequest) {
     if (error) {
       // The FK hint can be absent on some deployments; fall back to a plain
       // select so the queue still loads.
-      const { data: plain, error: plainErr } = await primaryClient
+      let fallbackQuery = primaryClient
         .from("reports")
         .select("id, target_type, target_id, reason, details, status, created_at, reviewed_by, reporter_id")
         .order("created_at", { ascending: false })
         .limit(200);
+      if (status !== "all") fallbackQuery = fallbackQuery.eq("status", status);
+      const { data: plain, error: plainErr } = await fallbackQuery;
       if (plainErr) throw plainErr;
       return NextResponse.json({ reports: plain || [] });
     }
@@ -159,7 +161,7 @@ export async function PATCH(req: NextRequest) {
     }
 
     const nowIso = new Date().toISOString();
-    let handledReportCloseAtomically = false;
+    let reportResolvedAtomically = false;
 
     // Act on the listing BEFORE closing the report, so a failure leaves the
     // report open rather than marking something resolved that was not.
@@ -177,62 +179,63 @@ export async function PATCH(req: NextRequest) {
         );
       }
 
-      const { error: takedownErr } = await primaryClient
+      const { error: takeDownError } = await primaryClient
         .from("listings")
         .update({ status: "suspended", updated_at: nowIso })
         .eq("id", report.target_id);
-      if (takedownErr) throw takedownErr;
-
+      if (takeDownError) {
+        console.error("Reported listing takedown failed:", takeDownError.message);
+        return NextResponse.json({ error: "The listing could not be taken down; the report remains open." }, { status: 500 });
+      }
       revalidatePath("/sitemap.xml");
     }
 
     if (action === "suspend_seller" && report.target_type === "listing") {
-      const { data: listing } = await primaryClient
+      if (!hasServiceRoleKey()) {
+        return NextResponse.json(
+          { error: "Secure seller suspension is temporarily unavailable. The report remains open." },
+          { status: 503 }
+        );
+      }
+      const { data: listing, error: listingError } = await primaryClient
         .from("listings")
         .select("seller_id")
         .eq("id", report.target_id)
         .maybeSingle();
 
-      if (listing?.seller_id) {
-        if (hasServiceRoleKey()) {
-          const { error: rpcErr } = await primaryClient.rpc("admin_suspend_user_atomic", {
-            p_target_user_id: listing.seller_id,
-            p_report_id: reportId,
-            p_actor_id: user.id,
-          });
-          if (rpcErr) throw rpcErr;
-          handledReportCloseAtomically = true;
-          revalidatePath("/sitemap.xml");
-        } else {
-          const { error: suspErr } = await primaryClient
-            .from("profiles")
-            .update({ is_suspended: true })
-            .eq("id", listing.seller_id);
-          if (suspErr) throw suspErr;
-
-          const { error: archErr } = await primaryClient
-            .from("listings")
-            .update({ status: "archived", updated_at: nowIso })
-            .eq("seller_id", listing.seller_id)
-            .in("status", ["published"]);
-          if (archErr) throw archErr;
-          revalidatePath("/sitemap.xml");
-        }
-
-        await primaryClient.from("notifications").insert({
-          recipient_id: listing.seller_id,
-          type: "account_suspended",
-          title: "Account Suspended",
-          message:
-            "Your account has been suspended following a review of a reported listing. Contact support if you believe this is a mistake.",
-          action_url: "/contact",
-          is_read: false,
-        });
+      if (listingError) throw listingError;
+      if (!listing?.seller_id) {
+        return NextResponse.json({ error: "The reported listing or its seller could not be found; the report remains open." }, { status: 404 });
       }
+
+      const { error: suspendError } = await createAdminClient().rpc("admin_suspend_user_atomic", {
+        p_target_user_id: listing.seller_id,
+        p_report_id: reportId,
+        p_actor_id: user.id,
+      });
+      if (suspendError) {
+        console.error("Atomic reported seller suspension failed:", suspendError.message);
+        return NextResponse.json(
+          { error: "The seller suspension and report update could not be committed atomically." },
+          { status: 500 }
+        );
+      }
+      reportResolvedAtomically = true;
+      revalidatePath("/sitemap.xml");
+
+      await primaryClient.from("notifications").insert({
+        recipient_id: listing.seller_id,
+        type: "account_suspended",
+        title: "Account Suspended",
+        message:
+          "Your account has been suspended following a review of a reported listing. Contact support if you believe this is a mistake.",
+        action_url: "/contact",
+        is_read: false,
+      });
     }
 
-    if (!handledReportCloseAtomically) {
-      const { error: reportErr } = await primaryClient
+    if (!reportResolvedAtomically) {
+      const { error: reportUpdateError } = await primaryClient
         .from("reports")
         .update({
           // reports_status_check only permits
@@ -242,7 +245,10 @@ export async function PATCH(req: NextRequest) {
           updated_at: nowIso,
         })
         .eq("id", reportId);
-      if (reportErr) throw reportErr;
+      if (reportUpdateError) {
+        console.error("Report status update failed:", reportUpdateError.message);
+        return NextResponse.json({ error: "The moderation action ran, but the report could not be closed. Check it before retrying." }, { status: 500 });
+      }
     }
 
     await primaryClient.from("audit_logs").insert({

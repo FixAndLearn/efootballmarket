@@ -29,6 +29,12 @@ export function SupportHubWidget() {
   const rootRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    const closeSupportWidget = () => setOpen(false);
+    window.addEventListener("efm:close-support-widget", closeSupportWidget);
+    return () => window.removeEventListener("efm:close-support-widget", closeSupportWidget);
+  }, []);
+
+  useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") setOpen(false);
@@ -84,11 +90,18 @@ export function SupportHubWidget() {
 
   const isListingDetail = pathname?.startsWith("/listings/");
 
+  const toggleSupportWidget = () => {
+    const nextOpen = !open;
+    if (nextOpen) {
+      window.dispatchEvent(new Event("efm:close-mobile-menu"));
+    }
+    setOpen(nextOpen);
+  };
 
   return (
     <div
       ref={rootRef}
-      className={`fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] md:bottom-5 right-3 sm:right-4 z-40 ${
+      className={`fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] md:bottom-5 right-3 sm:right-4 z-[60] ${
         isListingDetail ? "hidden lg:block" : ""
       } ${cookieSettled ? "" : "max-md:hidden"}`}
     >
@@ -202,7 +215,7 @@ export function SupportHubWidget() {
 
       <button
         type="button"
-        onClick={() => setOpen((prev) => !prev)}
+        onClick={toggleSupportWidget}
         aria-label={open ? "Close Services and Help Desk" : "Open Services and Help Desk"}
         className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-full bg-sx-contrast hover:bg-sx-contrast-hover text-sx-contrast-fg text-xs font-bold shadow-lg border border-sx-border transition-colors"
       >

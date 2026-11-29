@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/Button";
@@ -21,7 +21,6 @@ import {
   Star,
   CheckCircle2,
   Sparkles,
-  TrendingUp,
   Repeat2,
 } from "lucide-react";
 
@@ -66,33 +65,6 @@ const PHOTO_SLOT_LABELS = [
   },
 ];
 
-function estimateKenyanSquadRange(opts: {
-  ovr: number;
-  epics: number;
-  coins: number;
-}): { low: number; mid: number; high: number } | null {
-  const { ovr, epics, coins } = opts;
-  if (!ovr || ovr < 2000) return null;
-
-  let base = 900;
-  if (ovr >= 3250) base = 6500;
-  else if (ovr >= 3220) base = 4800;
-  else if (ovr >= 3190) base = 3600;
-  else if (ovr >= 3150) base = 2600;
-  else if (ovr >= 3100) base = 1800;
-  else if (ovr >= 3050) base = 1300;
-
-  const epicValue = Math.min(epics, 35) * 320;
-  const coinValue = Math.floor(Math.min(coins, 25000) * 0.65);
-
-  const midRaw = base + epicValue + coinValue;
-  const mid = Math.round(midRaw / 100) * 100;
-  const low = Math.max(500, Math.round((mid * 0.82) / 100) * 100);
-  const high = Math.round((mid * 1.2) / 100) * 100;
-
-  return { low, mid, high };
-}
-
 export default function CreateListingPage() {
   const router = useRouter();
   const { isAuthenticated, loading: authLoading, displayName } = useAuth();
@@ -100,6 +72,7 @@ export default function CreateListingPage() {
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [submissionResult, setSubmissionResult] = useState<{ id: string; notificationCreated: boolean } | null>(null);
 
   const [title, setTitle] = useState("");
   const [price, setPrice] = useState("");
@@ -145,16 +118,6 @@ export default function CreateListingPage() {
   const numericPrice = Number(price) || 0;
   const platformFee = numericPrice >= 100 ? calculateEscrowCommission(numericPrice) : 0;
   const sellerNet = Math.max(0, numericPrice - platformFee);
-
-  const valuationHint = useMemo(
-    () =>
-      estimateKenyanSquadRange({
-        ovr: Number(overallStrength) || 0,
-        epics: Number(epicCount) || 0,
-        coins: Number(coinBalance) || 0,
-      }),
-    [overallStrength, epicCount, coinBalance]
-  );
 
   const buildSuggestedHeadline = () => {
     const ovr = Number(overallStrength) || 3150;
@@ -352,7 +315,7 @@ export default function CreateListingPage() {
           linked_email_status: "transferable_full_access",
           allows_swap: allowsSwap,
           swap_preferences: allowsSwap ? swapPreferences.trim() || null : null,
-          status: "published",
+          status: "pending_review",
           image_urls: images.map((img) => img.url),
         }),
       });
@@ -360,6 +323,15 @@ export default function CreateListingPage() {
       const data = await res.json();
       if (!res.ok) {
         throw new Error(data.error || "Failed to publish listing");
+      }
+
+      if (data.listing?.id && data.listing.status === "pending_review") {
+        setSubmissionResult({
+          id: data.listing.id,
+          notificationCreated: data.reviewNotificationCreated === true,
+        });
+        router.refresh();
+        return;
       }
 
       if (data.listing?.id) {
@@ -409,6 +381,46 @@ export default function CreateListingPage() {
             Create Free Account
           </Link>
         </div>
+      </div>
+    );
+  }
+
+  if (submissionResult) {
+    return (
+      <div className="max-w-2xl mx-auto px-4 sm:px-6 py-10 sm:py-14 w-full">
+        <section className="rounded-3xl border border-sx-green-border bg-sx-subtle p-6 sm:p-8 space-y-5">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-sx-green-border bg-sx-green-tint text-sx-green-text">
+            <CheckCircle2 className="h-7 w-7" />
+          </div>
+          <div className="text-center space-y-2">
+            <p className="text-xs font-bold uppercase tracking-wider text-sx-green-text">Submission received</p>
+            <h1 className="text-2xl sm:text-3xl font-extrabold text-sx-ink font-display">Your squad is under review</h1>
+            <p className="text-sm leading-relaxed text-sx-muted">
+              Your listing is not visible in Browse yet. An admin will review it. We&apos;ll add a notification to your inbox when it is approved and published, or if changes are needed.
+            </p>
+          </div>
+
+          <div className="rounded-2xl border border-sx-border bg-sx-canvas p-4 text-sm leading-relaxed text-sx-ink-soft">
+            {submissionResult.notificationCreated ? (
+              <p>Your review update will appear in the Notifications Center. Browser pop-ups also work if you enabled them and the site is open in your browser.</p>
+            ) : (
+              <p>Your listing is queued. We couldn&apos;t save the initial inbox notice this time, so check your Seller Hub for its review status.</p>
+            )}
+            <p className="mt-2 text-xs text-sx-muted">Listing reference: <span className="font-mono">{submissionResult.id}</span></p>
+          </div>
+
+          <div className="flex flex-col sm:flex-row justify-center gap-3">
+            <Link href="/notifications" className="inline-flex min-h-11 items-center justify-center rounded-xl bg-sx-green px-5 text-sm font-bold text-white hover:bg-sx-green-hover">
+              Open Notifications
+            </Link>
+            <Link href="/dashboard/seller" className="inline-flex min-h-11 items-center justify-center rounded-xl border border-sx-border-strong bg-sx-canvas px-5 text-sm font-bold text-sx-ink hover:bg-sx-stone">
+              Go to Seller Hub
+            </Link>
+            <Link href={`/seller/edit-listing/${submissionResult.id}`} className="inline-flex min-h-11 items-center justify-center rounded-xl border border-sx-border bg-sx-canvas px-5 text-sm font-semibold text-sx-ink-soft hover:text-sx-ink">
+              Edit Listing
+            </Link>
+          </div>
+        </section>
       </div>
     );
   }
@@ -615,7 +627,7 @@ export default function CreateListingPage() {
           )}
         </section>
 
-        {/* Step 2: Squad Specs First (Powers Smart Title + KES Valuation) */}
+        {/* Step 2: Squad Specs First (also builds the optional title suggestion) */}
         <section className="rounded-xl bg-sx-subtle border border-sx-border p-5 sm:p-6 space-y-5">
           <div>
             <h2 className="text-base font-bold text-sx-ink font-display">
@@ -780,41 +792,14 @@ export default function CreateListingPage() {
           </div>
         </section>
 
-        {/* Step 3: Pricing + Live KES Valuation Hint + Swap Option */}
+        {/* Step 3: Seller-set pricing + Swap Option */}
         <section className="rounded-xl bg-sx-subtle border border-sx-border p-5 sm:p-6 space-y-4">
           <h2 className="text-base font-bold text-sx-ink font-display">
             3. Ask Price, Swap Option &amp; M-Pesa Payout
           </h2>
-
-          {/* Live Kenyan KES Market Valuation Hint */}
-          {valuationHint && (
-            <div className="p-3.5 rounded-xl bg-sx-canvas border border-sx-green-border flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="space-y-0.5">
-                <div className="flex items-center gap-1.5 text-xs font-bold text-sx-green-text">
-                  <TrendingUp className="w-3.5 h-3.5" />
-                  <span>
-                    Estimated Kenyan Market Value: KES {valuationHint.low.toLocaleString()} – KES{" "}
-                    {valuationHint.high.toLocaleString()}
-                  </span>
-                </div>
-                <p className="text-[11px] text-sx-muted">
-                  Based on {overallStrength} OVR
-                  {Number(epicCount) > 0 ? `, ${epicCount} Epic/Big Time cards` : ""}
-                  {Number(coinBalance) > 0
-                    ? `, & ${Number(coinBalance).toLocaleString()} Coins`
-                    : ""}
-                  . Squads priced near midpoint sell fastest.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPrice(String(valuationHint.mid))}
-                className="px-3 py-1.5 rounded-lg bg-sx-green-tint border border-sx-green-border text-sx-green-text text-xs font-bold shrink-0 hover:opacity-90 transition-opacity cursor-pointer"
-              >
-                Use KES {valuationHint.mid.toLocaleString()}
-              </button>
-            </div>
-          )}
+          <p className="text-xs text-sx-muted leading-relaxed">
+            Set your own asking price. We do not calculate or recommend a market price; you can review current listings for comparison. Your final payout estimate below reflects the platform fee only.
+          </p>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
             <Input

@@ -29,7 +29,6 @@ import {
   formatCurrency,
   formatSmartListingTitle,
   getKonamiIdStatusInfo,
-  getListingPriceContext,
   getPlatformLabel,
   getPlaystyleLabel,
 } from "@/lib/utils";
@@ -72,7 +71,6 @@ export default function CompareSquadsPage() {
       return {
         lowestPrice: null as number | null,
         highestOvr: null as number | null,
-        bestKesPerOvr: null as number | null,
         mostStackedCards: null as number | null,
         mostCoins: null as number | null,
         bestDiv: null as number | null,
@@ -81,9 +79,6 @@ export default function CompareSquadsPage() {
 
     const prices = items.map((i) => i.price).filter((p) => p > 0);
     const ovrs = items.map((i) => i.overall_team_strength);
-    const ratios = items.map((i) =>
-      i.overall_team_strength > 0 ? i.price / i.overall_team_strength : Infinity
-    );
     const cards = items.map(
       (i) => i.epic_players_count + i.big_time_players_count
     );
@@ -93,7 +88,6 @@ export default function CompareSquadsPage() {
     return {
       lowestPrice: prices.length ? Math.min(...prices) : null,
       highestOvr: Math.max(...ovrs),
-      bestKesPerOvr: Math.min(...ratios),
       mostStackedCards: Math.max(...cards) > 0 ? Math.max(...cards) : null,
       mostCoins: Math.max(...coins) > 0 ? Math.max(...coins) : null,
       bestDiv: Math.min(...divs),
@@ -113,7 +107,7 @@ export default function CompareSquadsPage() {
             Compare Squads ({items.length}/{MAX_COMPARE_SQUADS})
           </h1>
           <p className="text-xs sm:text-sm text-sx-muted">
-            Green highlights mark the category leader across price, Collective OVR, Epic stack, Coins, and Division rank.
+            Prices are set by sellers. Green highlights show the lowest asking price among your selected listings and the leaders in the other displayed stats; they are not a fair-value recommendation.
           </p>
         </div>
 
@@ -143,7 +137,6 @@ export default function CompareSquadsPage() {
                   Squad Spec
                 </th>
                 {items.map((sq) => {
-                  const ctx = getListingPriceContext(sq);
                   return (
                     <th key={sq.id} className="p-4 align-top min-w-[210px] border-l border-sx-border">
                       <div className="space-y-3">
@@ -182,11 +175,6 @@ export default function CompareSquadsPage() {
                             <span className="text-base font-extrabold font-mono text-sx-ink">
                               {formatCurrency(sq.price, sq.currency)}
                             </span>
-                            {ctx.tier === "great_deal" && (
-                              <span className="px-1.5 py-0.5 rounded bg-sx-green-tint border border-sx-green-border text-[10px] font-bold text-sx-green-text">
-                                Great Value
-                              </span>
-                            )}
                           </div>
                         </div>
                       </div>
@@ -200,7 +188,7 @@ export default function CompareSquadsPage() {
               {/* Purchase Price */}
               <tr>
                 <td className="p-3.5 font-semibold text-sx-muted bg-sx-subtle/60">
-                  Lowest Ask (KES)
+                  Seller Ask (KES)
                 </td>
                 {items.map((sq) => {
                   const win = winners.lowestPrice !== null && sq.price === winners.lowestPrice;
@@ -240,30 +228,6 @@ export default function CompareSquadsPage() {
                         <span>{sq.overall_team_strength} OVR</span>
                         {win && <Trophy className="w-3.5 h-3.5 shrink-0" />}
                       </div>
-                    </td>
-                  );
-                })}
-              </tr>
-
-              {/* Market Value Benchmark */}
-              <tr>
-                <td className="p-3.5 font-semibold text-sx-muted bg-sx-subtle/60">
-                  Market Benchmark
-                </td>
-                {items.map((sq) => {
-                  const ctx = getListingPriceContext(sq);
-                  return (
-                    <td key={sq.id} className="p-3.5 border-l border-sx-border">
-                      <span
-                        className={`font-bold block ${
-                          ctx.tier === "great_deal"
-                            ? "text-sx-green-text"
-                            : "text-sx-ink"
-                        }`}
-                      >
-                        {ctx.label}
-                      </span>
-                      <span className="text-[11px] text-sx-muted">{ctx.detail}</span>
                     </td>
                   );
                 })}

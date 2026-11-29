@@ -46,6 +46,7 @@ function RegisterForm() {
   const searchParams = useSearchParams();
   const redirect = getSafeRedirectPath(searchParams.get("redirect"));
   const refParam = searchParams.get("ref");
+  const messageParam = searchParams.get("message");
 
   const [fullName, setFullName] = useState("");
   const [username, setUsername] = useState("");
@@ -53,9 +54,18 @@ function RegisterForm() {
   const [phoneNumber, setPhoneNumber] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [termsAccepted, setTermsAccepted] = useState(true);
+  const [termsAccepted, setTermsAccepted] = useState(false);
+  const [ageConfirmed, setAgeConfirmed] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(
+    messageParam === "google-account-not-found"
+      ? "No eFootballMarket profile is set up for that Google account yet. Please use Sign up with Google to finish creating your account."
+      : messageParam === "google-profile-check-failed"
+      ? "We couldn’t verify your eFootballMarket profile. Please try signing up with Google again in a moment."
+      : messageParam === "google-profile-setup-failed"
+      ? "Google verified your account, but profile setup did not finish. Please try Sign up with Google again to complete registration."
+      : ""
+  );
   const [emailConfirmationSent, setEmailConfirmationSent] = useState(false);
 
   const [code, setCode] = useState("");
@@ -101,15 +111,27 @@ function RegisterForm() {
   }) => {
     try {
       sessionStorage.removeItem("efm_pending_signup");
-      await fetch("/api/auth/sync-profile", {
+    } catch {
+      // Storage is optional; keep profile sync going.
+    }
+
+    let needsProfileCompletion = false;
+    try {
+      const response = await fetch("/api/auth/sync-profile", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload || {}),
-      }).catch(() => {});
+      });
+      const result = await response.json().catch(() => ({}));
+      needsProfileCompletion =
+        response.ok && result.success === true && result.needsProfileCompletion === true;
     } catch {
-      // Non-blocking
+      // Keep the new session usable if profile sync is temporarily unavailable.
     }
-    window.location.assign(redirect);
+
+    window.location.assign(
+      needsProfileCompletion ? "/profile?profile_setup=required" : redirect
+    );
   };
 
   const handleRegister = async (e: React.FormEvent) => {
@@ -128,6 +150,12 @@ function RegisterForm() {
 
     if (!termsAccepted) {
       setError("Please accept the Terms of Service and Escrow Rules.");
+      setLoading(false);
+      return;
+    }
+
+    if (!ageConfirmed) {
+      setError("You must confirm that you are 18 or older to create an account.");
       setLoading(false);
       return;
     }
@@ -167,6 +195,8 @@ function RegisterForm() {
             last_name: lastName,
             username: cleanUsername,
             phone_number: internationalPhone,
+            terms_accepted_at: new Date().toISOString(),
+            age_confirmed_at: new Date().toISOString(),
           },
         },
       });
@@ -275,7 +305,22 @@ function RegisterForm() {
       }
 
       if (!data?.session && password) {
-        await supabase.auth.signInWithPassword({ email: normalizedEmail, password });
+        const { error: passwordSignInError } = await supabase.auth.signInWithPassword({
+          email: normalizedEmail,
+          password,
+        });
+        if (passwordSignInError) {
+          throw new Error(
+            "Your email was verified, but automatic sign-in failed. Please return to Sign In and use your password."
+          );
+        }
+      }
+
+      const { data: verifiedUser } = await supabase.auth.getUser();
+      if (!verifiedUser.user) {
+        throw new Error(
+          "Your email was verified, but no sign-in session was created. Please use Sign In to continue."
+        );
       }
 
       const nameParts = fullName.trim().split(/\s+/);
@@ -457,7 +502,17 @@ function RegisterForm() {
       )}
 
       {/* 1-Tap Google Registration */}
-      <GoogleSignInButton redirect={redirect} label="Sign up with Google" />
+      <GoogleSignInButton
+        redirect={redirect}
+        label="Sign up with Google"
+        intent="signup"
+        disabled={!termsAccepted || !ageConfirmed}
+      />
+      {(!termsAccepted || !ageConfirmed) && (
+        <p className="text-center text-[11px] text-sx-muted">
+          Accept the Terms and confirm you are 18 or older below to continue with Google.
+        </p>
+      )}
 
       <div className="relative flex items-center justify-center">
         <div className="border-t border-sx-border w-full" />
@@ -574,6 +629,18 @@ function RegisterForm() {
               Escrow Rules
             </Link>
             .
+          </span>
+        </label>
+
+        <label className="flex items-start gap-2.5 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={ageConfirmed}
+            onChange={(e) => setAgeConfirmed(e.target.checked)}
+            className="mt-0.5 w-4 h-4 shrink-0 rounded bg-sx-canvas border-sx-border-strong text-sx-green focus:ring-sx-green"
+          />
+          <span className="text-xs text-sx-muted leading-relaxed">
+            I confirm that I am 18 years of age or older.
           </span>
         </label>
 

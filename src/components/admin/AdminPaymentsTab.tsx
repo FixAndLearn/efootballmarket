@@ -130,6 +130,7 @@ export function AdminPaymentsTab({
                     <Link
                       href={`/orders/${order.id}`}
                       target="_blank"
+                      rel="noopener noreferrer"
                       className="text-xs text-sx-green-text hover:underline inline-flex items-center gap-1"
                     >
                       <span>Order Room</span>

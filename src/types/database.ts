@@ -98,6 +98,8 @@ export interface Profile {
   bio: string | null;
   role?: UserRole;
   is_verified_seller: boolean;
+  is_efm_trust_verified?: boolean;
+  efm_trust_verified_at?: string | null;
   seller_tier?: 'new' | 'established' | 'trusted' | 'restricted';
   confirmed_recall_count?: number;
   recall_claims_count?: number;

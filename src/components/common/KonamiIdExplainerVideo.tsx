@@ -1,4 +1,6 @@
-import React from "react";
+"use client";
+
+import React, { useState } from "react";
 import { PlayCircle, ShieldCheck } from "lucide-react";
 
 interface KonamiIdExplainerVideoProps {
@@ -6,6 +8,8 @@ interface KonamiIdExplainerVideoProps {
 }
 
 export function KonamiIdExplainerVideo({ compact = false }: KonamiIdExplainerVideoProps) {
+  const [videoUnavailable, setVideoUnavailable] = useState(false);
+
   return (
     <div className="rounded-xl border border-sx-border bg-sx-stone overflow-hidden">
       <div className="px-4 sm:px-5 py-3.5 border-b border-sx-border bg-sx-canvas flex flex-wrap items-center justify-between gap-2">
@@ -22,16 +26,31 @@ export function KonamiIdExplainerVideo({ compact = false }: KonamiIdExplainerVid
       </div>
 
       <div className="bg-[#090d13] aspect-video w-full">
-        <video
-          controls
-          playsInline
-          preload="metadata"
-          poster="/videos/konami-id-escrow-poster.jpg"
-          className="w-full h-full object-contain"
-        >
-          <source src="/videos/konami-id-escrow-guide.mp4" type="video/mp4" />
-          Your browser does not support HTML5 video playback.
-        </video>
+        {videoUnavailable ? (
+          <div
+            role="status"
+            className="flex h-full w-full flex-col items-center justify-center gap-3 bg-cover bg-center px-6 text-center text-white"
+            style={{ backgroundImage: "linear-gradient(rgba(9,13,19,.78), rgba(9,13,19,.9)), url('/videos/konami-id-escrow-poster.jpg')" }}
+          >
+            <PlayCircle className="h-10 w-10 text-emerald-300" />
+            <p className="max-w-lg text-sm font-semibold">
+              The video is temporarily unavailable. The written escrow guide is still available, and the video can be restored when its media file is added.
+            </p>
+          </div>
+        ) : (
+          <video
+            controls
+            playsInline
+            preload="metadata"
+            poster="/videos/konami-id-escrow-poster.jpg"
+            className="w-full h-full object-contain"
+            onError={() => setVideoUnavailable(true)}
+            onLoadedData={() => setVideoUnavailable(false)}
+          >
+            <source src="/videos/konami-id-escrow-guide.mp4" type="video/mp4" />
+            Your browser does not support HTML5 video playback.
+          </video>
+        )}
       </div>
 
       {!compact && (

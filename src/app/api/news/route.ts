@@ -21,7 +21,7 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const category = searchParams.get("category") || undefined;
 
-    const supabase = createServerSupabaseClient();
+    const supabase = await createServerSupabaseClient();
     const adminSupabase = createAdminClient();
     const primaryClient = hasServiceRoleKey() ? adminSupabase : supabase;
 
@@ -34,37 +34,9 @@ export async function GET(req: NextRequest) {
   }
 }
 
-async function verifyNewsAdmin(
-  primaryClient: ReturnType<typeof createAdminClient> | ReturnType<typeof createServerSupabaseClient>,
-  user: { id: string; email?: string | null }
-): Promise<boolean> {
-  const [{ data: profile }, { data: userRole }] = await Promise.all([
-    primaryClient
-      .from("profiles")
-      .select("role, is_suspended")
-      .eq("id", user.id)
-      .maybeSingle(),
-    primaryClient
-      .from("user_roles")
-      .select("role_id")
-      .eq("user_id", user.id)
-      .in("role_id", ["admin", "super_admin"])
-      .limit(1),
-  ]);
-
-  if (profile?.is_suspended) {
-    return false;
-  }
-
-  return Boolean(
-    (userRole && userRole.length > 0) ||
-      isUserAdmin(user.email, profile?.role, profile?.is_suspended)
-  );
-}
-
 export async function POST(req: NextRequest) {
   try {
-    const supabase = createServerSupabaseClient();
+    const supabase = await createServerSupabaseClient();
     const {
       data: { user },
     } = await supabase.auth.getUser();
@@ -76,7 +48,27 @@ export async function POST(req: NextRequest) {
     const adminSupabase = createAdminClient();
     const primaryClient = hasServiceRoleKey() ? adminSupabase : supabase;
 
-    const isAdmin = await verifyNewsAdmin(primaryClient, user);
+    // Check admin privilege via user_roles or super admin email
+    const { data: userRole } = await primaryClient
+      .from("user_roles")
+      .select("role_id")
+      .eq("user_id", user.id)
+      .in("role_id", ["admin", "super_admin"])
+      .limit(1);
+
+    const { data: callerProfile, error: callerProfileError } = await primaryClient
+      .from("profiles")
+      .select("role, is_suspended")
+      .eq("id", user.id)
+      .maybeSingle();
+
+    const isAdmin = Boolean(
+      !callerProfileError &&
+        callerProfile &&
+        !callerProfile.is_suspended &&
+        ((userRole && userRole.length > 0) ||
+          isUserAdmin(user.email, callerProfile.role, callerProfile.is_suspended))
+    );
     if (!isAdmin) {
       return NextResponse.json(
         { error: "Forbidden: Super Administrator or Admin privileges required." },
@@ -120,7 +112,7 @@ const updateNewsSchema = z.object({
 
 export async function PATCH(req: NextRequest) {
   try {
-    const supabase = createServerSupabaseClient();
+    const supabase = await createServerSupabaseClient();
     const {
       data: { user },
     } = await supabase.auth.getUser();
@@ -132,7 +124,26 @@ export async function PATCH(req: NextRequest) {
     const adminSupabase = createAdminClient();
     const primaryClient = hasServiceRoleKey() ? adminSupabase : supabase;
 
-    const isAdmin = await verifyNewsAdmin(primaryClient, user);
+    const { data: userRole } = await primaryClient
+      .from("user_roles")
+      .select("role_id")
+      .eq("user_id", user.id)
+      .in("role_id", ["admin", "super_admin"])
+      .limit(1);
+
+    const { data: callerProfile, error: callerProfileError } = await primaryClient
+      .from("profiles")
+      .select("role, is_suspended")
+      .eq("id", user.id)
+      .maybeSingle();
+
+    const isAdmin = Boolean(
+      !callerProfileError &&
+        callerProfile &&
+        !callerProfile.is_suspended &&
+        ((userRole && userRole.length > 0) ||
+          isUserAdmin(user.email, callerProfile.role, callerProfile.is_suspended))
+    );
     if (!isAdmin) {
       return NextResponse.json(
         { error: "Forbidden: Administrator privileges required." },
@@ -165,7 +176,7 @@ export async function PATCH(req: NextRequest) {
 
 export async function DELETE(req: NextRequest) {
   try {
-    const supabase = createServerSupabaseClient();
+    const supabase = await createServerSupabaseClient();
     const {
       data: { user },
     } = await supabase.auth.getUser();
@@ -184,7 +195,26 @@ export async function DELETE(req: NextRequest) {
     const adminSupabase = createAdminClient();
     const primaryClient = hasServiceRoleKey() ? adminSupabase : supabase;
 
-    const isAdmin = await verifyNewsAdmin(primaryClient, user);
+    const { data: userRole } = await primaryClient
+      .from("user_roles")
+      .select("role_id")
+      .eq("user_id", user.id)
+      .in("role_id", ["admin", "super_admin"])
+      .limit(1);
+
+    const { data: callerProfile, error: callerProfileError } = await primaryClient
+      .from("profiles")
+      .select("role, is_suspended")
+      .eq("id", user.id)
+      .maybeSingle();
+
+    const isAdmin = Boolean(
+      !callerProfileError &&
+        callerProfile &&
+        !callerProfile.is_suspended &&
+        ((userRole && userRole.length > 0) ||
+          isUserAdmin(user.email, callerProfile.role, callerProfile.is_suspended))
+    );
     if (!isAdmin) {
       return NextResponse.json(
         { error: "Forbidden: Only administrators can delete news bulletins." },

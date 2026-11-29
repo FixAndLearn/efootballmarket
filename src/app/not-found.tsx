@@ -14,7 +14,7 @@ export default function NotFound() {
           Page or Squad Not Found
         </h1>
         <p className="text-sm text-sx-muted leading-relaxed">
-          The listing, order, or URL you requested does not exist or has already been sold and settled under escrow.
+          This link may be mistyped, unavailable, or point to a listing that has been removed. You can search the live catalogue below.
         </p>
       </div>
 
@@ -40,6 +40,11 @@ export default function NotFound() {
       </div>
 
       <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+        <Link href="/dashboard/buyer">
+          <Button variant="outline" size="md">
+            My Orders
+          </Button>
+        </Link>
         <Link href="/browse">
           <Button variant="primary" size="md">
             Browse Squads

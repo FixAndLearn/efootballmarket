@@ -11,7 +11,7 @@ import {
   X,
 } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 
 export function ListingFilters() {
   const router = useRouter();
@@ -30,11 +30,47 @@ export function ListingFilters() {
   const [maxPrice, setMaxPrice] = useState(searchParams.get("maxPrice") || "");
   const [sortBy, setSortBy] = useState(searchParams.get("sortBy") || "newest");
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
+  const mobileFilterTriggerRef = useRef<HTMLButtonElement>(null);
+  const mobileFilterCloseRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
-    document.body.style.overflow = isMobileDrawerOpen ? "hidden" : "";
+    if (!isMobileDrawerOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    const triggerElement = mobileFilterTriggerRef.current;
+    document.body.style.overflow = "hidden";
+    const focusTimer = window.setTimeout(() => mobileFilterCloseRef.current?.focus(), 0);
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setIsMobileDrawerOpen(false);
+        triggerElement?.focus();
+        return;
+      }
+      if (event.key !== "Tab") return;
+
+      const dialog = document.getElementById("mobile-squad-filter-dialog");
+      const focusable = dialog?.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      );
+      if (!focusable?.length) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
     return () => {
-      document.body.style.overflow = "";
+      window.clearTimeout(focusTimer);
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", handleKeyDown);
+      triggerElement?.focus();
     };
   }, [isMobileDrawerOpen]);
 
@@ -52,6 +88,11 @@ export function ListingFilters() {
     setSortBy(searchParams.get("sortBy") || "newest");
   }, [searchParams]);
 
+  const hasMinPrice = minPrice.trim() !== "" && Number.isFinite(Number(minPrice));
+  const hasMaxPrice = maxPrice.trim() !== "" && Number.isFinite(Number(maxPrice));
+  const isPriceRangeInvalid =
+    hasMinPrice && hasMaxPrice && Number(minPrice) > Number(maxPrice);
+
   const activeFiltersCount = [
     search.trim() ? 1 : 0,
     platform && platform !== "all" ? 1 : 0,
@@ -66,6 +107,20 @@ export function ListingFilters() {
   ].reduce((a, b) => a + b, 0);
 
   const applyFilters = (customOverrides: Record<string, string> = {}) => {
+    const candidateMinPrice =
+      customOverrides.minPrice !== undefined ? customOverrides.minPrice : minPrice;
+    const candidateMaxPrice =
+      customOverrides.maxPrice !== undefined ? customOverrides.maxPrice : maxPrice;
+    if (
+      candidateMinPrice.trim() &&
+      candidateMaxPrice.trim() &&
+      Number.isFinite(Number(candidateMinPrice)) &&
+      Number.isFinite(Number(candidateMaxPrice)) &&
+      Number(candidateMinPrice) > Number(candidateMaxPrice)
+    ) {
+      return;
+    }
+
     const params = new URLSearchParams();
 
     const finalSearch =
@@ -172,6 +227,7 @@ export function ListingFilters() {
           <Search className="w-3.5 h-3.5 text-sx-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
+            aria-label="Search squads by notable player or manager"
             placeholder="e.g. Gullit, Vieira, Xabi Alonso..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
@@ -186,6 +242,7 @@ export function ListingFilters() {
               <button
                 key={player}
                 type="button"
+                aria-pressed={isSelected}
                 onClick={() => {
                   const next = isSelected ? "" : player;
                   setSearch(next);
@@ -210,6 +267,7 @@ export function ListingFilters() {
           Platform
         </label>
         <select
+          aria-label="Filter by platform"
           value={platform}
           onChange={(e) => {
             const val = e.target.value;
@@ -237,6 +295,9 @@ export function ListingFilters() {
           <input
             type="number"
             inputMode="numeric"
+            aria-label="Minimum price in KES"
+            min={0}
+            step={1}
             placeholder="Min KES"
             value={minPrice}
             onChange={(e) => setMinPrice(e.target.value)}
@@ -246,6 +307,9 @@ export function ListingFilters() {
           <input
             type="number"
             inputMode="numeric"
+            aria-label="Maximum price in KES"
+            min={0}
+            step={1}
             placeholder="Max KES"
             value={maxPrice}
             onChange={(e) => setMaxPrice(e.target.value)}
@@ -253,11 +317,17 @@ export function ListingFilters() {
             className="w-full min-h-[40px] bg-sx-canvas border border-sx-border rounded-lg px-2.5 py-2 text-xs text-sx-ink placeholder:text-sx-muted focus:outline-none focus:border-sx-green font-mono"
           />
         </div>
+        {isPriceRangeInvalid && (
+          <p role="alert" className="text-[11px] font-medium text-sx-red-text">
+            Minimum price must be less than or equal to maximum price.
+          </p>
+        )}
         <div className="grid grid-cols-3 gap-1.5">
           {priceCapPresets.map((p) => (
             <button
               key={p.val}
               type="button"
+              aria-pressed={maxPrice === p.val}
               onClick={() => {
                 const next = maxPrice === p.val ? "" : p.val;
                 setMaxPrice(next);
@@ -285,6 +355,7 @@ export function ListingFilters() {
             <button
               key={ovr}
               type="button"
+              aria-pressed={minStrength === ovr}
               onClick={() => {
                 const next = minStrength === ovr ? "" : ovr;
                 setMinStrength(next);
@@ -308,6 +379,7 @@ export function ListingFilters() {
           Minimum eFootball Coins
         </label>
         <select
+          aria-label="Filter by minimum coin balance"
           value={minCoins}
           onChange={(e) => {
             const val = e.target.value;
@@ -335,6 +407,7 @@ export function ListingFilters() {
               <button
                 key={ep}
                 type="button"
+                aria-pressed={minEpics === ep}
                 onClick={() => {
                   const next = minEpics === ep ? "" : ep;
                   setMinEpics(next);
@@ -357,6 +430,7 @@ export function ListingFilters() {
             Playstyle
           </label>
           <select
+            aria-label="Filter by playstyle"
             value={playstyle}
             onChange={(e) => {
               const val = e.target.value;
@@ -380,6 +454,7 @@ export function ListingFilters() {
           </label>
           <input
             type="text"
+            aria-label="Filter by manager name"
             placeholder="e.g. Xabi Alonso, Deschamps..."
             value={manager}
             onChange={(e) => setManager(e.target.value)}
@@ -423,6 +498,7 @@ export function ListingFilters() {
             <Search className="w-4 h-4 text-sx-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="search"
+              aria-label="Search squads by player, OVR, or manager"
               placeholder="Search player, OVR, manager..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
@@ -444,8 +520,12 @@ export function ListingFilters() {
           </form>
 
           <button
+            ref={mobileFilterTriggerRef}
             type="button"
             onClick={() => setIsMobileDrawerOpen(true)}
+            aria-haspopup="dialog"
+            aria-expanded={isMobileDrawerOpen}
+            aria-controls="mobile-squad-filter-dialog"
             className={`h-11 px-3.5 rounded-xl border flex items-center gap-1.5 text-xs font-bold shrink-0 cursor-pointer ${
               activeFiltersCount > 0
                 ? "bg-sx-green border-sx-green text-white"
@@ -494,6 +574,7 @@ export function ListingFilters() {
               <button
                 key={`${chip.key}-${chip.val}`}
                 type="button"
+                aria-pressed={active}
                 onClick={() => toggleQuickFilter(chip.key, chip.val)}
                 className={`h-8 px-3 rounded-full text-[11px] font-semibold shrink-0 border transition-colors cursor-pointer ${
                   active
@@ -506,6 +587,11 @@ export function ListingFilters() {
             );
           })}
         </div>
+        {isPriceRangeInvalid && (
+          <p role="alert" className="text-[11px] font-medium text-sx-red-text px-1">
+            Open Filters to correct the price range before applying.
+          </p>
+        )}
       </div>
 
       {/* Desktop Left Rail */}
@@ -541,6 +627,7 @@ export function ListingFilters() {
           size="md"
           className="w-full"
           isLoading={isPending}
+          disabled={isPriceRangeInvalid}
           onClick={() => applyFilters()}
         >
           Apply Filters
@@ -550,9 +637,10 @@ export function ListingFilters() {
       {/* Mobile Filter Drawer */}
       {isMobileDrawerOpen && (
         <div
+          id="mobile-squad-filter-dialog"
           role="dialog"
           aria-modal="true"
-          aria-label="Filter and compare squads"
+          aria-labelledby="mobile-squad-filter-title"
           onClick={() => setIsMobileDrawerOpen(false)}
           className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center bg-black/55 backdrop-blur-sm"
         >
@@ -561,8 +649,9 @@ export function ListingFilters() {
             className="w-full max-w-lg bg-sx-canvas border-t sm:border border-sx-border rounded-t-2xl sm:rounded-xl overflow-hidden flex flex-col max-h-[85vh]"
           >
             <div className="p-4 border-b border-sx-border flex items-center justify-between">
-              <h3 className="text-sm font-bold text-sx-ink">Filter &amp; Compare Squads</h3>
+              <h3 id="mobile-squad-filter-title" className="text-sm font-bold text-sx-ink">Filter &amp; Compare Squads</h3>
               <button
+                ref={mobileFilterCloseRef}
                 type="button"
                 onClick={() => setIsMobileDrawerOpen(false)}
                 className="p-2 rounded-md text-sx-muted hover:text-sx-ink"
@@ -582,6 +671,7 @@ export function ListingFilters() {
                 variant="primary"
                 size="md"
                 isLoading={isPending}
+                disabled={isPriceRangeInvalid}
                 onClick={() => applyFilters()}
                 className="flex-1"
               >

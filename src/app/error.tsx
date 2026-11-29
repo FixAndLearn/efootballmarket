@@ -25,7 +25,7 @@ export default function ErrorPage({
         Something Went Wrong
       </h1>
       <p className="text-sm text-sx-muted mb-6 leading-relaxed">
-        We encountered a temporary error loading this page. Your account and any active escrow funds remain safe.
+        A temporary problem stopped this page from loading. If you were already checking out, review your order status before trying another payment.
       </p>
       <div className="flex flex-wrap items-center justify-center gap-3 mb-6">
         <Button variant="primary" size="md" onClick={() => reset()}>
@@ -44,9 +44,19 @@ export default function ErrorPage({
         </Link>
       </div>
 
-      <div className="p-3.5 rounded-xl bg-sx-stone border border-sx-border flex items-center justify-center gap-2 text-xs text-sx-muted">
-        <ShieldCheck className="w-4 h-4 text-sx-green-text" />
-        <span>Need urgent escrow assistance? Reach WhatsApp Support</span>
+      <div className="p-3.5 rounded-xl bg-sx-stone border border-sx-border flex flex-col sm:flex-row items-center justify-center gap-3 text-xs text-sx-muted">
+        <span className="inline-flex items-center gap-2">
+          <ShieldCheck className="w-4 h-4 text-sx-green-text" />
+          <span>Need help with an existing order?</span>
+        </span>
+        <a
+          href="https://wa.me/254105472373"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="font-bold text-sx-green-text underline underline-offset-2"
+        >
+          Contact WhatsApp Support
+        </a>
       </div>
     </div>
   );

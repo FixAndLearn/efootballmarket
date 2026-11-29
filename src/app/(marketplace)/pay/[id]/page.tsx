@@ -15,19 +15,20 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const isUuid = (v?: string) => Boolean(v && UUID_RE.test(v));
 
 interface DirectPayPageProps {
-  params: {
+  params: Promise<{
     id: string;
-  };
+  }>;
 }
 
 export async function generateMetadata({ params }: DirectPayPageProps): Promise<Metadata> {
-  if (!isUuid(params.id)) {
+  const { id } = await params;
+  if (!isUuid(id)) {
     notFound();
   }
 
-  const supabase = createServerSupabaseClient();
+  const supabase = await createServerSupabaseClient();
   const listingService = new ListingService(supabase);
-  const listing = await listingService.getListingById(params.id);
+  const listing = await listingService.getListingById(id);
 
   if (!listing) {
     // A checkout link for a listing that does not exist (or is no longer
@@ -45,11 +46,12 @@ export async function generateMetadata({ params }: DirectPayPageProps): Promise<
 }
 
 export default async function DirectPayPage({ params }: DirectPayPageProps) {
-  if (!isUuid(params.id)) {
+  const { id } = await params;
+  if (!isUuid(id)) {
     notFound();
   }
 
-  const supabase = createServerSupabaseClient();
+  const supabase = await createServerSupabaseClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
@@ -63,7 +65,7 @@ export default async function DirectPayPage({ params }: DirectPayPageProps) {
   }
 
   const listingService = new ListingService(supabase);
-  const listing = await listingService.getListingById(params.id);
+  const listing = await listingService.getListingById(id);
 
   if (!listing) {
     notFound();

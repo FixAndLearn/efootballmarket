@@ -11,7 +11,6 @@ import {
   formatCompactNumber,
   formatCurrency,
   formatSmartListingTitle,
-  getListingPriceContext,
   getShortPlatformLabel,
   getShortPlaystyleLabel,
 } from "@/lib/utils";
@@ -30,6 +29,8 @@ export interface ListingCardProps {
   listing: Listing;
   featured?: boolean;
   priority?: boolean;
+  initialFavorited?: boolean;
+  favoriteStatusLoading?: boolean;
 }
 
 function SquadPlaceholder({ ovr }: { ovr?: number }) {
@@ -81,7 +82,12 @@ function SquadPlaceholder({ ovr }: { ovr?: number }) {
   );
 }
 
-export function ListingCard({ listing, priority = false }: ListingCardProps) {
+export function ListingCard({
+  listing,
+  priority = false,
+  initialFavorited,
+  favoriteStatusLoading = false,
+}: ListingCardProps) {
   const galleryImages = useMemo(() => {
     const raw = Array.isArray(listing.images) ? [...listing.images] : [];
     return raw
@@ -108,7 +114,6 @@ export function ListingCard({ listing, priority = false }: ListingCardProps) {
   const playstyle = getShortPlaystyleLabel(listing.primary_playstyle);
   const displayTitle = formatSmartListingTitle(listing);
   const keyPlayers = (listing.key_players_list || []).filter(Boolean).slice(0, 3);
-  const priceContext = getListingPriceContext(listing);
 
   const canOptimize =
     Boolean(activeImage) &&
@@ -119,39 +124,34 @@ export function ListingCard({ listing, priority = false }: ListingCardProps) {
   return (
     <article className="group sx-card-lift relative w-full h-full flex flex-col rounded-2xl bg-sx-subtle border border-sx-border hover:border-sx-green-border overflow-hidden shadow-raised hover:shadow-floating">
       {/* 1. Squad Screenshot + Multi-Photo Scrubber */}
-      <Link
-        href={`/listings/${listing.id}`}
+      <div
         onMouseLeave={() => setImgIdx(0)}
         className="block relative aspect-[4/3] w-full bg-sx-stone overflow-hidden border-b border-sx-border"
       >
-        {activeImage ? (
-          <Image
-            src={activeImage}
-            alt={displayTitle}
-            fill
-            priority={priority}
-            loading={priority ? "eager" : "lazy"}
-            sizes="(max-width: 640px) 94vw, (max-width: 1024px) 46vw, 24vw"
-            unoptimized={!canOptimize}
-            className="object-cover object-top transition-transform duration-500 ease-premium group-hover:scale-[1.03]"
-          />
-        ) : (
-          <SquadPlaceholder ovr={listing.overall_team_strength} />
-        )}
+        <Link
+          href={`/listings/${listing.id}`}
+          aria-label={`Inspect ${displayTitle}`}
+          className="absolute inset-0 z-0 block"
+        >
+          {activeImage ? (
+            <Image
+              src={activeImage}
+              alt=""
+              fill
+              priority={priority}
+              loading={priority ? "eager" : "lazy"}
+              sizes="(max-width: 640px) 94vw, (max-width: 1024px) 46vw, 24vw"
+              unoptimized={!canOptimize}
+              className="object-cover object-top transition-transform duration-500 ease-premium group-hover:scale-[1.03]"
+            />
+          ) : (
+            <SquadPlaceholder ovr={listing.overall_team_strength} />
+          )}
+        </Link>
 
-        {/* Desktop Hover Scrub Zones when seller uploaded multiple screenshots */}
+        {/* Top progress segments; the visible photo-count button below cycles images. */}
         {galleryImages.length > 1 && isAvailable && (
           <>
-            <div className="hidden md:grid absolute inset-0 z-10" style={{ gridTemplateColumns: `repeat(${galleryImages.length}, minmax(0, 1fr))` }}>
-              {galleryImages.map((img, i) => (
-                <span
-                  key={img.id || i}
-                  onMouseEnter={() => setImgIdx(i)}
-                  className="h-full w-full"
-                />
-              ))}
-            </div>
-            {/* Top Progress Segments */}
             <div className="absolute top-1.5 left-2.5 right-2.5 flex items-center gap-1 z-20 pointer-events-none opacity-80">
               {galleryImages.map((img, i) => (
                 <span
@@ -231,13 +231,15 @@ export function ListingCard({ listing, priority = false }: ListingCardProps) {
               <CompareButton listing={listing} variant="icon" />
               <FavoriteButton
                 listingId={listing.id}
+                initialFavorited={initialFavorited}
                 initialCount={listing.favorites_count || 0}
+                statusLoading={favoriteStatusLoading}
                 variant="icon"
               />
             </div>
           )}
         </div>
-      </Link>
+      </div>
 
       {/* 2. Key Comparable Details + One Clear Price */}
       <div className="p-3.5 sm:p-4 flex-1 flex flex-col justify-between gap-3">
@@ -301,11 +303,6 @@ export function ListingCard({ listing, priority = false }: ListingCardProps) {
               <span className="text-lg sm:text-[19px] font-extrabold text-sx-ink font-display tracking-tight leading-none font-mono">
                 {formatCurrency(listing.price, listing.currency)}
               </span>
-              {isAvailable && priceContext.tier === "great_deal" && (
-                <span className="px-1.5 py-0.5 rounded bg-sx-green-tint border border-sx-green-border text-[10px] font-bold text-sx-green-text shrink-0">
-                  Great Value
-                </span>
-              )}
             </div>
 
             <Link

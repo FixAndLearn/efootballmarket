@@ -55,7 +55,7 @@ function InviteContent() {
 
   const handleWhatsAppShare = () => {
     const text = `Join me on eFootballMarket.co.ke to browse seller-listed eFootball squads. Game-account contents are not pre-audited; buyer protection applies only to eligible orders placed from a published listing and paid through marketplace checkout. Sign up here: ${shareLink}`;
-    const url = `https://wa.me/?text=${encodeURIComponent(text)}`;
+    const url = `https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`;
     window.open(url, "_blank");
   };
 

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { ShieldCheck, Shield, ShieldAlert, Crown, CheckCircle2, HelpCircle, Star, X } from "lucide-react";
+import { ShieldCheck, Shield, ShieldAlert, Crown, CheckCircle2, HelpCircle, Star, X, BadgeCheck } from "lucide-react";
 import { Profile } from "@/types/database";
 import { getSellerTier } from "@/lib/utils/sellerTier";
 
@@ -21,6 +21,7 @@ export function VerifiedSellerBadge({
   const salesCount = Number(seller?.completed_sales_count || 0);
   const rating = Number(seller?.seller_rating || 0);
   const isVerified = Boolean(seller?.is_verified_seller);
+  const isEfmTrustVerified = Boolean(seller?.is_efm_trust_verified);
   const confirmedRecalls = Number((seller as any)?.confirmed_recall_count || 0);
   const tier = getSellerTier(
     salesCount,
@@ -56,7 +57,15 @@ export function VerifiedSellerBadge({
   };
 
   return (
-    <div className="relative inline-flex items-center">
+    <div className="relative inline-flex items-center gap-1.5">
+      {isEfmTrustVerified && (
+        <span
+          title="EFM Trust-Checked seller: contact and live account-ownership checks were reviewed. Not a government-ID check or a guarantee of any listing."
+          className="inline-flex items-center gap-1 rounded-full border border-emerald-400/30 bg-emerald-400/10 px-2 py-0.5 text-[9px] font-bold text-emerald-300"
+        >
+          <BadgeCheck className="h-3 w-3 shrink-0" /> EFM Checked
+        </span>
+      )}
       <button
         type="button"
         onClick={(e) => {

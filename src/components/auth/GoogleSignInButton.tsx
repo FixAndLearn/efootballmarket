@@ -1,17 +1,23 @@
 "use client";
 
-import { createClient } from "@/lib/supabase/client";
+import { createClient, setRememberDevicePreference } from "@/lib/supabase/client";
 import { useState } from "react";
 import { Loader2 } from "lucide-react";
 
 interface GoogleSignInButtonProps {
   redirect?: string;
   label?: string;
+  disabled?: boolean;
+  intent?: "signin" | "signup";
+  rememberMe?: boolean;
 }
 
 export function GoogleSignInButton({
   redirect = "/dashboard/buyer",
   label = "Continue with Google",
+  disabled = false,
+  intent = "signin",
+  rememberMe = false,
 }: GoogleSignInButtonProps) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -32,13 +38,14 @@ export function GoogleSignInButton({
         }
       }
 
-      const supabase = createClient();
+      setRememberDevicePreference(rememberMe);
+      const supabase = createClient({ rememberDevice: rememberMe });
       const origin =
         typeof window !== "undefined"
           ? window.location.origin
           : process.env.NEXT_PUBLIC_APP_URL || "https://www.efootballmarket.co.ke";
 
-      const redirectTo = `${origin}/auth/callback?redirect=${encodeURIComponent(redirect)}`;
+      const redirectTo = `${origin}/auth/callback?redirect=${encodeURIComponent(redirect)}&auth_intent=${intent}`;
 
       const { error: oauthError } = await supabase.auth.signInWithOAuth({
         provider: "google",
@@ -70,7 +77,7 @@ export function GoogleSignInButton({
       <button
         type="button"
         onClick={handleGoogleSignIn}
-        disabled={loading}
+        disabled={loading || disabled}
         className="w-full min-h-[44px] flex items-center justify-center gap-3 py-2.5 px-4 rounded-xl bg-white hover:bg-neutral-100 text-neutral-900 border border-sx-border-strong font-bold text-sm shadow-sm transition active:scale-[0.99] disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
       >
         {loading ? (

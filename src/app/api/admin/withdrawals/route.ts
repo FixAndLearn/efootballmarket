@@ -14,7 +14,7 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: "Forbidden: Admin access required." }, { status: 403 });
     }
 
-    const supabase = createServerSupabaseClient();
+    const supabase = await createServerSupabaseClient();
     const adminSupabase = createAdminClient();
     const serviceRoleConfigured = hasServiceRoleKey();
     const primaryClient = serviceRoleConfigured ? adminSupabase : supabase;
@@ -27,7 +27,7 @@ export async function GET(req: NextRequest) {
     // Attempt 1: Joined query with valid profile columns
     const { data: joinedData, error: joinError } = await primaryClient
       .from("seller_withdrawals")
-      .select("*, seller:profiles(id, username, first_name, last_name, phone_number, available_balance)")
+      .select("*, seller:profiles!seller_withdrawals_seller_id_fkey(id, username, first_name, last_name, phone_number, available_balance)")
       .order("created_at", { ascending: false });
 
     if (!joinError && joinedData) {
@@ -112,7 +112,7 @@ const updateWithdrawalSchema = z.object({
 
 export async function PATCH(req: NextRequest) {
   try {
-    const supabase = createServerSupabaseClient();
+    const supabase = await createServerSupabaseClient();
     const {
       data: { user },
     } = await supabase.auth.getUser();
@@ -200,6 +200,7 @@ export async function PATCH(req: NextRequest) {
           amount: payoutAmount,
           remarks: `Payout ${result.id}`,
           occasion: "SellerWithdrawal",
+          withdrawalId: result.id,
         });
 
         const conversationId = payout?.ConversationID ?? null;

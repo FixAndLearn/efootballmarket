@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -124,6 +124,7 @@ export function SmartSearchBar({
   onNavigate,
 }: SmartSearchBarProps) {
   const router = useRouter();
+  const listboxId = useId();
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -131,6 +132,7 @@ export function SmartSearchBar({
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [results, setResults] = useState<Listing[]>([]);
+  const [searchError, setSearchError] = useState(false);
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
   const [activeIndex, setActiveIndex] = useState(-1);
 
@@ -194,12 +196,14 @@ export function SmartSearchBar({
     const trimmed = query.trim();
     if (trimmed.length < 2) {
       setResults([]);
+      setSearchError(false);
       setLoading(false);
       return;
     }
 
     const controller = new AbortController();
     setLoading(true);
+    setSearchError(false);
 
     const timer = setTimeout(async () => {
       try {
@@ -213,6 +217,7 @@ export function SmartSearchBar({
       } catch (err: any) {
         if (err?.name !== "AbortError") {
           setResults([]);
+          setSearchError(true);
         }
       } finally {
         if (!controller.signal.aborted) {
@@ -317,6 +322,12 @@ export function SmartSearchBar({
               }}
               onKeyDown={handleKeyDown}
               autoComplete="off"
+              role="combobox"
+              aria-haspopup="listbox"
+              aria-expanded={open}
+              aria-controls={open ? listboxId : undefined}
+              aria-autocomplete="list"
+              aria-activedescendant={open && activeIndex >= 0 ? `${listboxId}-option-${activeIndex}` : undefined}
               aria-label="Search squads by player, OVR, or coach"
               placeholder="Search by player (Gullit, Messi), OVR (3200), or coach..."
               className="w-full h-12 pl-10 pr-12 sm:pr-24 rounded-xl bg-sx-canvas border border-sx-border-strong text-sm text-sx-ink placeholder:text-sx-muted focus:outline-none focus:border-sx-green transition-colors"
@@ -371,6 +382,12 @@ export function SmartSearchBar({
             }}
             onKeyDown={handleKeyDown}
             autoComplete="off"
+            role="combobox"
+            aria-haspopup="listbox"
+            aria-expanded={open}
+            aria-controls={open ? listboxId : undefined}
+            aria-autocomplete="list"
+            aria-activedescendant={open && activeIndex >= 0 ? `${listboxId}-option-${activeIndex}` : undefined}
             aria-label="Search marketplace squads"
             placeholder="Search squads, players, OVR..."
             className="w-full h-11 pl-9 pr-20 rounded-md bg-sx-stone text-base text-sx-ink placeholder:text-sx-muted focus:outline-none focus:ring-1 focus:ring-sx-ink"
@@ -403,6 +420,12 @@ export function SmartSearchBar({
             }}
             onKeyDown={handleKeyDown}
             autoComplete="off"
+            role="combobox"
+            aria-haspopup="listbox"
+            aria-expanded={open}
+            aria-controls={open ? listboxId : undefined}
+            aria-autocomplete="list"
+            aria-activedescendant={open && activeIndex >= 0 ? `${listboxId}-option-${activeIndex}` : undefined}
             aria-label="Search marketplace squads"
             placeholder="Search squads, Epic players, OVR..."
             className="w-full h-9 pl-9 pr-8 rounded-full bg-sx-stone border border-sx-border hover:border-sx-border-strong focus:bg-sx-canvas focus:border-sx-ink text-xs sm:text-sm text-sx-ink placeholder:text-sx-muted focus:outline-none transition-colors"
@@ -425,7 +448,13 @@ export function SmartSearchBar({
 
       {/* Predictive Autocomplete Dropdown */}
       {open && (
-        <div className="absolute left-0 right-0 top-full mt-2 z-50 rounded-xl bg-sx-canvas border border-sx-border shadow-2xl overflow-hidden text-xs">
+        <div
+          id={listboxId}
+          role={trimmed.length >= 2 ? "listbox" : undefined}
+          aria-label={trimmed.length >= 2 ? "Search suggestions" : undefined}
+          aria-busy={loading}
+          className="absolute left-0 right-0 top-full mt-2 z-50 rounded-xl bg-sx-canvas border border-sx-border shadow-2xl overflow-hidden text-xs"
+        >
           {trimmed.length < 2 ? (
             <div className="p-3.5 space-y-3.5">
               {recentSearches.length > 0 && (
@@ -489,6 +518,9 @@ export function SmartSearchBar({
                     return (
                       <Link
                         key={match.href}
+                        id={`${listboxId}-option-${idx}`}
+                        role="option"
+                        aria-selected={isFocused}
                         href={match.href}
                         onClick={() => {
                           saveRecentSearch(trimmed);
@@ -525,18 +557,24 @@ export function SmartSearchBar({
                 </div>
 
                 {!loading && results.length === 0 ? (
-                  <div className="px-2.5 py-3 text-sx-muted flex items-center justify-between gap-2">
-                    <span>No exact squad title match for &ldquo;{trimmed}&rdquo;.</span>
-                    <Link
-                      href="/wanted"
-                      onClick={() => {
-                        setOpen(false);
-                        onNavigate?.();
-                      }}
-                      className="text-sx-green-text font-semibold hover:underline shrink-0"
-                    >
-                      Request Squad &rarr;
-                    </Link>
+                  <div role="status" className="px-2.5 py-3 text-sx-muted flex items-center justify-between gap-2">
+                    <span>
+                      {searchError
+                        ? "Search suggestions are temporarily unavailable. Submit to search the full catalogue."
+                        : `No matching squads found for “${trimmed}”.`}
+                    </span>
+                    {!searchError && (
+                      <Link
+                        href="/wanted"
+                        onClick={() => {
+                          setOpen(false);
+                          onNavigate?.();
+                        }}
+                        className="text-sx-green-text font-semibold hover:underline shrink-0"
+                      >
+                        Request Squad &rarr;
+                      </Link>
+                    )}
                   </div>
                 ) : (
                   <div className="space-y-1">
@@ -556,6 +594,9 @@ export function SmartSearchBar({
                       return (
                         <Link
                           key={item.id}
+                          id={`${listboxId}-option-${navIdx}`}
+                          role="option"
+                          aria-selected={isFocused}
                           href={`/listings/${item.id}`}
                           onClick={() => {
                             saveRecentSearch(trimmed);
@@ -605,6 +646,9 @@ export function SmartSearchBar({
 
               {/* Footer Full Catalog Action */}
               <button
+                id={`${listboxId}-option-${navigableItems.length - 1}`}
+                role="option"
+                aria-selected={activeIndex === navigableItems.length - 1}
                 type="button"
                 onClick={() =>
                   goTo(`/browse?search=${encodeURIComponent(trimmed)}`, trimmed)

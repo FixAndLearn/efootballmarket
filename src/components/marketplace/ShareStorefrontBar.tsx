@@ -24,7 +24,7 @@ export function ShareStorefrontBar({
   };
 
   const waMessage = `Check out @${username}'s seller-listed eFootball squads (${activeCount} active). Seller listings are not pre-audited; eligible buyer protection applies only to orders paid through eFootballMarket checkout:\n${storeUrl}`;
-  const waHref = `https://wa.me/?text=${encodeURIComponent(waMessage)}`;
+  const waHref = `https://api.whatsapp.com/send?text=${encodeURIComponent(waMessage)}`;
 
   return (
     <div className="flex flex-wrap items-center gap-2">

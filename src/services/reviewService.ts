@@ -31,7 +31,7 @@ export async function getVerifiedSellerReviews(
   try {
     const client = hasServiceRoleKey()
       ? createAdminClient()
-      : createServerSupabaseClient();
+      : await createServerSupabaseClient();
 
     const byOrder = new Map<string, VerifiedSellerReview>();
 

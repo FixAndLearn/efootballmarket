@@ -476,6 +476,7 @@ export default function EditListingPage() {
                 className="bg-pitch-card border border-pitch-border rounded-lg px-2.5 py-1 text-xs text-sx-ink-soft focus:outline-none focus:border-brand-500"
               >
                 <option value="published">Published</option>
+                <option value="pending_review">Submit for admin review (hidden)</option>
                 <option value="draft">Draft (Hidden)</option>
                 <option value="archived">Archived</option>
               </select>
@@ -505,31 +506,9 @@ export default function EditListingPage() {
                 onChange={(e) => setPrice(e.target.value)}
                 required
               />
-              <div className="pt-0.5 flex items-center gap-1.5">
-                <span className="text-[11px] text-sx-muted">Quick set:</span>
-                <button
-                  type="button"
-                  onClick={() => setPrice("2500")}
-                  className={`text-[10px] px-2 py-0.5 rounded border transition ${
-                    price === "2500"
-                      ? "bg-sx-contrast text-sx-contrast-fg font-bold border-sx-contrast"
-                      : "bg-pitch-card border-pitch-border text-sx-ink-soft hover:border-amber-400/50"
-                  }`}
-                >
-                  KES 2,500
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPrice("4500")}
-                  className={`text-[10px] px-2 py-0.5 rounded border transition ${
-                    price === "4500"
-                      ? "bg-sx-contrast text-sx-contrast-fg font-bold border-sx-contrast"
-                      : "bg-pitch-card border-pitch-border text-sx-ink-soft hover:border-amber-400/50"
-                  }`}
-                >
-                  KES 4,500
-                </button>
-              </div>
+              <p className="text-[11px] text-sx-muted">
+                Set your own asking price; these details do not determine a platform valuation.
+              </p>
 
               {Number(price) > 0 && (
                 <div className="mt-2 p-2.5 rounded-xl bg-sx-green-tint border border-sx-green-border text-[11px] space-y-1">

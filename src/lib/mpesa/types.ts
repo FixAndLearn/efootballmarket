@@ -53,7 +53,7 @@ export interface ParsedMpesaCallback {
   isSuccess: boolean;
 }
 
-export type MpesaProvider = "unifiedpay" | "safaricom";
+export type MpesaProvider = "paywave" | "unifiedpay" | "safaricom";
 export type MpesaSettlementVerificationMethod =
   | "provider_status_query"
   | "authenticated_callback_and_status_query";
@@ -81,6 +81,7 @@ export interface B2CPayoutParams {
   amount: number;
   remarks: string;
   occasion?: string;
+  withdrawalId?: string;
 }
 
 export interface B2CPayoutResponse {

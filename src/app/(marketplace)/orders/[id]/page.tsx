@@ -39,9 +39,9 @@ export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 interface OrderPageProps {
-  params: {
+  params: Promise<{
     id: string;
-  };
+  }>;
 }
 
 const getStatusConfig = (status: OrderStatus | string) => {
@@ -106,14 +106,14 @@ const getStatusConfig = (status: OrderStatus | string) => {
  * root app/loading.tsx has already sent a 200 status, so the 404 never reached
  * the wire. Doing the existence check here keeps the status honest.
  */
-export async function generateMetadata({ params }: { params: { id: string } }): Promise<Metadata> {
+export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
   try {
     const resolved = await Promise.resolve(params);
     if (!resolved?.id) {
       notFound();
     }
 
-    const primaryClient = hasServiceRoleKey() ? createAdminClient() : createServerSupabaseClient();
+    const primaryClient = hasServiceRoleKey() ? createAdminClient() : await createServerSupabaseClient();
     const orderService = new OrderService(primaryClient);
     const order = await orderService.getOrderById(resolved.id);
     if (!order) {
@@ -133,7 +133,7 @@ export async function generateMetadata({ params }: { params: { id: string } }): 
 
 export default async function OrderDetailPage({ params }: OrderPageProps) {
   const resolved = await Promise.resolve(params);
-  const supabase = createServerSupabaseClient();
+  const supabase = await createServerSupabaseClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
@@ -199,7 +199,7 @@ export default async function OrderDetailPage({ params }: OrderPageProps) {
       : Math.max(0, totalAmount - commissionFee);
 
   const orderUrl = `https://www.efootballmarket.co.ke/orders/${order.id}`;
-  const shareOrderWhatsApp = `https://wa.me/?text=${encodeURIComponent(
+  const shareOrderWhatsApp = `https://api.whatsapp.com/send?text=${encodeURIComponent(
     `eFootballMarket Escrow Order #${order.order_number} (${
       order.listing?.title || "Squad Transfer"
     }) — Open Order Room: ${orderUrl}`
@@ -513,6 +513,7 @@ export default async function OrderDetailPage({ params }: OrderPageProps) {
                 <Link
                   href={`/listings/${order.listing.id}`}
                   target="_blank"
+                  rel="noopener noreferrer"
                   className="text-xs font-semibold text-sx-green-text hover:underline inline-flex items-center gap-1"
                 >
                   <span>Listing</span>

@@ -5,6 +5,7 @@ import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { checkRateLimit } from "@/lib/security/rateLimiter";
 import { getClientIp } from "@/lib/security/guards";
 import { normalizePhoneNumber } from "@/lib/utils/phone";
+import { getMissingProfileDetails } from "@/lib/profile/completion";
 
 export const dynamic = "force-dynamic";
 
@@ -17,7 +18,7 @@ const syncProfileSchema = z.object({
 
 export async function POST(req: NextRequest) {
   try {
-    const supabase = createServerSupabaseClient();
+    const supabase = await createServerSupabaseClient();
     const {
       data: { user },
     } = await supabase.auth.getUser();
@@ -34,21 +35,22 @@ export async function POST(req: NextRequest) {
 
     const body = await req.json().catch(() => ({}));
     const parsed = syncProfileSchema.safeParse(body);
-    const input = parsed.success ? parsed.data : {};
+    if (!parsed.success) {
+      return NextResponse.json({ success: false, error: "Invalid profile details." }, { status: 400 });
+    }
+    const input = parsed.data;
 
     const meta = user.user_metadata || {};
-    const rawUsername = (
-      input.username ||
-      meta.username ||
-      meta.user_name ||
-      user.email?.split("@")[0] ||
-      `trader_${user.id.slice(0, 6)}`
-    )
+    const suppliedUsername = input.username || meta.username || meta.user_name || "";
+    const rawUsername = String(suppliedUsername)
       .toLowerCase()
       .replace(/[^a-z0-9_-]/g, "")
       .slice(0, 24);
-
-    const baseUsername = rawUsername.length >= 3 ? rawUsername : `trader_${user.id.slice(0, 8)}`;
+    const emailLocalPart = (user.email?.split("@")[0] || "").toLowerCase();
+    const baseUsername =
+      rawUsername.length >= 3 && rawUsername !== emailLocalPart
+        ? rawUsername
+        : `trader_${user.id.replace(/-/g, "").slice(0, 12)}`;
     const firstName = (input.firstName || meta.first_name || "Trader").trim();
     const lastName = (input.lastName ?? meta.last_name ?? "").trim();
     const rawPhone = (input.phoneNumber || meta.phone_number || "").trim();
@@ -57,39 +59,37 @@ export async function POST(req: NextRequest) {
 
     const client = hasServiceRoleKey() ? createAdminClient() : supabase;
 
-    const { data: existing, error: fetchError } = await client
+    const { data: existing, error: existingError } = await client
       .from("profiles")
       .select("id, username, phone_number, first_name")
       .eq("id", user.id)
       .maybeSingle();
-
-    if (fetchError) {
-      throw fetchError;
-    }
+    if (existingError) throw existingError;
 
     if (!existing) {
       if (!hasServiceRoleKey()) {
         return NextResponse.json(
-          { error: "Profile initialization requires server service role configuration." },
+          { success: false, error: "Profile initialization requires server service role configuration." },
           { status: 503 }
         );
       }
 
       // Check if baseUsername is already taken by another user
       let finalUsername = baseUsername;
-      const { data: taken } = await client
+      const { data: taken, error: usernameLookupError } = await client
         .from("profiles")
         .select("id")
         .eq("username", baseUsername)
         .maybeSingle();
+      if (usernameLookupError) throw usernameLookupError;
 
       if (taken && taken.id !== user.id) {
-        // Keep the total within the 24 character limit enforced by
-        // profiles_username_charset_check.
-        finalUsername = `${baseUsername.slice(0, 19)}_${user.id.slice(0, 4)}`;
+        // Use a longer stable suffix to make concurrent signup collisions unlikely,
+        // while staying within the 24-character username limit.
+        finalUsername = `${baseUsername.slice(0, 15)}_${user.id.replace(/-/g, "").slice(0, 8)}`;
       }
 
-      const { error: upsertErr } = await client.from("profiles").upsert(
+      const { error: profileUpsertError } = await client.from("profiles").upsert(
         {
           id: user.id,
           username: finalUsername,
@@ -98,21 +98,13 @@ export async function POST(req: NextRequest) {
           phone_number: phoneNumber,
           country: "KEN",
           email: user.email || null,
+          is_verified_seller: false,
+          available_balance: 0.0,
+          escrow_balance: 0.0,
         },
         { onConflict: "id", ignoreDuplicates: true }
       );
-
-      if (upsertErr) {
-        throw upsertErr;
-      }
-
-      const { error: roleErr } = await client.from("user_roles").upsert(
-        { user_id: user.id, role_id: "buyer" },
-        { onConflict: "user_id,role_id", ignoreDuplicates: true }
-      );
-      if (roleErr) {
-        console.warn("sync-profile user_roles notice:", roleErr.message);
-      }
+      if (profileUpsertError) throw profileUpsertError;
     } else {
       // Only enrich placeholder fields — never touch balances, role, or verification status
       const patch: Record<string, any> = {};
@@ -128,21 +120,35 @@ export async function POST(req: NextRequest) {
         if (lastName) patch.last_name = lastName;
       }
       if (Object.keys(patch).length > 0) {
-        const { error: patchErr } = await client
+        const { error: profileUpdateError } = await client
           .from("profiles")
           .update(patch)
           .eq("id", user.id);
-        if (patchErr) {
-          throw patchErr;
-        }
+        if (profileUpdateError) throw profileUpdateError;
       }
     }
 
-    return NextResponse.json({ success: true });
+    const { error: roleUpsertError } = await client.from("user_roles").upsert(
+      { user_id: user.id, role_id: "buyer" },
+      { onConflict: "user_id,role_id", ignoreDuplicates: true }
+    );
+    if (roleUpsertError) throw roleUpsertError;
+
+    const { data: finalProfile, error: finalProfileError } = await client
+      .from("profiles")
+      .select("first_name, username, phone_number")
+      .eq("id", user.id)
+      .maybeSingle();
+    if (finalProfileError) throw finalProfileError;
+
+    return NextResponse.json({
+      success: true,
+      needsProfileCompletion: getMissingProfileDetails(finalProfile).length > 0,
+    });
   } catch (err: any) {
-    console.warn("Profile sync error:", err?.message);
+    console.warn("Profile sync notice:", err?.message);
     return NextResponse.json(
-      { success: false, error: err?.message || "Could not synchronize profile." },
+      { success: false, error: "Could not finish setting up your profile. Please try again." },
       { status: 500 }
     );
   }

@@ -13,7 +13,7 @@ import { redirect } from "next/navigation";
 export const revalidate = 0;
 
 export default async function SellerEarningsPage() {
-  const supabase = createServerSupabaseClient();
+  const supabase = await createServerSupabaseClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();

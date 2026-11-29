@@ -48,7 +48,7 @@ export default function TermsPage() {
             <strong>Age &amp; Account:</strong> You must be at least <strong>18 years old</strong> and able to enter a contract under Kenyan law, with an active Kenyan M-Pesa number for payments or payouts.
           </li>
           <li>
-            <strong>Seller Badges:</strong> A <em>New Seller</em> has a registered account email and Kenyan phone number (0 completed sales). A <em>Proven Seller</em> has one or more completed checkout sales confirmed by buyers. An <em>ID-Verified Seller</em> badge indicates that Kenyan identification and a matching M-Pesa number were checked by our desk. No seller badge certifies the game account or its listing contents; eligible marketplace checkout orders rely on the buyer inspection period.
+            <strong>Seller Badges:</strong> A <em>New Seller</em> has a registered account email and Kenyan phone number (0 completed sales). A <em>Proven Seller</em> has one or more completed checkout sales confirmed by buyers. An <em>ID-Verified Seller</em> badge indicates that Kenyan identification and a matching M-Pesa number were checked by our desk. <em>EFM Checked</em> means we reviewed the seller contact and a live demonstration of access to the in-game profile; it is not government-ID verification. No seller badge guarantees a game account or its listing contents; eligible marketplace checkout orders rely on the buyer inspection period.
           </li>
         </ul>
       </section>

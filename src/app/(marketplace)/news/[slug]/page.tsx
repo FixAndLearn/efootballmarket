@@ -41,9 +41,9 @@ export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 interface NewsArticlePageProps {
-  params: {
+  params: Promise<{
     slug: string;
-  };
+  }>;
 }
 
 function renderInlineText(text: string): React.ReactNode[] {
@@ -308,7 +308,7 @@ export async function generateMetadata({
     }
     const primaryClient = hasServiceRoleKey()
       ? createAdminClient()
-      : createServerSupabaseClient();
+      : await createServerSupabaseClient();
     const service = new NewsService(primaryClient);
     const article = await service.getArticleBySlug(slug);
 
@@ -360,7 +360,7 @@ export default async function NewsArticlePage({
     notFound();
   }
 
-  const supabase = createServerSupabaseClient();
+  const supabase = await createServerSupabaseClient();
   const adminSupabase = createAdminClient();
   const primaryClient = hasServiceRoleKey() ? adminSupabase : supabase;
 

@@ -50,7 +50,7 @@ export async function GET(req: NextRequest) {
 
     const client = hasServiceRoleKey()
       ? createAdminClient()
-      : createServerSupabaseClient();
+      : await createServerSupabaseClient();
 
     const matchedMap = new Map<string, any>();
 

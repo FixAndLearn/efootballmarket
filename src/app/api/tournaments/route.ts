@@ -1,5 +1,5 @@
 import { dispatchAdminWhatsAppAlert } from "@/lib/notifications/adminAlert";
-import { isSuperAdminEmail, isUserAdmin } from "@/lib/security/adminAuth";
+import { isUserAdmin } from "@/lib/security/adminAuth";
 import { getClientIp, maskPhoneNumber } from "@/lib/security/guards";
 import { checkRateLimit } from "@/lib/security/rateLimiter";
 import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
@@ -12,25 +12,25 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   try {
-    const supabase = createServerSupabaseClient();
+    const supabase = await createServerSupabaseClient();
     const {
       data: { user: viewer },
     } = await supabase.auth.getUser();
 
-    let viewerRole: string | null = null;
-    let viewerSuspended = false;
+    let viewerIsAdmin = false;
     if (viewer) {
       const client = hasServiceRoleKey() ? createAdminClient() : supabase;
-      const { data: prof } = await client
+      const { data: profile, error: profileError } = await client
         .from("profiles")
         .select("role, is_suspended")
         .eq("id", viewer.id)
         .maybeSingle();
-      viewerRole = prof?.role || null;
-      viewerSuspended = Boolean(prof?.is_suspended);
+      viewerIsAdmin = Boolean(
+        !profileError &&
+          profile &&
+          isUserAdmin(viewer.email, profile.role, profile.is_suspended)
+      );
     }
-
-    const viewerIsAdmin = isUserAdmin(viewer?.email, viewerRole, viewerSuspended);
     const tournaments = await TournamentService.getAllTournaments();
 
     // Mask participant phone numbers on public responses unless viewer is host or admin
@@ -66,7 +66,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const supabase = createServerSupabaseClient();
+    const supabase = await createServerSupabaseClient();
     const {
       data: { user: authUser },
     } = await supabase.auth.getUser();
@@ -82,13 +82,19 @@ export async function POST(req: NextRequest) {
     }
 
     const client = hasServiceRoleKey() ? createAdminClient() : supabase;
-    const { data: memberProfile } = await client
+    const { data: memberProfile, error: memberProfileError } = await client
       .from("profiles")
       .select("id, username, available_balance, is_suspended")
       .eq("id", authUser.id)
       .maybeSingle();
 
-    if (memberProfile?.is_suspended) {
+    if (memberProfileError || !memberProfile) {
+      return NextResponse.json(
+        { error: "Could not verify account status. Please try again." },
+        { status: 503 }
+      );
+    }
+    if (memberProfile.is_suspended) {
       return NextResponse.json(
         { error: "Forbidden: Suspended accounts cannot join or host tournaments." },
         { status: 403 }
@@ -247,7 +253,7 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ error: "Tournament not found." }, { status: 404 });
     }
 
-    const supabase = createServerSupabaseClient();
+    const supabase = await createServerSupabaseClient();
     const {
       data: { user },
     } = await supabase.auth.getUser();
@@ -257,17 +263,19 @@ export async function DELETE(req: NextRequest) {
     }
 
     const client = hasServiceRoleKey() ? createAdminClient() : supabase;
-    const { data: prof } = await client
+    const { data: prof, error: profileError } = await client
       .from("profiles")
       .select("role, is_suspended")
       .eq("id", user.id)
       .maybeSingle();
 
-    const isAuthorized =
-      !prof?.is_suspended &&
-      (isSuperAdminEmail(user.email) ||
-        isUserAdmin(user.email, prof?.role, prof?.is_suspended) ||
-        tourney.created_by === user.id);
+    const isAuthorized = Boolean(
+      !profileError &&
+        prof &&
+        !prof.is_suspended &&
+        (isUserAdmin(user.email, prof.role, prof.is_suspended) ||
+          tourney.created_by === user.id)
+    );
 
     if (!isAuthorized) {
       return NextResponse.json(

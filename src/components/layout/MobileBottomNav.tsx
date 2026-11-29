@@ -27,6 +27,10 @@ export function MobileBottomNav() {
     pathname.startsWith("/listings/") ||
     pathname.startsWith("/tournaments/host") ||
     pathname.startsWith("/tournaments/register") ||
+    pathname.startsWith("/dashboard") ||
+    pathname.startsWith("/admin") ||
+    pathname.startsWith("/seller/orders") ||
+    pathname === "/seller/earnings" ||
     pathname === "/seller/create-listing" ||
     pathname === "/seller/verification" ||
     pathname === "/profile";
@@ -60,6 +64,7 @@ export function MobileBottomNav() {
             <Link
               key={item.label}
               href={item.href}
+              aria-current={item.isActive ? "page" : undefined}
               className={`flex flex-col items-center justify-center min-h-[46px] py-1 rounded-lg transition-colors ${
                 item.isActive
                   ? "text-sx-green-text font-semibold"

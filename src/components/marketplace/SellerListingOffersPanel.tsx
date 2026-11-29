@@ -36,7 +36,7 @@ export function SellerListingOffersPanel({
   const [loading, setLoading] = useState(!initialOffers);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [actionResult, setActionResult] = useState<{
-    [offerId: string]: { checkoutUrl: string; buyerWhatsAppUrl?: string; message: string };
+    [offerId: string]: { checkoutUrl?: string; buyerWhatsAppUrl?: string; message: string };
   }>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
@@ -257,14 +257,16 @@ export function SellerListingOffersPanel({
                     {result.message}
                   </span>
                   <div className="flex items-center gap-2 flex-wrap">
-                    <button
-                      type="button"
-                      onClick={() => handleCopyCheckout(result.checkoutUrl, offer.id)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-pitch-card border border-pitch-border text-sx-ink-soft hover:text-sx-ink font-mono text-[11px]"
-                    >
-                      {copiedId === offer.id ? <Check className="w-3 h-3 text-sx-green-text" /> : <Copy className="w-3 h-3" />}
-                      <span>{copiedId === offer.id ? "Copied!" : "Copy Checkout Link"}</span>
-                    </button>
+                    {result.checkoutUrl && (
+                      <button
+                        type="button"
+                        onClick={() => handleCopyCheckout(result.checkoutUrl!, offer.id)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-pitch-card border border-pitch-border text-sx-ink-soft hover:text-sx-ink font-mono text-[11px]"
+                      >
+                        {copiedId === offer.id ? <Check className="w-3 h-3 text-sx-green-text" /> : <Copy className="w-3 h-3" />}
+                        <span>{copiedId === offer.id ? "Copied!" : "Copy Checkout Link"}</span>
+                      </button>
+                    )}
 
                     {result.buyerWhatsAppUrl && (
                       <a

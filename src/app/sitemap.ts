@@ -56,7 +56,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   }
 
   try {
-    const supabase = hasServiceRoleKey() ? createAdminClient() : createServerSupabaseClient();
+    const supabase = hasServiceRoleKey() ? createAdminClient() : await createServerSupabaseClient();
 
     const [listingsRes, newsRes] = await Promise.all([
       supabase

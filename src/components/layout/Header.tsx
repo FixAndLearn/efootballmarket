@@ -1,6 +1,6 @@
 "use client";
 
-import React, { Suspense, useEffect, useState } from "react";
+import React, { Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useAuth } from "@/hooks/useAuth";
@@ -119,11 +119,43 @@ export function Header() {
   const { count: compareCount } = useCompareSquads();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
+  const mobileMenuToggleRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     setMobileMenuOpen(false);
     setProfileDropdownOpen(false);
   }, [pathname]);
+
+  useEffect(() => {
+    const closeMobileMenu = () => setMobileMenuOpen(false);
+    window.addEventListener("efm:close-mobile-menu", closeMobileMenu);
+    return () => window.removeEventListener("efm:close-mobile-menu", closeMobileMenu);
+  }, []);
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setMobileMenuOpen(false);
+        mobileMenuToggleRef.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [mobileMenuOpen]);
+
+  const toggleMobileMenu = () => {
+    const nextOpen = !mobileMenuOpen;
+    if (nextOpen) {
+      window.dispatchEvent(new Event("efm:close-support-widget"));
+    }
+    setMobileMenuOpen(nextOpen);
+  };
 
   if (isStandaloneDocPath(pathname)) {
     return null;
@@ -341,43 +373,20 @@ export function Header() {
             </div>
           </div>
 
-          {/* Mobile & Tablet (< lg) Top Right Controls */}
-          <div className="flex items-center gap-1.5 sm:gap-2 lg:hidden shrink-0">
-            <ThemeToggle compact />
-            {user ? (
-              <>
-                <NotificationBell />
-                <Link
-                  href="/dashboard/buyer"
-                  aria-label="Open Buyer Account Dashboard"
-                  className="hidden min-[390px]:inline-flex items-center justify-center gap-1.5 w-8 h-8 sm:w-auto sm:h-9 sm:px-2.5 rounded-full bg-sx-stone border border-sx-border text-xs font-semibold text-sx-ink shrink-0"
-                >
-                  <span className="w-6 h-6 sm:w-5 sm:h-5 rounded-full bg-sx-green flex items-center justify-center text-white font-mono font-bold text-[10px] shrink-0">
-                    {profile?.username
-                      ? profile.username.slice(0, 2).toUpperCase()
-                      : "ME"}
-                  </span>
-                  <span className="hidden sm:inline max-w-[84px] truncate">
-                    {profile?.username || "Account"}
-                  </span>
-                </Link>
-              </>
-            ) : (
-              <Link
-                href="/login"
-                className="inline-flex items-center justify-center h-8 sm:h-9 px-2.5 sm:px-3 rounded-full border border-sx-border-strong text-xs font-semibold text-sx-ink active:bg-sx-stone whitespace-nowrap"
-              >
-                Log In
-              </Link>
-            )}
+          {/* Keep the mobile masthead calm: inbox + menu only. Account, theme,
+              and sign-in controls are grouped in the drawer below. */}
+          <div className="flex items-center gap-2 lg:hidden shrink-0">
+            {user && <NotificationBell />}
             <button
+              ref={mobileMenuToggleRef}
               type="button"
-              onClick={() => setMobileMenuOpen((prev) => !prev)}
-              className="w-8 h-8 sm:w-9 sm:h-9 inline-flex items-center justify-center rounded-full bg-sx-stone hover:bg-sx-elevated border border-sx-border text-sx-ink transition-colors shrink-0"
-              aria-label="Toggle menu"
+              onClick={toggleMobileMenu}
+              className="w-10 h-10 inline-flex items-center justify-center rounded-xl bg-sx-stone hover:bg-sx-elevated border border-sx-border text-sx-ink transition-colors shrink-0"
+              aria-label={mobileMenuOpen ? "Close menu" : "Open menu"}
+              aria-controls="mobile-site-menu"
               aria-expanded={mobileMenuOpen}
             >
-              {mobileMenuOpen ? <X className="w-4 h-4 sm:w-5 sm:h-5" /> : <Menu className="w-4 h-4 sm:w-5 sm:h-5" />}
+              {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
             </button>
           </div>
         </div>
@@ -399,7 +408,11 @@ export function Header() {
 
       {/* Mobile & Tablet (< lg) Drawer Menu */}
       {mobileMenuOpen && (
-        <div className="lg:hidden bg-sx-canvas border-t border-sx-border px-4 pt-3 pb-5 space-y-3.5 shadow-lg">
+        <div
+          id="mobile-site-menu"
+          aria-label="Mobile site menu"
+          className="lg:hidden max-h-[calc(100dvh-4rem)] overflow-y-auto overscroll-contain bg-sx-canvas border-t border-sx-border px-4 pt-3 pb-5 space-y-3.5 shadow-lg"
+        >
           {/* Account & Theme Bar at Top of Mobile Drawer */}
           <div className="flex items-center justify-between gap-3 px-3 py-2 rounded-xl bg-sx-subtle border border-sx-border">
             {user ? (
@@ -481,6 +494,16 @@ export function Header() {
                     Selling Hub
                   </Link>
                 </div>
+                {isAdmin && (
+                  <Link
+                    href="/admin"
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="inline-flex w-full items-center justify-center gap-2 min-h-[42px] px-4 rounded-full bg-sx-green-tint border border-sx-green-border text-sx-green-text text-xs font-bold"
+                  >
+                    <ShieldAlert className="w-4 h-4" />
+                    <span>Admin Console</span>
+                  </Link>
+                )}
                 <div className="grid grid-cols-2 gap-2">
                   <Link
                     href="/profile"

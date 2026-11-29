@@ -21,21 +21,21 @@ export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 interface OrderChatPageProps {
-  params: {
+  params: Promise<{
     id: string;
-  };
+  }>;
 }
 
 /**
  * Existence check before the loading shell flushes, so a missing order returns
  * a real 404 instead of a 200 carrying not-found text.
  */
-export async function generateMetadata({ params }: { params: { id: string } }): Promise<Metadata> {
+export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
   try {
     const resolved = await Promise.resolve(params);
     if (!resolved?.id) notFound();
 
-    const primaryClient = hasServiceRoleKey() ? createAdminClient() : createServerSupabaseClient();
+    const primaryClient = hasServiceRoleKey() ? createAdminClient() : await createServerSupabaseClient();
     const orderService = new OrderService(primaryClient);
     const order = await orderService.getOrderById(resolved.id);
     if (!order) notFound();
@@ -54,7 +54,7 @@ export default async function OrderDedicatedChatPage({
   params,
 }: OrderChatPageProps) {
   const resolved = await Promise.resolve(params);
-  const supabase = createServerSupabaseClient();
+  const supabase = await createServerSupabaseClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();

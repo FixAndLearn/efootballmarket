@@ -459,33 +459,71 @@ export class ListingService {
   }
 
   /**
-   * Toggles favorite status for a given user and listing.
+   * Sets a watchlist state idempotently. A desired state avoids accidentally
+   * removing a saved squad when a card's initial state has not loaded yet.
    */
-  async toggleFavorite(userId: string, listingId: string): Promise<{ isFavorited: boolean }> {
-    const { data: existing } = await this.supabase
+  async setFavorite(
+    userId: string,
+    listingId: string,
+    desiredState: boolean
+  ): Promise<{ isFavorited: boolean; changed: boolean }> {
+    const { data: existing, error: lookupError } = await this.supabase
       .from("favorites")
       .select("id")
       .eq("user_id", userId)
       .eq("listing_id", listingId)
-      .single();
+      .maybeSingle();
 
-    if (existing) {
-      await this.supabase.from("favorites").delete().eq("id", existing.id);
-      try {
-        await this.supabase.rpc("decrement_listing_favorites", { listing_id: listingId });
-      } catch {
-        // Silently continue
-      }
-      return { isFavorited: false };
-    } else {
-      await this.supabase.from("favorites").insert({ user_id: userId, listing_id: listingId });
-      try {
-        await this.supabase.rpc("increment_listing_favorites", { listing_id: listingId });
-      } catch {
-        // Silently continue
-      }
-      return { isFavorited: true };
+    if (lookupError) {
+      throw new Error(`Could not read watchlist state: ${lookupError.message}`);
     }
+
+    const wasFavorited = Boolean(existing);
+    if (wasFavorited === desiredState) {
+      return { isFavorited: desiredState, changed: false };
+    }
+
+    if (desiredState) {
+      const { error: insertError } = await this.supabase
+        .from("favorites")
+        .insert({ user_id: userId, listing_id: listingId });
+      if (insertError) {
+        // A concurrent save may win the unique constraint; desired state is
+        // still satisfied, so treat only that specific race as an idempotent OK.
+        if (insertError.code === "23505") {
+          return { isFavorited: true, changed: false };
+        }
+        throw new Error(`Could not save squad to watchlist: ${insertError.message}`);
+      }
+    } else {
+      const { data: deleted, error: deleteError } = await this.supabase
+        .from("favorites")
+        .delete()
+        .eq("user_id", userId)
+        .eq("listing_id", listingId)
+        .select("id")
+        .maybeSingle();
+      if (deleteError) {
+        throw new Error(`Could not remove squad from watchlist: ${deleteError.message}`);
+      }
+      if (!deleted) {
+        return { isFavorited: false, changed: false };
+      }
+    }
+
+    const counterRpc = desiredState
+      ? "increment_listing_favorites"
+      : "decrement_listing_favorites";
+    const { error: counterError } = await this.supabase.rpc(counterRpc, {
+      listing_id: listingId,
+    });
+    if (counterError) {
+      // The saved/removed state is authoritative; a failed display counter must
+      // not undo a watchlist action. Keep an operational breadcrumb for repair.
+      console.warn(`Favorite counter update failed (${listingId}):`, counterError.message);
+    }
+
+    return { isFavorited: desiredState, changed: true };
   }
 
   /**
@@ -540,10 +578,13 @@ export class ListingService {
         if (existing.status === "pending_review" && sanitizedPayload.status === "published") {
           throw new Error("Pending review listings cannot be self-published until moderation approves them.");
         }
+        if (sanitizedPayload.status === "published" && existing.status !== "published") {
+          throw new Error("This listing is not approved for publication. Resubmit it for review; only an administrator can publish it.");
+        }
         if (existing.status === "suspended") {
           throw new Error("Suspended listings can only be reinstated by an administrator.");
         }
-        if (!["draft", "published", "archived"].includes(String(sanitizedPayload.status))) {
+        if (!["draft", "published", "archived", "pending_review"].includes(String(sanitizedPayload.status))) {
           throw new Error("Unsupported listing status transition.");
         }
       }

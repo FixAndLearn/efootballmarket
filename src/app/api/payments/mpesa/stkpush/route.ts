@@ -34,7 +34,7 @@ export async function POST(req: NextRequest) {
   };
 
   try {
-    const supabase = createServerSupabaseClient();
+    const supabase = await createServerSupabaseClient();
     const {
       data: { user },
     } = await supabase.auth.getUser();
@@ -66,6 +66,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Idempotency key is too long." }, { status: 400 });
     }
 
+    if (process.env.NODE_ENV === "production" && !hasServiceRoleKey()) {
+      return NextResponse.json({ error: "Secure payment processing is temporarily unavailable." }, { status: 503 });
+    }
     const adminSupabase = createAdminClient();
     const primaryClient = hasServiceRoleKey() ? adminSupabase : supabase;
 

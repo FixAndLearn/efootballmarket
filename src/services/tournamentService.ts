@@ -23,9 +23,9 @@ import {
   updateSharedTournamentState,
 } from "@/lib/tournaments/runtimeState";
 
-function getSupabase() {
+async function getSupabase() {
   const adminSupabase = createAdminClient();
-  const userSupabase = createServerSupabaseClient();
+  const userSupabase = await createServerSupabaseClient();
   return hasServiceRoleKey() ? adminSupabase : userSupabase;
 }
 
@@ -130,7 +130,7 @@ export class TournamentService {
   static async getAllTournaments(): Promise<Tournament[]> {
     let databaseTournaments: Tournament[] = [];
     try {
-      const supabase = getSupabase();
+      const supabase = await getSupabase();
       const { data, error } = await supabase
         .from("tournaments")
         .select(`*,
@@ -173,7 +173,7 @@ export class TournamentService {
   static async getTournamentById(id: string): Promise<Tournament | null> {
     let databaseTournament: Tournament | null = null;
     try {
-      const supabase = getSupabase();
+      const supabase = await getSupabase();
       const { data, error } = await supabase
         .from("tournaments")
         .select(`*,
@@ -268,7 +268,7 @@ export class TournamentService {
 
     let databaseInsertSucceeded = false;
     try {
-      const supabase = getSupabase();
+      const supabase = await getSupabase();
       const { data, error } = await supabase
         .from("tournaments")
         .insert({
@@ -474,7 +474,7 @@ export class TournamentService {
 
     let databaseInsertSucceeded = false;
     try {
-      const supabase = getSupabase();
+      const supabase = await getSupabase();
       const { data, error } = await supabase
         .from("tournament_payments")
         .insert({
@@ -534,7 +534,7 @@ export class TournamentService {
     let databaseUpdated = false;
 
     try {
-      const supabase = getSupabase();
+      const supabase = await getSupabase();
       const { data, error } = await supabase
         .from("tournament_payments")
         .update({
@@ -580,7 +580,7 @@ export class TournamentService {
     if (!safeCheckoutId) return null;
 
     try {
-      const supabase = getSupabase();
+      const supabase = await getSupabase();
       const { data, error } = await supabase
         .from("tournament_payments")
         .select("*")
@@ -612,7 +612,7 @@ export class TournamentService {
     phoneNumber?: string
   ): Promise<TournamentPayment | null> {
     try {
-      const supabase = getSupabase();
+      const supabase = await getSupabase();
       let query = supabase
         .from("tournament_payments")
         .select("*")
@@ -796,7 +796,7 @@ export class TournamentService {
     const safeReason = String(reason || "Payment cancelled or timed out").slice(0, 300);
     let databaseUpdated = false;
     try {
-      const supabase = getSupabase();
+      const supabase = await getSupabase();
       const { data: updatedPayment, error } = await supabase
         .from("tournament_payments")
         .update({
@@ -953,7 +953,7 @@ export class TournamentService {
       // The durable shared snapshot is authoritative if normalized-table writes
       // are unavailable. Mirror the bracket when possible without deleting rows.
       try {
-        const supabase = getSupabase();
+        const supabase = await getSupabase();
         const { error: insertError } = await supabase.from("tournament_matches").insert(
           matchesToCreate.map((match) => ({
             id: match.id,
@@ -986,7 +986,7 @@ export class TournamentService {
     // Database-only fallback: claim the status transition before inserting rows,
     // so concurrent requests cannot both replace or duplicate a bracket.
     try {
-      const supabase = getSupabase();
+      const supabase = await getSupabase();
       const { data: started, error: statusError } = await supabase
         .from("tournaments")
         .update({ status: "in_progress", updated_at: new Date().toISOString() })
@@ -1125,7 +1125,7 @@ export class TournamentService {
 
     let databaseSaved = false;
     try {
-      const supabase = getSupabase();
+      const supabase = await getSupabase();
       const now = new Date().toISOString();
       const { data: savedMatch, error: matchError } = await supabase
         .from("tournament_matches")

@@ -170,11 +170,11 @@ Log in once during the campaign to receive **1 x "Highlight: Arsenal FC" Chance 
   {
     id: "review-big-time-henry-epic-arsenal-fc-pack-2026-11",
     title:
-      "Big Time Thierry Henry & Epic Arsenal FC Pack Review: 105 CF, Campbell, Bergkamp Builds & Kenyan Resale Value",
+      "Big Time Thierry Henry & Epic Arsenal FC Pack Review: 105 CF, Campbell & Bergkamp Builds",
     slug: "big-time-thierry-henry-epic-arsenal-fc-pack-review-builds-kenya",
     category: "efootball_news",
     summary:
-      "Full card-by-card review of the 12 Nov 2026 Big Time & Epic: Arsenal FC box: Henry (Deep-Lying Forward, Momentum Dribbling + Acceleration Burst + Blitz Curler), Campbell, Bergkamp, van Bronckhorst, Seaman and Petit with progression builds, boosters, tier verdict and what each card adds to an account's KES price.",
+      "Full card-by-card review of the 12 Nov 2026 Big Time & Epic: Arsenal FC box: Henry (Deep-Lying Forward, Momentum Dribbling + Acceleration Burst + Blitz Curler), Campbell, Bergkamp, van Bronckhorst, Seaman and Petit with progression builds, boosters, tier verdict and buyer verification tips. It does not estimate account prices.",
     content: `## Henry Finally Lands in eFootball 2027
 
 After weeks of teasers built around his solo goal against Tottenham, **Thierry Henry** debuted on **12 November 2026** as a **Big Time** card dated **16 Nov '02**. He headlines the **Big Time & Epic: Arsenal FC** box (250 players) with five Epic team-mates from the Wenger era. The first 10-player draw costs **500 Coins**, then standard pricing applies. Below is what every card actually does, plus the builds the community has settled on after the first 48 hours.
@@ -226,13 +226,14 @@ On paper he lacks 99 Speed/Acceleration, but in matches he closes space like Mba
 
 Community pack rating sits around **3.5 / 5**: not the cheapest value box of 2026, but a 250-player pool with zero dead Epics and two genuine endgame cards.
 
-## How These Cards Move Account Prices in Kenya
+## Card details to compare (not price guidance)
 
-1. **Henry adds a premium, Campbell adds almost as much.** Buyers on [eFootballMarket](/browse) value a maxed Henry roughly like a Big Time Del Piero tier card; a Campbell + Henry pair justifies a clear step up over a plain 3150-strength squad.
-2. **Do not pay for an un-levelled Henry as if it were 105.** Ask for a screenshot showing current level and remaining progression points.
-3. **Free Highlight Arsenal cards are not Epics.** The 94 Rice/Saka Highlight cards from the campaign login are nice but every active account can get them; they should not raise a listing price.
-4. **Verify ownership before marketplace checkout payout release.** For an order from a published listing paid through checkout, follow our [Konami ID buyer checklist](/news/how-to-verify-clean-konami-id-before-releasing-escrow) and keep payment inside the Order Room until you have logged in yourself and seen the card in **My Team**.`,
-    author_name: "eFootballMarket Valuation Desk",
+This is a gameplay and card-verification guide, not a valuation. eFootballMarket does not calculate a price premium from OVR, card rarity, or player names here; listed prices are seller-set, and active asking prices are not completed-sale evidence.
+
+1. **Check Henry's actual progression.** Ask for an in-game screenshot showing his current level and remaining progression points; do not assume an un-levelled card is at its maximum OVR.
+2. **Distinguish card types.** The 94 Rice/Saka Highlight cards from the campaign login are Highlights, not Epics. Compare the exact card type shown in-game rather than treating all special cards as equivalent.
+3. **Verify card ownership before checkout release.** For an order from a published listing paid through checkout, follow our [Konami ID buyer checklist](/news/how-to-verify-clean-konami-id-before-releasing-escrow) and keep payment inside the Order Room until you have logged in yourself and seen the card in **My Team**.`,
+    author_name: "eFootballMarket Editorial Team",
     cover_image_url: "/images/articles/ef27-henry-big-time-arsenal.jpg",
     is_pinned: false,
     is_published: true,
@@ -288,7 +289,7 @@ The second volume of **National Legends** lets you pick **one Epic for 900 Coins
 - **Profile**: 184 cm / 87 kg, right-footed, **Weak Foot Accuracy High**, **Form Unwavering** (Injury Resistance Low)
 - **Base stats that matter**: Aggression 79, Physical Contact 79, Stamina 80, Tackling 77, Kicking Power 77, Defensive Awareness 76, Defensive Engagement 76, Speed 75.
 
-Wanyama is not a meta DMF compared with Rijkaard or Vieira, but **Tough Marker** on a Legend with Unwavering form makes him a reliable Division 1 rotation piece, and he is the first Harambee Stars legend in eFootball. Expect Kenyan sellers to feature him in listings; price him as a sentimental extra, not a premium Epic. (India received a regional 50 INR Bhutia deal; no equivalent Kenyan offer has been announced.)
+Wanyama is not a meta DMF compared with Rijkaard or Vieira, but **Tough Marker** on a Legend with Unwavering form makes him a reliable Division 1 rotation piece, and he is the first Harambee Stars legend in eFootball. Card performance and personal interest are gameplay considerations, not a platform price assessment; compare seller-set asks independently. (India received a regional 50 INR Bhutia deal; no equivalent Kenyan offer has been announced.)
 
 ## Buyer and Seller Notes
 
@@ -618,30 +619,30 @@ Sharpen your tournament nerve every weekend ahead of the Open qualifiers in our 
   {
     id: "update-november-2026-pack-watch-squad-valuation",
     title:
-      "eFootball 2027 Pack & Market Radar: Epic Quaresma, Ballon d'Or Big Time, Free Forlán & Black Friday Watch",
+      "eFootball 2027 November Pack Watch: Epic Quaresma, Ballon d'Or Big Time, Free Forlán & Black Friday",
     slug: "efootball-2027-november-pack-watch-quaresma-ballon-dor-black-friday",
     category: "update",
     summary:
-      "Which recent October–November 2026 eFootball 2027 packs actually hold long-term resale value in Kenya, what to watch in November's Black Friday campaign, and how to price Clean Konami ID squads in KES.",
-    content: `## How Recent eFootball 2027 Packs Shape Kenyan Squad Prices
+      "A gameplay-focused overview of October–November 2026 eFootball 2027 packs, the Black Friday campaign and buyer checks for seller-listed Clean Konami ID squads. This guide does not estimate account prices.",
+    content: `## Pack and card overview (not price guidance)
 
-Between October's **v6.1.0 / v6.1.1** cycle and November's **Black Friday** build-up, Konami has dropped a dense streak of 150-player boxes, 50-player packs, and 1,500-Coin Partner Club bundles. If you are buying, selling, or swapping an account on [eFootballMarket Kenya](/browse), knowing which cards move real secondary-market value—and which are free login inflation—saves thousands of shillings.
+Between October's **v6.1.0 / v6.1.1** cycle and November's **Black Friday** build-up, Konami has released 150-player boxes, 50-player packs, and 1,500-Coin Partner Club bundles. The notes below discuss gameplay and card availability only. eFootballMarket does not use these observations to calculate squad prices; listing prices are set by sellers, and active asking prices are not completed-sale data.
 
-## Standout Q4 2026 Releases That Hold Resale Demand
+## Standout Q4 2026 releases to compare in-game
 
-1. **Netherlands Epic Trio (Van Basten, Gullit, Rijkaard)**: Still the gold standard for spine value. **Hole Player Ruud Gullit** (*Magnetic Feet + Snap Strike*) and **Build Up CB Frank Rijkaard** (*Fortress + Long-Reach Tackle*) fit every Fluid Formation in the game and command instant buyer interest in Kenya.
-2. **European Clubs Midfielders (Seedorf, Yaya Touré, Xabi Alonso)**: **Yaya Touré** (*Phenomenal Pass + Long-Reach Tackle*) alongside Patrick Vieira remains the benchmark physical midfield pivot in Division 1.
-3. **Epic Ricardo Quaresma (50-Player Debut Pack)**: Making his long-awaited eFootball 2027 Legend debut as a *Cross Specialist / Front Line Poacher* with *Momentum Dribbling* and *Edged Crossing*, Quaresma's 50-player box odds made him a collector favourite.
-4. **World Player of the Year / Ballon d'Or 2026 Pack & Partner Club Packs**: High-ceiling **104+ Big Time / Show Time** attackers (**Kane**, **Mbappé**, **Lamine Yamal**) plus the **Inter 26–27** (Christian Chivu + *Low Screamer* Lautaro Martínez) and **Borussia Dortmund 26–27** (90-Possession Niko Kovač + Show Time Nmecha) 1,500-Coin Club Packs offer tremendous value-per-coin compared to deep 150-box gambles.
-5. **Free Campaign Epics vs Rare Box Epics**: Because **Epic Diego Forlán** (*Low Screamer*) was obtainable via the Halloween Daily Free Draw / 12-attempt guarantee (Oct 22 – Nov 5), experienced Kenyan buyers won't overpay for an account *just* because it shows Forlán or free tutorial Messi—buyers pay premiums for scarce 150-box spines (Vieira, Gullit, Maldini, Araujo, Courtois/Schmeichel/Cech) and **Dual Link-Up 90-Proficiency Managers**.
+1. **Netherlands Epic Trio (Van Basten, Gullit, Rijkaard)**: **Hole Player Ruud Gullit** (*Magnetic Feet + Snap Strike*) and **Build Up CB Frank Rijkaard** (*Fortress + Long-Reach Tackle*) are notable options for a Fluid Formation. This is a gameplay observation, not a price benchmark.
+2. **European Clubs Midfielders (Seedorf, Yaya Touré, Xabi Alonso)**: **Yaya Touré** (*Phenomenal Pass + Long-Reach Tackle*) alongside Patrick Vieira offers a physical midfield pairing to consider for Division 1.
+3. **Epic Ricardo Quaresma (50-Player Debut Pack)**: Quaresma's eFootball 2027 Legend debut is as a *Cross Specialist / Front Line Poacher* with *Momentum Dribbling* and *Edged Crossing*.
+4. **World Player of the Year / Ballon d'Or 2026 Pack & Partner Club Packs**: These include **104+ Big Time / Show Time** attackers (**Kane**, **Mbappé**, **Lamine Yamal**) and the **Inter 26–27** (Christian Chivu + *Low Screamer* Lautaro Martínez) and **Borussia Dortmund 26–27** (90-Possession Niko Kovač + Show Time Nmecha) 1,500-Coin Club Packs. Pack contents are in-game features, not evidence of resale prices.
+5. **Free Campaign Epics vs Box Epics**: **Epic Diego Forlán** (*Low Screamer*) was obtainable via the Halloween Daily Free Draw / 12-attempt guarantee (Oct 22 – Nov 5). When comparing a listing, verify the exact player card and how it was obtained in-game rather than inferring a price from the card name alone.
 
 ## Black Friday Campaign Is Now Live (12 Nov – 3 Dec 2026)
 
 Konami's 12 November maintenance delivered exactly what the cycle promised: a Campaign Hub with Silver/Gold/Platinum Tickets (up to **5,000 Coins**), **Big Time Thierry Henry** in a 250-player Arsenal box, **Arsène Wenger** and **Mikel Arteta** as Dual Link-Up managers, and a **National Legends Selection** that includes Kenya's **Victor Wanyama**. Read the [full update breakdown](/news/efootball-2027-black-friday-update-nov-12-campaign-hub-henry-arsenal) and the [Henry pack review](/news/big-time-thierry-henry-epic-arsenal-fc-pack-review-builds-kenya).
 
-- **Buyer Tip**: Sellers looking to fund fresh Black Friday spins frequently list clean, well-built 3150–3210+ squads at sharp KES prices on the [Main Marketplace](/browse).
+- **Buyer Tip**: Compare the seller-set asking prices on the [Main Marketplace](/browse), but treat active listings as asking prices—not completed sales or an estimate of fair value. Verify the squad in-game before completing an eligible marketplace checkout.
 - **Coin Carryover Reminder**: eFootball Coins **do not transfer across Android <-> iOS** OS families during Data Transfer (Android coins stay on Android; iOS coins stay on iOS), though all **Epic/Big Time/Show Time players, GP, Select Skill Tokens, and Managers** transfer 100% intact! Always match the listing's platform badge if you are buying an account specifically for its unspent Coin stash.`,
-    author_name: "eFootballMarket Valuation Desk",
+    author_name: "eFootballMarket Editorial Team",
     cover_image_url: "/images/articles/ef27-messi-yamal-season-art.jpg",
     is_pinned: false,
     is_published: true,

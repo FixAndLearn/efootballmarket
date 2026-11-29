@@ -2,6 +2,7 @@ import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { ListingService } from "@/services/listingService";
 import { dispatchAdminWhatsAppAlert } from "@/lib/notifications/adminAlert";
+import { isUserAdmin } from "@/lib/security/adminAuth";
 import { redactAccidentalPii, sanitizePublicUsername } from "@/lib/security/publicSanitizer";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
@@ -82,7 +83,6 @@ const listingCreateSchema = z.object({
   konami_id_status: z.enum(["linked_changeable", "unlinked", "linked_immutable"]).default("linked_changeable"),
   linked_email_status: z.enum(["transferable_full_access", "buyer_email_bindable"]).default("transferable_full_access"),
   status: z.enum(["draft", "pending_review", "published"]).default("published"),
-  is_featured: z.boolean().default(false),
   allows_swap: z.boolean().default(false),
   swap_preferences: z
     .string()
@@ -109,10 +109,18 @@ export async function GET(req: NextRequest) {
     const allowsSwap = searchParams.get("swap") === "1";
     const manager = searchParams.get("manager") || undefined;
     const sortBy = (searchParams.get("sortBy") as any) || "newest";
-    const limit = searchParams.get("limit") ? Number(searchParams.get("limit")) : 20;
-    const offset = searchParams.get("offset") ? Number(searchParams.get("offset")) : 0;
+    const limitParam = searchParams.get("limit");
+    const offsetParam = searchParams.get("offset");
+    const requestedLimit = limitParam === null ? 20 : Number(limitParam);
+    const requestedOffset = offsetParam === null ? 0 : Number(offsetParam);
+    const limit = Number.isFinite(requestedLimit)
+      ? Math.min(100, Math.max(1, Math.trunc(requestedLimit)))
+      : 20;
+    const offset = Number.isFinite(requestedOffset)
+      ? Math.min(50_000, Math.max(0, Math.trunc(requestedOffset)))
+      : 0;
 
-    const supabase = createServerSupabaseClient();
+    const supabase = await createServerSupabaseClient();
     const service = new ListingService(supabase);
 
     const result = await service.getListings({
@@ -140,7 +148,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const supabase = createServerSupabaseClient();
+    const supabase = await createServerSupabaseClient();
     const {
       data: { user },
     } = await supabase.auth.getUser();
@@ -178,6 +186,22 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       );
     }
+
+    // Do not let a suspended account bypass moderation by creating a fresh
+    // listing. Read suspension from the authenticated user's profile before
+    // the service-role profile upsert below.
+    const { data: sellerProfile, error: sellerProfileError } = await supabase
+      .from("profiles")
+      .select("role, is_suspended")
+      .eq("id", user.id)
+      .maybeSingle();
+    if (sellerProfileError) {
+      return NextResponse.json({ error: "Could not verify account status. Please try again." }, { status: 503 });
+    }
+    if (sellerProfile?.is_suspended) {
+      return NextResponse.json({ error: "Suspended accounts cannot create or publish listings." }, { status: 403 });
+    }
+    const isAdmin = isUserAdmin(user.email, sellerProfile?.role, sellerProfile?.is_suspended);
 
     // 1. Ensure the seller's profile record exists in public.profiles table
     const adminSupabase = createAdminClient();
@@ -272,6 +296,9 @@ export async function POST(req: NextRequest) {
       sanitizedDescription.includes("Buyer protection applies only to eligible orders from this published listing paid through eFootballMarket checkout.");
     const listingData = {
       ...rawListingData,
+      // Enforce moderation at the trusted API boundary: ordinary sellers cannot
+      // self-publish by changing the client payload or bypassing the form.
+      status: isAdmin ? rawListingData.status : "pending_review",
       title: redactAccidentalPii(rawListingData.title),
       description: hasRequiredListingDisclosure
         ? sanitizedDescription
@@ -316,6 +343,20 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    let reviewNotificationCreated = false;
+    if (listing.status === "pending_review") {
+      const { error: reviewNoticeError } = await primaryClient.from("notifications").insert({
+        recipient_id: user.id,
+        type: "listing_submitted_for_review",
+        title: "Listing submitted for review",
+        message: `Your listing "${listing.title}" has been received and is waiting for admin review. It is not public yet. We will notify you in your Notifications Center when it is approved and published, or if changes are needed.`,
+        action_url: "/notifications",
+        is_read: false,
+      });
+      reviewNotificationCreated = !reviewNoticeError;
+      if (reviewNoticeError) console.warn("Could not create listing review submission notice:", reviewNoticeError.message);
+    }
+
     // Automated WhatsApp alert to Escrow Desk (+254105472373)
     dispatchAdminWhatsAppAlert({
       eventType: "NEW_LISTING_CREATED",
@@ -326,7 +367,7 @@ export async function POST(req: NextRequest) {
       sellerPhone: phoneNumber,
     }).catch(() => {});
 
-    return NextResponse.json({ success: true, listing }, { status: 201 });
+    return NextResponse.json({ success: true, listing, reviewNotificationCreated }, { status: 201 });
   } catch (error: any) {
     console.error("Listing creation API error:", error);
     return NextResponse.json(

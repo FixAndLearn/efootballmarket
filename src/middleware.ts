@@ -1,6 +1,8 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { isSuperAdminEmail } from "./lib/security/adminAuth";
+import { getSupabaseCookieOptions } from "./lib/supabase/cookieOptions";
+import type { AuthError, User } from "@supabase/supabase-js";
 
 const EXTERNAL_WEBHOOK_PATHS = [
   "/api/payments/mpesa/callback",
@@ -28,22 +30,19 @@ export async function middleware(request: NextRequest) {
     MUTATING_METHODS.has(request.method) &&
     !EXTERNAL_WEBHOOK_PATHS.some((p) => pathname.startsWith(p))
   ) {
-    const isServerBearerRoute =
-      (pathname.startsWith("/api/cron/") || pathname.startsWith("/api/admin/")) &&
-      Boolean(request.headers.get("authorization")?.startsWith("Bearer "));
     const originHeader = request.headers.get("origin");
     const secFetchSite = request.headers.get("sec-fetch-site");
     const hostHeader =
       request.headers.get("x-forwarded-host") || request.headers.get("host");
 
-    if (!isServerBearerRoute && !originHeader && secFetchSite === "cross-site") {
+    if (!originHeader && secFetchSite === "cross-site") {
       return NextResponse.json(
         { error: "Forbidden: Cross-site request blocked by Edge Fetch-Metadata policy." },
         { status: 403 }
       );
     }
 
-    if (!isServerBearerRoute && originHeader && hostHeader) {
+    if (originHeader && hostHeader) {
       try {
         const originHost = new URL(originHeader).host.toLowerCase();
         const expectedHosts = hostHeader
@@ -144,6 +143,10 @@ export async function middleware(request: NextRequest) {
   }
 
   const supabase = createServerClient(supabaseUrl, supabaseAnonKey, {
+    cookieOptions: getSupabaseCookieOptions(
+      request.nextUrl.hostname,
+      request.cookies.get("efm_remember_device")?.value === "1"
+    ),
     cookies: {
       getAll() {
         return request.cookies.getAll();
@@ -160,12 +163,21 @@ export async function middleware(request: NextRequest) {
     },
   });
 
-  if (pathname.startsWith("/admin")) {
-    const {
-      data: { user },
-      error: authError,
-    } = await supabase.auth.getUser();
+  // Refresh SSR auth cookies on page navigations. Previously getUser() ran only
+  // for /admin, so an OAuth session cookie that needed rotation could be
+  // dropped on the first ordinary page load and bounce users back to login.
+  // Keep API handlers on their own auth path, and leave the OAuth callback
+  // untouched so its PKCE code exchange owns that request's cookies.
+  let verifiedUser: User | null = null;
+  let authError: AuthError | null = null;
+  if (!pathname.startsWith("/api/") && pathname !== "/auth/callback") {
+    const authResult = await supabase.auth.getUser();
+    verifiedUser = authResult.data.user;
+    authError = authResult.error;
+  }
 
+  if (pathname.startsWith("/admin")) {
+    const user = verifiedUser;
     if (authError || !user) {
       const loginUrl = new URL("/login", request.url);
       loginUrl.searchParams.set("redirect", pathname);

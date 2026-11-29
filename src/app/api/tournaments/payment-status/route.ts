@@ -49,13 +49,23 @@ export async function GET(req: NextRequest) {
     const phoneNumber = searchParams.get("phone") || searchParams.get("phoneNumber");
     const forceCheck = searchParams.get("forceCheck") === "true";
 
-    const supabase = createServerSupabaseClient();
+    const supabase = await createServerSupabaseClient();
     const {
       data: { user: authUser },
     } = await supabase.auth.getUser();
 
     const sanitizeParticipant = (p: any) =>
-      p ? { ...p, phone_number: maskPhoneNumber(p.phone_number) } : p;
+      p
+        ? {
+            gamer_tag: p.gamer_tag,
+            friend_id: p.friend_id,
+            phone_number: maskPhoneNumber(p.phone_number),
+            payment_status: p.payment_status,
+            payment_method: p.payment_method,
+            amount_paid: p.amount_paid,
+            seed: p.seed,
+          }
+        : null;
 
     // 1. Resolve payment record
     let payment = checkoutRequestId ? await TournamentService.getTournamentPayment(checkoutRequestId) : null;
@@ -66,6 +76,22 @@ export async function GET(req: NextRequest) {
         tournamentId,
         safeUserId,
         phoneNumber ? mpesaClient.normalizePhoneNumber(phoneNumber) : undefined
+      );
+    }
+
+    const isPaymentOwner = Boolean(
+      authUser && payment?.user_id && payment.user_id === authUser.id
+    );
+    if (payment && authUser && payment.user_id && payment.user_id !== authUser.id) {
+      return NextResponse.json(
+        { error: "This payment request belongs to another account." },
+        { status: 403, headers: NO_CACHE_HEADERS }
+      );
+    }
+    if (payment && forceCheck && !isPaymentOwner) {
+      return NextResponse.json(
+        { error: "Sign in to the account that started this payment before confirming a failed prompt." },
+        { status: 403, headers: NO_CACHE_HEADERS }
       );
     }
 
@@ -118,7 +144,7 @@ export async function GET(req: NextRequest) {
         );
       }
 
-      const safeReceipt = authUser
+      const safeReceipt = isPaymentOwner
         ? receipt
         : `${receipt.slice(0, 3)}****${receipt.slice(-2)}`;
 
@@ -150,8 +176,11 @@ export async function GET(req: NextRequest) {
     const idToPoll = sanitizeTransactionId(
       payment?.checkout_request_id || payment?.merchant_request_id
     );
-    if (payment && idToPoll && mpesaClient.isUnifiedPay()) {
-      const liveStatus = await mpesaClient.checkUnifiedPayStatus(idToPoll);
+    if (payment && idToPoll && mpesaClient.supportsIncomingStatusChecks()) {
+      const liveStatus = await mpesaClient.checkIncomingPaymentStatus(
+        idToPoll,
+        payment.merchant_request_id || undefined
+      );
       const expectedAmt = normalizePositiveAmount(payment.amount);
       const settledAmt = normalizePositiveAmount(liveStatus?.amount);
       const receipt = normalizeMpesaReceiptNumber(liveStatus?.receiptNumber);
@@ -167,7 +196,7 @@ export async function GET(req: NextRequest) {
         amountsMatch(settledAmt, expectedAmt)
       ) {
         const settlement: VerifiedMpesaSettlement = {
-          provider: "unifiedpay",
+          provider: mpesaClient.getIncomingPaymentProvider(),
           verificationMethod: "provider_status_query",
           providerStatus: "completed",
           transactionId: idToPoll,
@@ -200,7 +229,9 @@ export async function GET(req: NextRequest) {
         return NextResponse.json(
           {
             status: "completed",
-            receiptNumber: authUser ? receipt : `${String(receipt).slice(0, 3)}****`,
+            receiptNumber: isPaymentOwner
+              ? receipt
+              : `${String(receipt).slice(0, 3)}****`,
             resultCode: 0,
             resultDesc: "Payment verified by the provider",
             participant: sanitizeParticipant(confirmResult.participant),

@@ -33,9 +33,23 @@ export const updateGoogleConsent = (consent: CookieConsentState) => {
   }
 };
 
+// Never enqueue analytics or advertising events unless the user has opted in.
+const readConsent = (): CookieConsentState | null => {
+  if (typeof window === "undefined") return null;
+  try {
+    const saved = localStorage.getItem("efootball_cookie_consent");
+    return saved ? (JSON.parse(saved) as CookieConsentState) : null;
+  } catch {
+    return null;
+  }
+};
+
+export const hasAnalyticsConsent = (): boolean => readConsent()?.analytics === true;
+export const hasAdvertisingConsent = (): boolean => readConsent()?.advertising === true;
+
 // Track Page Views
 export const pageview = (url: string) => {
-  if (typeof window === "undefined") return;
+  if (!hasAnalyticsConsent()) return;
   const w = window as any;
   w.dataLayer = w.dataLayer || [];
   w.dataLayer.push({
@@ -61,7 +75,7 @@ export const trackEvent = ({
   label?: string;
   value?: number;
 }) => {
-  if (typeof window === "undefined") return;
+  if (!hasAnalyticsConsent()) return;
   const w = window as any;
   w.dataLayer = w.dataLayer || [];
   w.dataLayer.push({

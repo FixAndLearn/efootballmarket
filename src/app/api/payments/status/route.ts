@@ -57,7 +57,7 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    const userClient = createServerSupabaseClient();
+    const userClient = await createServerSupabaseClient();
     const {
       data: { user },
     } = await userClient.auth.getUser();
@@ -107,7 +107,7 @@ export async function GET(req: NextRequest) {
     } else if (checkoutRequestId) {
       const { data: byCheckout } = await primaryClient
         .from("payments")
-        .select("*, order:orders(total_amount, status)")
+        .select("*, order:orders(total_amount, status, buyer_id, seller_id)")
         .eq("checkout_request_id", checkoutRequestId)
         .order("created_at", { ascending: false })
         .limit(1);
@@ -117,12 +117,34 @@ export async function GET(req: NextRequest) {
       } else {
         const { data: byMerchant } = await primaryClient
           .from("payments")
-          .select("*, order:orders(total_amount, status)")
+          .select("*, order:orders(total_amount, status, buyer_id, seller_id)")
           .eq("merchant_request_id", checkoutRequestId)
           .order("created_at", { ascending: false })
           .limit(1);
         payment = byMerchant?.[0];
       }
+    }
+
+    const paymentOrder = Array.isArray(payment?.order)
+      ? payment.order[0]
+      : payment?.order;
+    if (
+      payment &&
+      user &&
+      paymentOrder &&
+      paymentOrder.buyer_id !== user.id &&
+      paymentOrder.seller_id !== user.id
+    ) {
+      return NextResponse.json(
+        { error: "Forbidden payment status lookup" },
+        { status: 403, headers: NO_CACHE_HEADERS }
+      );
+    }
+    if (payment && user && !paymentOrder && (!order || (order.buyer_id !== user.id && order.seller_id !== user.id))) {
+      return NextResponse.json(
+        { error: "Could not verify payment ownership" },
+        { status: 503, headers: NO_CACHE_HEADERS }
+      );
     }
 
     const storedTransactionIds = [
@@ -172,7 +194,11 @@ export async function GET(req: NextRequest) {
         );
       }
 
-      const safeReceipt = user
+      const ownsLinkedOrder = Boolean(
+        user &&
+          (linkedOrder.buyer_id === user.id || linkedOrder.seller_id === user.id)
+      );
+      const safeReceipt = ownsLinkedOrder
         ? completedReceipt
         : `${completedReceipt.slice(0, 3)}****${completedReceipt.slice(-2)}`;
       return NextResponse.json(
@@ -194,10 +220,13 @@ export async function GET(req: NextRequest) {
     if (
       payment &&
       transIdToCheck &&
-      mpesaClient.isUnifiedPay() &&
+      mpesaClient.supportsIncomingStatusChecks() &&
       (forceCheck || payment.status === "pending")
     ) {
-      const liveStatus = await mpesaClient.checkUnifiedPayStatus(transIdToCheck);
+      const liveStatus = await mpesaClient.checkIncomingPaymentStatus(
+        transIdToCheck,
+        payment?.merchant_request_id
+      );
       const linkedOrder = Array.isArray(payment.order)
         ? payment.order[0]
         : payment.order;
@@ -218,7 +247,7 @@ export async function GET(req: NextRequest) {
         amountsMatch(settledAmount, expectedPaymentAmount)
       ) {
         const settlement: VerifiedMpesaSettlement = {
-          provider: "unifiedpay",
+          provider: mpesaClient.getIncomingPaymentProvider(),
           verificationMethod: "provider_status_query",
           providerStatus: "completed",
           transactionId: transIdToCheck,
@@ -234,7 +263,10 @@ export async function GET(req: NextRequest) {
         return NextResponse.json(
           {
             status: "completed",
-            receiptNumber: receipt,
+            receiptNumber:
+              user && (order?.buyer_id === user.id || order?.seller_id === user.id)
+                ? receipt
+                : `${receipt.slice(0, 3)}****${receipt.slice(-2)}`,
             resultCode: 0,
             resultDesc: "Payment verified by the provider and locked in escrow",
           },
@@ -270,7 +302,7 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const ip = getClientIp(req);
-    const supabase = createServerSupabaseClient();
+    const supabase = await createServerSupabaseClient();
     const {
       data: { user },
     } = await supabase.auth.getUser();
@@ -427,8 +459,11 @@ export async function POST(req: NextRequest) {
         existingOrderPayment?.merchant_request_id
     );
 
-    if (transId && existingOrderPayment && mpesaClient.isUnifiedPay()) {
-      const liveStatus = await mpesaClient.checkUnifiedPayStatus(transId);
+    if (transId && existingOrderPayment && mpesaClient.supportsIncomingStatusChecks()) {
+      const liveStatus = await mpesaClient.checkIncomingPaymentStatus(
+        transId,
+        existingOrderPayment.merchant_request_id
+      );
       const liveReceipt = normalizeMpesaReceiptNumber(liveStatus?.receiptNumber);
       const liveAmount = normalizePositiveAmount(liveStatus?.amount);
       const paymentAmount = normalizePositiveAmount(existingOrderPayment.amount);
@@ -444,7 +479,7 @@ export async function POST(req: NextRequest) {
         amountsMatch(liveAmount, expectedAmountValue)
       ) {
         const settlement: VerifiedMpesaSettlement = {
-          provider: "unifiedpay",
+          provider: mpesaClient.getIncomingPaymentProvider(),
           verificationMethod: "provider_status_query",
           providerStatus: "completed",
           transactionId: transId,
@@ -477,7 +512,7 @@ export async function POST(req: NextRequest) {
     // Log receipt claim for Admin statement reconciliation on Till 1572931.
     const now = new Date().toISOString();
     if (existingOrderPayment) {
-      await primaryClient
+      const { error: claimUpdateError } = await primaryClient
         .from("payments")
         .update({
           raw_callback: {
@@ -489,8 +524,15 @@ export async function POST(req: NextRequest) {
           },
         })
         .eq("id", existingOrderPayment.id);
+      if (claimUpdateError) {
+        console.error("Manual receipt claim could not be saved:", claimUpdateError.message);
+        return NextResponse.json(
+          { error: "Receipt claim could not be recorded. No payment status was changed; try again later." },
+          { status: 503, headers: NO_CACHE_HEADERS }
+        );
+      }
     } else {
-      await primaryClient.from("payments").insert({
+      const { error: claimInsertError } = await primaryClient.from("payments").insert({
         order_id: orderId,
         payment_method: "mpesa",
         phone_number: user.phone || "254700000000",
@@ -506,17 +548,25 @@ export async function POST(req: NextRequest) {
           verification_state: "awaiting_statement_reconciliation",
         },
       });
+      if (claimInsertError) {
+        console.error("Manual receipt claim could not be inserted:", claimInsertError.message);
+        return NextResponse.json(
+          { error: "Receipt claim could not be recorded. No payment status was changed; try again later." },
+          { status: 503, headers: NO_CACHE_HEADERS }
+        );
+      }
     }
 
     dispatchAdminOrderAlert({
       orderId,
       orderNumber: order.order_number,
-      listingTitle: `${order.listing?.title || "Squad"} [VERIFY TILL 1572931 RECEIPT: ${cleanReceipt}]`,
+      listingTitle: order.listing?.title || "Squad",
+      details: "Buyer submitted a receipt claim. It is unverified; wait for provider confirmation before treating it as paid.",
       amount: expectedAmount,
       currency: order.currency || "KES",
       buyerPhone: user.phone || "",
       receiptNumber: cleanReceipt,
-      eventType: "NEW_ORDER_CREATED",
+      eventType: "PAYMENT_SUBMITTED",
     }).catch((err) => console.warn("Manual receipt admin alert error:", err));
 
     return NextResponse.json(

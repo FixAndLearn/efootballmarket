@@ -32,9 +32,9 @@ export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 interface SellerStorefrontProps {
-  params: {
+  params: Promise<{
     username: string;
-  };
+  }>;
 }
 
 function safelyDecodeRouteSegment(rawSegment: string): string {
@@ -52,7 +52,7 @@ async function fetchSellerByUsername(rawUsername: string) {
     .trim();
   if (!decoded) return null;
 
-  const userSupabase = createServerSupabaseClient();
+  const userSupabase = await createServerSupabaseClient();
   const {
     data: { user: viewer },
   } = await userSupabase.auth.getUser();

@@ -161,6 +161,8 @@ export async function POST(req: NextRequest) {
     const configuredSecret = (
       provider === "safaricom"
         ? process.env.MPESA_WEBHOOK_SECRET
+        : provider === "paywave"
+        ? process.env.PAYWAVE_WEBHOOK_SECRET
         : process.env.UNIFIEDPAY_WEBHOOK_SECRET
     )?.trim();
     const providedSecret = extractProvidedSecret(req);
@@ -178,6 +180,14 @@ export async function POST(req: NextRequest) {
     if (provider === "safaricom") {
       if (!configuredSecret) {
         return rejected("M-Pesa callback verification is not configured", 503);
+      }
+      if (!sharedSecretVerified) {
+        return rejected("Unauthorized webhook secret", 401);
+      }
+    }
+    if (provider === "paywave") {
+      if (!configuredSecret) {
+        return rejected("Paywave webhook verification is not configured", 503);
       }
       if (!sharedSecretVerified) {
         return rejected("Unauthorized webhook secret", 401);
@@ -217,19 +227,40 @@ export async function POST(req: NextRequest) {
       return rejected("No matching payment record", 404);
     }
 
-    if (!parsed.isSuccess) {
+    // Paywave webhooks are triggers, not settlement proof. Query its API before
+    // either marking a payment failed or settling it as successful.
+    const paywaveStatus =
+      provider === "paywave"
+        ? await mpesaClient.checkPaywaveStatus(transactionId, merchantRequestId)
+        : null;
+    if (provider === "paywave" && !paywaveStatus) {
+      return rejected("Paywave transaction status could not be verified", 503);
+    }
+    if (
+      provider === "paywave" &&
+      !paywaveStatus?.isSuccess &&
+      paywaveStatus?.resultCode !== 1037
+    ) {
+      return rejected("Paywave transaction is still pending", 503);
+    }
+
+    const isVerifiedFailure =
+      provider === "paywave"
+        ? paywaveStatus?.resultCode === 1037
+        : !parsed.isSuccess;
+    if (isVerifiedFailure) {
       if (tournamentPayment) {
         await TournamentService.failTournamentPayment(
           transactionId,
-          parsed.resultDesc
+          paywaveStatus?.resultDesc ?? parsed.resultDesc
         );
       } else {
         const paymentService = new PaymentService(adminSupabase!);
         await paymentService.processFailureCallback(
           checkoutRequestId,
           merchantRequestId,
-          parsed.resultCode,
-          parsed.resultDesc,
+          paywaveStatus?.resultCode ?? parsed.resultCode,
+          paywaveStatus?.resultDesc ?? parsed.resultDesc,
           body
         );
       }
@@ -270,8 +301,11 @@ export async function POST(req: NextRequest) {
     }
 
     let settlement: VerifiedMpesaSettlement;
-    if (provider === "unifiedpay") {
-      const upstream = await mpesaClient.checkUnifiedPayStatus(transactionId);
+    if (provider === "unifiedpay" || provider === "paywave") {
+      const upstream =
+        provider === "paywave"
+          ? paywaveStatus
+          : await mpesaClient.checkUnifiedPayStatus(transactionId);
       const upstreamReceipt = normalizeMpesaReceiptNumber(upstream?.receiptNumber);
       const upstreamAmount = normalizePositiveAmount(upstream?.amount);
       if (

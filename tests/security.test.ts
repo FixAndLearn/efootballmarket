@@ -198,7 +198,15 @@ test("ListingService.updateListing blocks seller status tampering and strips res
 test("Regression guards for profile upsert bug, scammer check constraint, and user_roles sync", () => {
   const profilePage = readRepoFile("src/app/profile/page.tsx");
   assert.equal(profilePage.includes('.from("profiles").upsert('), false);
-  assert.equal(profilePage.includes('.from("profiles")\n        .update('), true);
+  assert.equal(profilePage.includes('fetch("/api/profile"'), true);
+
+  const profileRoute = readRepoFile("src/app/api/profile/route.ts");
+  assert.equal(profileRoute.includes('.from("profiles").update('), true);
+  assert.equal(profileRoute.includes('.from("user_roles")'), true);
+
+  const adminListingsRoute = readRepoFile("src/app/api/admin/listings/route.ts");
+  assert.equal(adminListingsRoute.includes('status: "archived"'), true);
+  assert.equal(adminListingsRoute.includes('status: "cancelled"'), false);
 
   const scammersRoute = readRepoFile("src/app/api/admin/scammers/route.ts");
   assert.equal(scammersRoute.includes('nextStatus = action === "verify" ? "verified" : "dismissed"'), true);

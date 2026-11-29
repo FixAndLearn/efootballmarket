@@ -653,7 +653,7 @@ export default function TournamentsClient({ initialTournaments = [] }: Tournamen
                     {/* Invite Players Trigger */}
                     <div className="flex items-center gap-2 pt-1">
                       <a
-                        href={`https://wa.me/?text=${encodeURIComponent(
+                        href={`https://api.whatsapp.com/send?text=${encodeURIComponent(
                           `Join my eFootball tournament "${t.title}"!\n${t.status === "registration_open" ? "Projected Prize Pool (if all slots fill)" : "Prize Pool"}: KES ${t.prize_pool_kes.toLocaleString()}\nEntry Fee: ${
                             t.entry_fee_kes > 0 ? `KES ${t.entry_fee_kes}` : "FREE"
                           }\nFormat: ${t.format}\n\nRegister now: https://efootballmarket.co.ke/tournaments?join=${t.id}`

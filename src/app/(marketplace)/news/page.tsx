@@ -26,13 +26,14 @@ export const metadata: Metadata = {
 export default async function NewsFeedPage({
   searchParams,
 }: {
-  searchParams?: { category?: string };
+  searchParams?: Promise<{ category?: string }>;
 }) {
-  const supabase = createServerSupabaseClient();
+  const resolvedSearchParams = await searchParams;
+  const supabase = await createServerSupabaseClient();
   const primaryClient = hasServiceRoleKey() ? createAdminClient() : supabase;
   const service = new NewsService(primaryClient);
   const articles = await service.getPublishedArticles();
-  const initialCategory = searchParams?.category || "all";
+  const initialCategory = resolvedSearchParams?.category || "all";
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 w-full">

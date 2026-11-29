@@ -31,6 +31,7 @@ export function isValidSettlementEvidence(
   verificationMethod: unknown
 ): boolean {
   return (
+    (provider === "paywave" && verificationMethod === "provider_status_query") ||
     (provider === "unifiedpay" && verificationMethod === "provider_status_query") ||
     (provider === "safaricom" &&
       verificationMethod === "authenticated_callback_and_status_query")

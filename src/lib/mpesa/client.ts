@@ -28,6 +28,9 @@ class MpesaService {
   private unifiedPayKey: string;
   private unifiedPaySecret: string;
   private unifiedPayTill: string;
+  private paywaveApiKey: string;
+  private paywaveEmail: string;
+  private incomingPaymentProvider: "paywave" | "unifiedpay" | "safaricom";
 
   constructor() {
     this.consumerKey = process.env.MPESA_CONSUMER_KEY || "";
@@ -52,6 +55,47 @@ class MpesaService {
       process.env.UNIFIEDPAY_TILL_NUMBER ||
       process.env.MPESA_SHORTCODE ||
       "1572931";
+    this.paywaveApiKey = process.env.PAYWAVE_API_KEY?.trim() || "";
+    this.paywaveEmail = process.env.PAYWAVE_EMAIL?.trim() || "";
+    const configuredProvider = (process.env.INCOMING_PAYMENT_PROVIDER || "paywave").trim().toLowerCase();
+    this.incomingPaymentProvider =
+      configuredProvider === "unifiedpay" || configuredProvider === "safaricom"
+        ? configuredProvider
+        : "paywave";
+  }
+
+  public getIncomingPaymentProvider(): "paywave" | "unifiedpay" | "safaricom" {
+    return this.incomingPaymentProvider;
+  }
+
+  public isIncomingProviderConfigured(): boolean {
+    if (this.incomingPaymentProvider === "paywave") return this.isPaywave();
+    if (this.incomingPaymentProvider === "unifiedpay") return this.isUnifiedPay();
+    return this.hasDarajaCredentials();
+  }
+
+  public supportsIncomingStatusChecks(): boolean {
+    return (
+      (this.incomingPaymentProvider === "paywave" && this.isPaywave()) ||
+      (this.incomingPaymentProvider === "unifiedpay" && this.isUnifiedPay())
+    );
+  }
+
+  public async checkIncomingPaymentStatus(
+    transactionId: string,
+    merchantRequestId?: string
+  ): Promise<ParsedMpesaCallback | null> {
+    if (this.incomingPaymentProvider === "paywave") {
+      return this.checkPaywaveStatus(transactionId, merchantRequestId);
+    }
+    if (this.incomingPaymentProvider === "unifiedpay") {
+      return this.checkUnifiedPayStatus(transactionId);
+    }
+    return null;
+  }
+
+  public isPaywave(): boolean {
+    return Boolean(this.paywaveApiKey && this.paywaveEmail);
   }
 
   public isUnifiedPay(): boolean {
@@ -60,6 +104,14 @@ class MpesaService {
 
   public getCallbackProvider(body: any): MpesaProvider | null {
     if (body?.Body?.stkCallback) return "safaricom";
+    if (
+      body &&
+      typeof body === "object" &&
+      (body.TransactionID || body.TransactionReceipt) &&
+      (body.ResponseCode !== undefined || body.ResponseDescription || body.TransactionReference)
+    ) {
+      return "paywave";
+    }
     if (
       body &&
       typeof body === "object" &&
@@ -226,7 +278,62 @@ class MpesaService {
   }
 
   /**
-   * Initiates STK Push (via UnifiedPay or Safaricom Daraja) to customer's handset.
+   * Initiates a collection through Paywave Express. Its API key is server-only;
+   * settlement is never trusted from the webhook alone and is queried upstream.
+   */
+  private async initiatePaywaveStkPush(
+    params: StkPushParams,
+    phone: string,
+    onRequestStart?: () => void
+  ): Promise<StkPushResponse> {
+    if (!this.isPaywave()) {
+      throw new Error("Paywave API credentials are not configured on the server.");
+    }
+
+    onRequestStart?.();
+    const response = await fetch("https://paywavexpress.co.ke/v1/stkpush", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        api_key: this.paywaveApiKey,
+        email: this.paywaveEmail,
+        amount: String(Math.round(params.amount)),
+        msisdn: phone,
+        reference: params.orderNumber,
+      }),
+      signal: AbortSignal.timeout(15000),
+    });
+
+    let data: any;
+    try {
+      data = await response.json();
+    } catch {
+      throw new Error("Paywave returned an unreadable payment response.");
+    }
+
+    const responseCode = String(data?.ResponseCode ?? "");
+    const transactionId = String(data?.transaction_request_id || "").trim();
+    const checkoutId = String(data?.CheckoutRequestID || "").trim();
+    const merchantId = String(data?.MerchantRequestID || "").trim();
+    if (!response.ok || responseCode !== "0" || (!transactionId && !checkoutId)) {
+      const reason = this.sanitizeProviderError(String(data?.errorMessage || data?.message || ""));
+      throw new Error(`Paywave STK request failed${reason ? `: ${reason}` : ` (HTTP ${response.status})`}.`);
+    }
+
+    const requestId = transactionId || checkoutId;
+    return {
+      MerchantRequestID: merchantId || requestId,
+      CheckoutRequestID: requestId,
+      ResponseCode: "0",
+      ResponseDescription: String(data?.message || "Paywave payment initiated"),
+      CustomerMessage:
+        String(data?.message || "") ||
+        "Please check your phone and enter your M-Pesa PIN to complete payment.",
+    };
+  }
+
+  /**
+   * Initiates the configured incoming-payment provider's STK request.
    */
   public async initiateStkPush(
     params: StkPushParams,
@@ -234,8 +341,14 @@ class MpesaService {
   ): Promise<StkPushResponse> {
     const phone = this.normalizePhoneNumber(params.phoneNumber);
 
-    // 1. If configured with UnifiedPay (Till 1572931)
-    if (this.isUnifiedPay()) {
+    if (this.incomingPaymentProvider === "paywave") {
+      return this.initiatePaywaveStkPush(params, phone, onRequestStart);
+    }
+
+    if (this.incomingPaymentProvider === "unifiedpay") {
+      if (!this.isUnifiedPay()) throw new Error("UnifiedPay credentials are not configured.");
+
+    // Explicit legacy provider mode for reconciliation / controlled rollback.
       const url = `https://unifiedpay.co.ke/auth/cred/${encodeURIComponent(
         this.unifiedPayKey
       )}/${encodeURIComponent(this.unifiedPaySecret)}/sendstk`;
@@ -349,6 +462,75 @@ class MpesaService {
       .replace(/\s+/g, " ")
       .trim()
       .slice(0, 300);
+  }
+
+  /**
+   * Queries Paywave by the provider request ID and returns only a response tied
+   * back to the expected request or merchant ID. The webhook is only a trigger.
+   */
+  public async checkPaywaveStatus(
+    transactionId: string,
+    expectedMerchantRequestId?: string
+  ): Promise<ParsedMpesaCallback | null> {
+    if (!this.isPaywave() || !transactionId) return null;
+
+    try {
+      const response = await fetch("https://paywavexpress.co.ke/v1/tstatus", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          api_key: this.paywaveApiKey,
+          email: this.paywaveEmail,
+          transaction_request_id: transactionId,
+        }),
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!response.ok) return null;
+
+      const data = await response.json();
+      if (!data || typeof data !== "object") return null;
+
+      const returnedTransactionId = String(
+        data.transaction_request_id || data.TransactionID || ""
+      ).trim();
+      const returnedCheckoutId = String(data.CheckoutRequestID || "").trim();
+      const returnedMerchantId = String(data.MerchantRequestID || "").trim();
+      const identityMatched =
+        [returnedTransactionId, returnedCheckoutId].includes(transactionId) ||
+        Boolean(
+          expectedMerchantRequestId &&
+            returnedMerchantId &&
+            returnedMerchantId === expectedMerchantRequestId
+        );
+      if (!identityMatched) return null;
+
+      const status = String(data.TransactionStatus || "").trim().toLowerCase();
+      const resultCode = String(data.ResultCode ?? "").trim();
+      const receipt = normalizeMpesaReceiptNumber(
+        data.TransactionReceipt || data.receiptNumber
+      );
+      const amount = normalizePositiveAmount(data.TransactionAmount ?? data.amount);
+      const isSuccess =
+        ["completed", "success", "successful", "paid"].includes(status) &&
+        resultCode === "200" &&
+        Boolean(receipt) &&
+        amount !== null;
+      const isFailed = ["failed", "cancelled", "rejected"].includes(status);
+
+      return {
+        merchantRequestId: returnedMerchantId || expectedMerchantRequestId || "",
+        checkoutRequestId: transactionId,
+        resultCode: isSuccess ? 0 : isFailed ? 1037 : 100,
+        resultDesc: String(data.ResultDesc || status || "Paywave payment pending"),
+        receiptNumber: receipt || undefined,
+        amount: amount === null ? undefined : amount,
+        phoneNumber: data.Msisdn || undefined,
+        transactionDate: data.TransactionDate,
+        isSuccess,
+      };
+    } catch {
+      return null;
+    }
   }
 
   /**
@@ -556,6 +738,26 @@ class MpesaService {
   public parseCallback(body: AnyCallbackBody | any): ParsedMpesaCallback {
     const payload = body && typeof body === "object" ? body : {};
 
+    if (this.getCallbackProvider(payload) === "paywave") {
+      const responseCode = String(payload.ResponseCode ?? "").trim();
+      const checkoutRequestId = String(
+        payload.TransactionID || payload.transaction_request_id || payload.CheckoutRequestID || ""
+      ).trim();
+      const amount = normalizePositiveAmount(payload.TransactionAmount);
+      const isSuccess = responseCode === "0" && Boolean(checkoutRequestId);
+      return {
+        merchantRequestId: String(payload.MerchantRequestID || "").trim(),
+        checkoutRequestId,
+        resultCode: isSuccess ? 0 : Number(responseCode || 1),
+        resultDesc: String(payload.ResponseDescription || "Paywave callback received"),
+        receiptNumber: payload.TransactionReceipt || undefined,
+        amount: amount === null ? undefined : amount,
+        phoneNumber: payload.Msisdn || undefined,
+        transactionDate: payload.TransactionDate,
+        isSuccess,
+      };
+    }
+
     if (this.getCallbackProvider(payload) === "unifiedpay") {
       const statusStr = String(payload.TransactionStatus || "").trim().toLowerCase();
       const transactionCode = String(payload.TransactionCode ?? "").trim();
@@ -655,6 +857,18 @@ class MpesaService {
     };
   }
 
+  private protectedB2CCallbackUrl(path: string, withdrawalId?: string): string {
+    const appUrl = process.env.NEXT_PUBLIC_APP_URL?.trim();
+    const secret = process.env.MPESA_WEBHOOK_SECRET?.trim();
+    if (!appUrl || !secret) {
+      throw new Error("B2C callback base URL and MPESA_WEBHOOK_SECRET must be configured.");
+    }
+    const url = new URL(path, appUrl.endsWith("/") ? appUrl : `${appUrl}/`);
+    url.searchParams.set("secret", secret);
+    if (withdrawalId) url.searchParams.set("withdrawalId", withdrawalId);
+    return url.toString();
+  }
+
   /**
    * Initiates B2C Payout to seller handset for balance withdrawals.
    */
@@ -673,8 +887,14 @@ class MpesaService {
       PartyA: b2cShortcode,
       PartyB: phone,
       Remarks: params.remarks,
-      QueueTimeOutURL: `${process.env.NEXT_PUBLIC_APP_URL}/api/withdrawals/queue-timeout`,
-      ResultURL: `${process.env.NEXT_PUBLIC_APP_URL}/api/withdrawals/callback`,
+      QueueTimeOutURL: this.protectedB2CCallbackUrl(
+        "/api/withdrawals/queue-timeout",
+        params.withdrawalId
+      ),
+      ResultURL: this.protectedB2CCallbackUrl(
+        "/api/withdrawals/callback",
+        params.withdrawalId
+      ),
       Occasion: params.occasion || "Withdrawal",
     };
 

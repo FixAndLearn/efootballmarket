@@ -13,6 +13,7 @@ import {
   Filter,
   Loader2,
   RefreshCw,
+  Search,
   ShieldCheck,
   ShoppingCart,
   Sparkles,
@@ -143,6 +144,7 @@ function NotificationsContent() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [activeTab, setActiveTab] = useState<"all" | "unread" | "messages" | "escrow" | "orders">("all");
+  const [notificationSearch, setNotificationSearch] = useState("");
   const [actionLoading, setActionLoading] = useState(false);
   const [readingNotification, setReadingNotification] = useState<Notification | null>(null);
 
@@ -279,6 +281,10 @@ function NotificationsContent() {
 
   // Filter list by selected tab
   const filteredNotifications = notifications.filter((item) => {
+    const query = notificationSearch.trim().toLowerCase();
+    const matchesSearch = !query || [item.title, item.message, item.type]
+      .some((value) => value?.toLowerCase().includes(query));
+    if (!matchesSearch) return false;
     if (activeTab === "unread") return !item.is_read;
     if (activeTab === "messages") return item.type.includes("message");
     if (activeTab === "escrow") return item.type.includes("escrow") || item.type.includes("funds");
@@ -287,7 +293,7 @@ function NotificationsContent() {
   });
 
   return (
-    <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-10 pb-24 md:pb-12 w-full space-y-8">
+    <div className="max-w-4xl mx-auto w-full px-4 py-6 pb-28 sm:px-6 sm:py-10 sm:pb-10 lg:px-8 space-y-5 sm:space-y-8">
       {/* Header Banner */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-pitch-border/60 pb-6">
         <div>
@@ -295,20 +301,20 @@ function NotificationsContent() {
             <Bell className="w-3.5 h-3.5" />
             <span>Activity &amp; Escrow Alerts</span>
           </div>
-          <h1 className="text-3xl font-bold text-sx-ink font-display">Notifications Center</h1>
-          <p className="text-sm text-sx-muted mt-1">
+          <h1 className="text-2xl sm:text-3xl font-bold text-sx-ink font-display">Notifications Center</h1>
+          <p className="text-xs sm:text-sm text-sx-muted mt-1">
             Real-time alerts for M-Pesa escrow transfers, buyer/seller messages, and security bulletins.
           </p>
         </div>
 
         {/* Global Actions */}
-        <div className="flex items-center gap-2">
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:flex-nowrap">
           <Button
             variant="secondary"
             size="sm"
             onClick={fetchNotifications}
             disabled={loading}
-            className="text-xs"
+            className="flex-1 text-xs sm:flex-none"
           >
             <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${loading ? "animate-spin" : ""}`} />
             Refresh
@@ -320,7 +326,7 @@ function NotificationsContent() {
               size="sm"
               onClick={handleMarkAllRead}
               disabled={actionLoading}
-              className="text-xs font-semibold shadow-md"
+              className="flex-1 text-xs font-semibold shadow-md sm:flex-none"
             >
               <CheckCheck className="w-3.5 h-3.5 mr-1.5" />
               Mark all read ({unreadCount})
@@ -333,7 +339,7 @@ function NotificationsContent() {
               size="sm"
               onClick={handleClearRead}
               disabled={actionLoading}
-              className="text-xs text-sx-muted hover:text-sx-ink"
+              className="flex-1 text-xs text-sx-muted hover:text-sx-ink sm:flex-none"
             >
               <Trash2 className="w-3.5 h-3.5 mr-1.5" />
               Clear read
@@ -375,7 +381,19 @@ function NotificationsContent() {
         </div>
       )}
 
-      {/* Quick Filter Tabs */}
+      {/* Search and quick filters */}
+      <label className="relative block">
+        <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-sx-muted" />
+        <input
+          type="search"
+          value={notificationSearch}
+          onChange={(event) => setNotificationSearch(event.target.value)}
+          placeholder="Search notifications, order IDs, or details..."
+          aria-label="Search notifications"
+          className="min-h-11 w-full rounded-xl border border-pitch-border bg-pitch-surface pl-10 pr-4 text-sm text-sx-ink placeholder:text-sx-muted outline-none transition focus:border-sx-green-border focus:ring-2 focus:ring-sx-green/20"
+        />
+      </label>
+
       <div className="flex items-center justify-between border-b border-pitch-border/80 pb-3 gap-2 overflow-x-auto">
         <div className="flex items-center gap-1.5">
           <button

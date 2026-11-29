@@ -22,7 +22,7 @@ const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10MB limit
 export async function POST(req: NextRequest) {
   try {
     const ip = getClientIp(req);
-    const userSupabase = createServerSupabaseClient();
+    const userSupabase = await createServerSupabaseClient();
     const {
       data: { user },
     } = await userSupabase.auth.getUser();
@@ -196,26 +196,13 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // =========================================================================
-    // TIER 3: Universal Serverless Data URI (Zero EROFS, Zero Configuration)
-    // =========================================================================
-    // In serverless environments like Vercel or AWS Lambda with read-only filesystems (/var/task),
-    // and where an external S3/Supabase bucket is not yet provisioned,
-    // converting the real uploaded image into a high-fidelity authenticated Base64 Data URI
-    // guarantees immediate persistence, instant preview, and 100% upload reliability without EROFS errors.
-    const base64Data = buffer.toString("base64");
-    const dataUri = `data:${file.type};base64,${base64Data}`;
-
+    // A serverless data URI is not durable object storage: it inflates database
+    // rows and bypasses normal CDN/cache controls. Fail closed instead of
+    // reporting an upload as saved when neither object storage nor local disk
+    // could persist it.
     return NextResponse.json(
-      {
-        success: true,
-        url: dataUri,
-        fileName,
-        size: file.size,
-        mimeType: file.type,
-        storageType: "serverless_data_uri",
-      },
-      { status: 201 }
+      { error: "Image storage is temporarily unavailable. Please try again shortly." },
+      { status: 503 }
     );
   } catch (err: any) {
     console.error("Image upload processing error:", err);

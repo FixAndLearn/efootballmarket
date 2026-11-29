@@ -6,6 +6,7 @@ import { AdminPaymentsTab } from "@/components/admin/AdminPaymentsTab";
 import { AdminWithdrawalsTab } from "@/components/admin/AdminWithdrawalsTab";
 import { AdminReportsTab } from "@/components/admin/AdminReportsTab";
 import { AdminScammerTab } from "@/components/admin/AdminScammerTab";
+import { AdminWhatsAppChannelQueue } from "@/components/admin/AdminWhatsAppChannelQueue";
 import { AdminAvailabilityPingsPanel } from "@/components/admin/AdminAvailabilityPingsPanel";
 import { useAuth } from "@/hooks/useAuth";
 import { isSuperAdminEmail, isUserAdmin } from "@/lib/security/adminAuth";
@@ -60,20 +61,20 @@ function AdminControlCenterContent() {
   const searchParams = useSearchParams();
   const { user, profile, isAuthenticated, loading: authLoading } = useAuth();
   const tabParam = searchParams.get("tab");
-  const [activeTab, setActiveTab] = useState<"listings" | "disputes" | "users" | "news" | "withdrawals" | "payments" | "reports" | "scammers">(
-    ["listings", "disputes", "users", "withdrawals", "news", "payments", "reports", "scammers"].includes(tabParam || "")
+  const [activeTab, setActiveTab] = useState<"listings" | "disputes" | "users" | "news" | "withdrawals" | "payments" | "reports" | "scammers" | "whatsapp">(
+    ["listings", "disputes", "users", "withdrawals", "news", "payments", "reports", "scammers", "whatsapp"].includes(tabParam || "")
       ? (tabParam as any)
       : "listings"
   );
 
   // Synchronize active tab whenever URL ?tab= updates from sidebar clicks
   useEffect(() => {
-    if (tabParam && ["listings", "disputes", "users", "withdrawals", "news", "payments", "reports", "scammers"].includes(tabParam)) {
+    if (tabParam && ["listings", "disputes", "users", "withdrawals", "news", "payments", "reports", "scammers", "whatsapp"].includes(tabParam)) {
       setActiveTab(tabParam as any);
     }
   }, [tabParam]);
 
-  const switchTab = (tab: "listings" | "disputes" | "users" | "news" | "withdrawals" | "payments" | "reports" | "scammers") => {
+  const switchTab = (tab: "listings" | "disputes" | "users" | "news" | "withdrawals" | "payments" | "reports" | "scammers" | "whatsapp") => {
     setActiveTab(tab);
     router.push(`/admin?tab=${tab}`, { scroll: false });
   };
@@ -96,6 +97,11 @@ function AdminControlCenterContent() {
 
   // Search filters
   const [listingSearch, setListingSearch] = useState("");
+  const [listingStatusFilter, setListingStatusFilter] = useState<"pending_review" | "all" | "published" | "other">("pending_review");
+  const [listingRejectTarget, setListingRejectTarget] = useState<any | null>(null);
+  const [listingRejectReason, setListingRejectReason] = useState("");
+  const [listingWhatsAppDraft, setListingWhatsAppDraft] = useState<{ title: string; message: string; url: string | null } | null>(null);
+  const [copiedListingMessage, setCopiedListingMessage] = useState(false);
   const [userSearch, setUserSearch] = useState("");
   const [copiedPhone, setCopiedPhone] = useState<string | null>(null);
 
@@ -250,14 +256,74 @@ function AdminControlCenterContent() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to moderate listing");
 
-      setFeedback({ type: "success", message: data.message || "Listing updated." });
       setTakedownTarget(null);
       setTakedownReason("");
-      loadAdminData();
+      await loadAdminData();
+      setFeedback({ type: "success", message: data.message || "Listing updated." });
     } catch (err: any) {
       setFeedback({ type: "error", message: err.message });
     } finally {
       setActionLoading(false);
+    }
+  };
+
+  const handleListingReviewDecision = async (listing: any, action: "approve" | "reject") => {
+    const reason = listingRejectReason.trim();
+    if (action === "reject" && reason.length < 10) {
+      setFeedback({ type: "error", message: "Enter a clear rejection reason of at least 10 characters." });
+      return;
+    }
+
+    setActionLoading(true);
+    setFeedback(null);
+    try {
+      const res = await fetch("/api/admin/listings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ listingId: listing.id, action, reason: action === "reject" ? reason : undefined }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.success !== true) throw new Error(data.error || "Could not save the review decision.");
+
+      setListingRejectTarget(null);
+      setListingRejectReason("");
+      if (action === "reject") {
+        const phone = formatWhatsAppPhone(listing.seller?.phone_number || "");
+        setListingWhatsAppDraft({
+          title: listing.title,
+          message: data.whatsappMessage || "",
+          url: phone && data.whatsappMessage
+            ? `https://wa.me/${phone}?text=${encodeURIComponent(data.whatsappMessage)}`
+            : null,
+        });
+        setCopiedListingMessage(false);
+      } else {
+        setListingWhatsAppDraft(null);
+      }
+
+      await loadAdminData();
+      const delivery = [
+        data.notificationSent ? "in-app notification sent" : "in-app notification could not be saved",
+        data.emailSent ? "email accepted by the mail provider" : "email could not be sent (check seller email and Resend setup)",
+      ].join("; ");
+      setFeedback({
+        type: data.notificationSent || data.emailSent ? "success" : "error",
+        message: `${action === "approve" ? "Listing approved and published" : "Listing rejected with your reason"}; ${delivery}.`,
+      });
+    } catch (err: any) {
+      setFeedback({ type: "error", message: err.message || "Could not save the review decision." });
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const copyListingWhatsAppMessage = async () => {
+    if (!listingWhatsAppDraft?.message) return;
+    try {
+      await navigator.clipboard.writeText(listingWhatsAppDraft.message);
+      setCopiedListingMessage(true);
+    } catch {
+      setFeedback({ type: "error", message: "Clipboard access failed. Select and copy the WhatsApp message manually." });
     }
   };
 
@@ -444,7 +510,14 @@ function AdminControlCenterContent() {
     );
   }
 
+  const pendingListings = listings.filter((l) => l.status === "pending_review");
+  const pendingReviewCount = pendingListings.length;
   const filteredListings = listings.filter((l) => {
+    const matchesStatus = listingStatusFilter === "all"
+      || (listingStatusFilter === "pending_review" && l.status === "pending_review")
+      || (listingStatusFilter === "published" && ["published", "active"].includes(l.status))
+      || (listingStatusFilter === "other" && !["pending_review", "published", "active"].includes(l.status));
+    if (!matchesStatus) return false;
     if (!listingSearch.trim()) return true;
     const q = listingSearch.toLowerCase();
     return (
@@ -479,7 +552,7 @@ function AdminControlCenterContent() {
   });
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 w-full">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 w-full">
       {/* Super Admin Top Banner */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-pitch-border/80 pb-6 mb-8">
         <div>
@@ -494,12 +567,26 @@ function AdminControlCenterContent() {
           <h1 className="text-2xl sm:text-3xl font-bold text-sx-ink font-display">
             Admin Console
           </h1>
-          <p className="text-xs text-sx-muted mt-1">
-            Signed in as: <strong className="text-sx-ink-soft">{user?.email || "Platform Administrator"}</strong>
+          <p className="mt-1 flex max-w-full flex-wrap items-center gap-x-1 text-[11px] text-sx-muted sm:text-xs">
+            <span>Signed in as</span>
+            <strong className="max-w-[70vw] truncate text-sx-ink-soft sm:max-w-none">{user?.email || "Platform Administrator"}</strong>
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+          {pendingReviewCount > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setListingStatusFilter("pending_review");
+                switchTab("listings");
+              }}
+              className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl border border-sx-amber-border bg-sx-amber-tint px-3 py-2 text-xs font-bold text-sx-amber-text transition hover:bg-sx-amber-tint/80"
+            >
+              <AlertTriangle className="h-3.5 w-3.5" />
+              Review queue <span className="rounded-full bg-sx-amber-text px-1.5 py-0.5 text-[10px] text-white">{pendingReviewCount}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={loadAdminData}
@@ -549,17 +636,17 @@ function AdminControlCenterContent() {
       )}
 
       {/* Key Metric Overview Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mb-8">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 mb-6 sm:mb-8">
         <button
           type="button"
           onClick={() => switchTab("users")}
-          className="text-left p-6 rounded-2xl bg-pitch-surface border border-pitch-border space-y-2 shadow-sm hover:border-cyan-500/50 hover:bg-pitch-surface/80 transition cursor-pointer group"
+          className="text-left p-3 sm:p-5 rounded-2xl bg-pitch-surface border border-pitch-border space-y-1.5 sm:space-y-2 shadow-sm hover:border-cyan-500/50 hover:bg-pitch-surface/80 transition cursor-pointer group"
         >
-          <span className="text-xs font-semibold text-sx-muted uppercase tracking-wider block group-hover:text-sx-ink-soft transition-colors">
+          <span className="text-[10px] sm:text-xs font-semibold text-sx-muted uppercase tracking-wider block group-hover:text-sx-ink-soft transition-colors">
             TOTAL ACCOUNTS
           </span>
-          <p className="text-3xl font-black text-sx-ink font-display">{users.length}</p>
-          <span className="text-xs text-sx-muted block font-mono">
+          <p className="text-2xl sm:text-3xl font-black text-sx-ink font-display">{users.length}</p>
+          <span className="text-[10px] sm:text-xs text-sx-muted block font-mono">
             Registered platform members
           </span>
         </button>
@@ -567,13 +654,13 @@ function AdminControlCenterContent() {
         <button
           type="button"
           onClick={() => switchTab("listings")}
-          className="text-left p-6 rounded-2xl bg-pitch-surface border border-pitch-border space-y-2 shadow-sm hover:border-cyan-500/50 hover:bg-pitch-surface/80 transition cursor-pointer group"
+          className="text-left p-3 sm:p-5 rounded-2xl bg-pitch-surface border border-pitch-border space-y-1.5 sm:space-y-2 shadow-sm hover:border-cyan-500/50 hover:bg-pitch-surface/80 transition cursor-pointer group"
         >
-          <span className="text-xs font-semibold text-sx-muted uppercase tracking-wider block group-hover:text-sx-ink-soft transition-colors">
+          <span className="text-[10px] sm:text-xs font-semibold text-sx-muted uppercase tracking-wider block group-hover:text-sx-ink-soft transition-colors">
             TOTAL LISTINGS
           </span>
-          <p className="text-3xl font-black text-sx-ink font-display">{listings.length}</p>
-          <span className="text-xs text-sx-green-text block font-mono">
+          <p className="text-2xl sm:text-3xl font-black text-sx-ink font-display">{listings.length}</p>
+          <span className="text-[10px] sm:text-xs text-sx-green-text block font-mono">
             Active in catalog
           </span>
         </button>
@@ -581,9 +668,9 @@ function AdminControlCenterContent() {
         <button
           type="button"
           onClick={() => switchTab("disputes")}
-          className="text-left p-6 rounded-2xl bg-pitch-surface border border-pitch-border space-y-2 shadow-sm hover:border-sx-red-border hover:bg-pitch-surface/80 transition cursor-pointer group"
+          className="text-left p-3 sm:p-5 rounded-2xl bg-pitch-surface border border-pitch-border space-y-1.5 sm:space-y-2 shadow-sm hover:border-sx-red-border hover:bg-pitch-surface/80 transition cursor-pointer group"
         >
-          <span className="text-xs font-semibold text-red-400 uppercase tracking-wider flex items-center justify-between">
+          <span className="text-[10px] sm:text-xs font-semibold text-red-400 uppercase tracking-wider flex items-center justify-between">
             <span className="flex items-center gap-1.5">
               <span aria-hidden="true"></span>
               <span>ESCROW DISPUTES</span>
@@ -592,8 +679,8 @@ function AdminControlCenterContent() {
               <span className="w-2.5 h-2.5 rounded-full bg-red-400 animate-pulse" />
             )}
           </span>
-          <p className="text-3xl font-black text-sx-ink font-display">{openDisputesCount}</p>
-          <span className="text-xs text-sx-muted block font-mono">
+          <p className="text-2xl sm:text-3xl font-black text-sx-ink font-display">{openDisputesCount}</p>
+          <span className="text-[10px] sm:text-xs text-sx-muted block font-mono">
             {disputes.length} total cases
           </span>
         </button>
@@ -601,18 +688,18 @@ function AdminControlCenterContent() {
         <button
           type="button"
           onClick={() => switchTab("withdrawals")}
-          className="text-left p-6 rounded-2xl bg-pitch-surface border border-pitch-border space-y-2 shadow-sm hover:border-sx-amber-border hover:bg-pitch-surface/80 transition cursor-pointer group"
+          className="text-left p-3 sm:p-5 rounded-2xl bg-pitch-surface border border-pitch-border space-y-1.5 sm:space-y-2 shadow-sm hover:border-sx-amber-border hover:bg-pitch-surface/80 transition cursor-pointer group"
         >
-          <span className="text-xs font-semibold text-sx-amber-text uppercase tracking-wider flex items-center justify-between">
+          <span className="text-[10px] sm:text-xs font-semibold text-sx-amber-text uppercase tracking-wider flex items-center justify-between">
             <span>WITHDRAWALS TO REVIEW</span>
             {pendingWithdrawalsCount > 0 && (
               <span className="w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse" />
             )}
           </span>
-          <p className="text-3xl font-black text-sx-ink font-display">
+          <p className="text-2xl sm:text-3xl font-black text-sx-ink font-display">
             {pendingWithdrawalsCount}
           </p>
-          <span className="text-xs text-sx-muted block font-mono">
+          <span className="text-[10px] sm:text-xs text-sx-muted block font-mono">
             {formatCurrency(pendingWithdrawalsSum)} queued
           </span>
         </button>
@@ -620,15 +707,15 @@ function AdminControlCenterContent() {
         <button
           type="button"
           onClick={() => switchTab("users")}
-          className="text-left p-6 rounded-2xl bg-pitch-surface border border-pitch-border space-y-2 shadow-sm hover:border-sx-red-border hover:bg-pitch-surface/80 transition cursor-pointer group"
+          className="text-left p-3 sm:p-5 rounded-2xl bg-pitch-surface border border-pitch-border space-y-1.5 sm:space-y-2 shadow-sm hover:border-sx-red-border hover:bg-pitch-surface/80 transition cursor-pointer group"
         >
-          <span className="text-xs font-semibold text-sx-muted uppercase tracking-wider block group-hover:text-sx-ink-soft transition-colors">
+          <span className="text-[10px] sm:text-xs font-semibold text-sx-muted uppercase tracking-wider block group-hover:text-sx-ink-soft transition-colors">
             ACTIVE BANS
           </span>
-          <p className="text-3xl font-black text-sx-ink font-display">
+          <p className="text-2xl sm:text-3xl font-black text-sx-ink font-display">
             {users.filter((u) => u.is_suspended).length}
           </p>
-          <span className="text-xs text-sx-muted block font-mono">
+          <span className="text-[10px] sm:text-xs text-sx-muted block font-mono">
             Suspended user accounts
           </span>
         </button>
@@ -636,13 +723,13 @@ function AdminControlCenterContent() {
         <button
           type="button"
           onClick={() => switchTab("news")}
-          className="text-left p-6 rounded-2xl bg-pitch-surface border border-pitch-border space-y-2 shadow-sm hover:border-cyan-500/50 hover:bg-pitch-surface/80 transition cursor-pointer group"
+          className="text-left p-3 sm:p-5 rounded-2xl bg-pitch-surface border border-pitch-border space-y-1.5 sm:space-y-2 shadow-sm hover:border-cyan-500/50 hover:bg-pitch-surface/80 transition cursor-pointer group"
         >
-          <span className="text-xs font-semibold text-sx-muted uppercase tracking-wider block group-hover:text-sx-ink-soft transition-colors">
+          <span className="text-[10px] sm:text-xs font-semibold text-sx-muted uppercase tracking-wider block group-hover:text-sx-ink-soft transition-colors">
             NEWS &amp; ALERTS
           </span>
-          <p className="text-3xl font-black text-sx-ink font-display">{articles.length}</p>
-          <span className="text-xs text-sx-muted block font-mono">
+          <p className="text-2xl sm:text-3xl font-black text-sx-ink font-display">{articles.length}</p>
+          <span className="text-[10px] sm:text-xs text-sx-muted block font-mono">
             Community broadcasts
           </span>
         </button>
@@ -660,11 +747,11 @@ function AdminControlCenterContent() {
               <h2 className="text-2xl font-bold text-sx-ink font-display flex items-center gap-2.5">
                 <span>Squad Listings</span>
                 <span className="text-xs px-2.5 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 font-mono font-bold">
-                  {filteredListings.length} Active
+                  {filteredListings.length} shown
                 </span>
               </h2>
               <p className="text-xs text-sx-muted mt-0.5">
-                Moderate active squad listings and enforce Clean Konami ID marketplace rules.
+                Review submissions here. Approved listings go live; rejected listings get the reason by in-app notification and email.
               </p>
             </div>
             <div className="relative min-w-[260px]">
@@ -679,9 +766,84 @@ function AdminControlCenterContent() {
             </div>
           </div>
 
+          <section aria-labelledby="pending-publish-heading" className="overflow-hidden rounded-2xl border border-sx-amber-border bg-gradient-to-br from-sx-amber-tint/60 to-pitch-surface">
+            <div className="flex flex-col gap-3 border-b border-sx-amber-border/50 p-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+              <div className="flex items-start gap-3">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-sx-amber-border bg-sx-amber-tint text-sx-amber-text"><Clock className="h-4 w-4" /></span>
+                <div>
+                  <h3 id="pending-publish-heading" className="text-sm font-bold text-sx-ink">Accounts awaiting review &amp; publish</h3>
+                  <p className="mt-0.5 text-xs text-sx-muted">Seller-submitted squads waiting for moderation before they go live.</p>
+                </div>
+              </div>
+              <button type="button" onClick={() => { setListingStatusFilter("pending_review"); setListingSearch(""); document.getElementById("listing-moderation-table")?.scrollIntoView({ behavior: "smooth", block: "start" }); }} className="inline-flex min-h-10 shrink-0 items-center justify-center gap-2 rounded-xl bg-sx-amber-text px-4 text-xs font-bold text-white transition hover:brightness-110">
+                <span>{pendingReviewCount ? `Review queue · ${pendingReviewCount}` : "Queue clear"}</span><ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            {pendingListings.length > 0 ? (
+              <div className="grid gap-px bg-sx-amber-border/30 sm:grid-cols-2 lg:grid-cols-3">
+                {pendingListings.slice(0, 3).map((listing) => (
+                  <div key={listing.id} className="min-w-0 bg-pitch-surface/90 p-4">
+                    <p className="truncate text-xs font-bold text-sx-ink">{listing.title || "Squad account"}</p>
+                    <p className="mt-1 truncate text-[11px] text-sx-muted">@{listing.seller?.username || "Seller"} <span className="px-1">·</span> {listing.platform || "Platform not set"}</p>
+                    <div className="mt-2 flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-sx-green-text">{formatCurrency(listing.price || 0, listing.currency || "KES")}</span>
+                      <span className="rounded-full border border-sx-amber-border px-2 py-0.5 text-[9px] font-bold uppercase text-sx-amber-text">Needs review</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="px-4 py-3 text-xs text-sx-muted sm:px-5">Nothing is waiting right now. New submissions will appear here.</p>
+            )}
+          </section>
+
+          <div role="group" aria-label="Filter listings by review status" className="flex flex-wrap gap-2">
+            {([
+              { id: "pending_review", label: `Needs Review (${pendingReviewCount})` },
+              { id: "all", label: `All Listings (${listings.length})` },
+              { id: "published", label: "Published" },
+              { id: "other", label: "Other / Closed" },
+            ] as const).map((filterOption) => (
+              <button
+                key={filterOption.id}
+                type="button"
+                aria-pressed={listingStatusFilter === filterOption.id}
+                onClick={() => setListingStatusFilter(filterOption.id)}
+                className={`min-h-10 rounded-full border px-4 py-2 text-xs font-bold transition-colors ${listingStatusFilter === filterOption.id ? "border-cyan-400 bg-cyan-500/15 text-cyan-200" : "border-pitch-border bg-pitch-surface text-sx-muted hover:text-sx-ink"}`}
+              >
+                {filterOption.label}
+              </button>
+            ))}
+          </div>
+
+          {listingWhatsAppDraft && (
+            <div role="status" className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-4 space-y-3">
+              <div>
+                <p className="text-sm font-bold text-sx-ink">Rejection reason ready for WhatsApp</p>
+                <p className="mt-1 text-xs text-sx-muted">The seller was notified in-app and by email where available. WhatsApp opens a prefilled draft; review it and tap Send there.</p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button type="button" onClick={() => void copyListingWhatsAppMessage()} className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-sx-contrast px-3 py-2 text-xs font-bold text-sx-contrast-fg">
+                  <Copy className="h-4 w-4" /> {copiedListingMessage ? "Copied" : "Copy message"}
+                </button>
+                {listingWhatsAppDraft.url ? (
+                  <a href={listingWhatsAppDraft.url} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-emerald-500/40 px-3 py-2 text-xs font-bold text-emerald-200 hover:bg-emerald-500/10">
+                    <MessageCircle className="h-4 w-4" /> Open seller WhatsApp
+                  </a>
+                ) : (
+                  <span className="text-xs text-sx-muted">No seller WhatsApp number is on file; copy the message and contact them manually.</span>
+                )}
+              </div>
+              <details className="text-xs text-sx-muted">
+                <summary className="cursor-pointer font-semibold">Preview message</summary>
+                <p className="mt-2 whitespace-pre-wrap rounded-lg bg-pitch-card p-3 text-sx-ink-soft">{listingWhatsAppDraft.message}</p>
+              </details>
+            </div>
+          )}
+
           <AdminAvailabilityPingsPanel />
 
-          <div className="bg-pitch-surface border border-pitch-border rounded-2xl overflow-hidden shadow-xl">
+          <div id="listing-moderation-table" className="scroll-mt-24 bg-pitch-surface border border-pitch-border rounded-2xl overflow-hidden shadow-xl">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="bg-pitch-card border-b border-pitch-border text-sx-muted text-[11px] uppercase tracking-wider">
@@ -727,7 +889,9 @@ function AdminControlCenterContent() {
                         <td className="p-3.5">
                           <span
                             className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${
-                              l.status === "published" || l.status === "active"
+                              l.status === "pending_review"
+                                ? "bg-sx-amber-tint text-sx-amber-text border border-sx-amber-border"
+                                : l.status === "published" || l.status === "active"
                                 ? "bg-sx-green-tint text-sx-green-text border border-sx-green-border"
                                 : l.status === "in_escrow"
                                 ? "bg-sx-amber-tint text-sx-amber-text border border-sx-amber-border"
@@ -763,7 +927,30 @@ function AdminControlCenterContent() {
                                 <span>WhatsApp</span>
                               </a>
                             )}
-                            {l.status === "published" || l.status === "active" ? (
+                            {l.status === "pending_review" ? (
+                              <div className="flex flex-col gap-1.5">
+                                <Button
+                                  type="button"
+                                  variant="primary"
+                                  size="sm"
+                                  onClick={() => void handleListingReviewDecision(l, "approve")}
+                                  disabled={actionLoading}
+                                  className="text-[11px] font-semibold py-1 px-2.5 whitespace-nowrap"
+                                >
+                                  <CheckCircle2 className="w-3.5 h-3.5 mr-1" /> Approve &amp; Publish
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="danger"
+                                  size="sm"
+                                  onClick={() => { setListingRejectTarget(l); setListingRejectReason(""); }}
+                                  disabled={actionLoading}
+                                  className="text-[11px] font-semibold py-1 px-2.5 whitespace-nowrap"
+                                >
+                                  <XCircle className="w-3.5 h-3.5 mr-1" /> Reject with reason
+                                </Button>
+                              </div>
+                            ) : l.status === "published" || l.status === "active" ? (
                               <Button
                                 type="button"
                                 variant="danger"
@@ -774,7 +961,7 @@ function AdminControlCenterContent() {
                                 <Ban className="w-3.5 h-3.5 mr-1" />
                                 Bring Down
                               </Button>
-                            ) : (
+                            ) : ["archived", "suspended"].includes(l.status) ? (
                               <Button
                                 type="button"
                                 variant="secondary"
@@ -786,6 +973,8 @@ function AdminControlCenterContent() {
                                 <CheckCircle2 className="w-3.5 h-3.5 mr-1" />
                                 Reinstate
                               </Button>
+                            ) : (
+                              <span className="text-[10px] text-sx-muted">No action</span>
                             )}
                           </div>
                         </td>
@@ -1454,6 +1643,7 @@ function AdminControlCenterContent() {
           onFeedback={setFeedback}
         />
       )}
+      {activeTab === "whatsapp" && <AdminWhatsAppChannelQueue />}
 
       {/* SECTION 4: SELLER WITHDRAWALS (M-PESA PAYOUTS) */}
       {activeTab === "withdrawals" && (
@@ -1470,6 +1660,52 @@ function AdminControlCenterContent() {
       {/* TAB: BUYER LISTING REPORTS */}
       {activeTab === "reports" && <AdminReportsTab onFeedback={setFeedback} />}
       {activeTab === "scammers" && <AdminScammerTab onFeedback={setFeedback} />}
+
+      {/* Modal: Reject a pending listing with a reason sent to the seller */}
+      {listingRejectTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in">
+          <div className="relative w-full max-w-lg bg-pitch-surface border border-pitch-border rounded-3xl p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 text-sx-red-text">
+                <XCircle className="w-5 h-5" />
+                <h3 className="text-base font-bold text-sx-ink">Reject listing with clear feedback</h3>
+              </div>
+              <button type="button" onClick={() => setListingRejectTarget(null)} className="text-sx-muted hover:text-sx-ink" aria-label="Close rejection form">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-sx-ink-soft">
+              <strong className="text-sx-ink">{listingRejectTarget.title}</strong> will be archived and stay off the marketplace. Your reason is sent as an in-app notification and an email; a WhatsApp message will be prepared for you to review and send.
+            </p>
+            <div className="space-y-1.5">
+              <label htmlFor="listing-rejection-reason" className="block text-xs font-semibold text-sx-ink-soft">Reason seller can act on (required)</label>
+              <textarea
+                id="listing-rejection-reason"
+                value={listingRejectReason}
+                onChange={(e) => setListingRejectReason(e.target.value)}
+                placeholder="Explain exactly what needs correcting—for example, missing proof, unclear account transfer status, or details that do not match the screenshots."
+                rows={5}
+                maxLength={1000}
+                className="w-full rounded-xl bg-pitch-card border border-pitch-border p-3 text-sm text-sx-ink placeholder:text-sx-muted focus:outline-none focus:border-rose-500"
+              />
+              <p className="text-[11px] text-sx-muted">{listingRejectReason.trim().length}/1000 characters · at least 10 required</p>
+            </div>
+            <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2 pt-2">
+              <Button variant="outline" size="sm" onClick={() => setListingRejectTarget(null)} className="text-xs">Keep in review</Button>
+              <Button
+                variant="danger"
+                size="sm"
+                onClick={() => void handleListingReviewDecision(listingRejectTarget, "reject")}
+                disabled={actionLoading || listingRejectReason.trim().length < 10}
+                isLoading={actionLoading}
+                className="text-xs font-bold"
+              >
+                Reject &amp; notify seller
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Modal: Takedown Listing with Reason */}
       {takedownTarget && (

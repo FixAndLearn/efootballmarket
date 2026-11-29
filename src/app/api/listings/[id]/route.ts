@@ -47,7 +47,7 @@ const listingUpdateSchema = z.object({
   highest_division: z.coerce.number().transform((val) => Math.min(10, Math.max(1, val || 10))).optional(),
   konami_id_status: z.enum(["linked_changeable", "unlinked", "linked_immutable"]).optional(),
   linked_email_status: z.enum(["transferable_full_access", "buyer_email_bindable"]).optional(),
-  status: z.enum(["draft", "published", "archived"]).optional(),
+  status: z.enum(["draft", "pending_review", "published", "sold", "archived"]).optional(),
   allows_swap: z.boolean().optional(),
   swap_preferences: z
     .string()
@@ -59,12 +59,12 @@ const listingUpdateSchema = z.object({
 
 export async function GET(
   req: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const supabase = createServerSupabaseClient();
+    const supabase = await createServerSupabaseClient();
     const service = new ListingService(supabase);
-    const listing = await service.getListingById(params.id);
+    const listing = await service.getListingById((await params).id);
 
     if (!listing) {
       return NextResponse.json({ error: "Listing not found" }, { status: 404 });
@@ -78,10 +78,10 @@ export async function GET(
 
 export async function PATCH(
   req: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const supabase = createServerSupabaseClient();
+    const supabase = await createServerSupabaseClient();
     const {
       data: { user },
     } = await supabase.auth.getUser();
@@ -103,27 +103,25 @@ export async function PATCH(
     const adminSupabase = createAdminClient();
     const primaryClient = hasServiceRoleKey() ? adminSupabase : supabase;
 
-    // Check if user is admin and whether account is suspended
-    const { data: profile } = await primaryClient
+    // Check if user is admin
+    const { data: profile, error: profileError } = await primaryClient
       .from("profiles")
       .select("role, is_suspended")
       .eq("id", user.id)
-      .single();
-
-    if (profile?.is_suspended) {
-      return NextResponse.json(
-        { error: "Forbidden: Suspended accounts cannot modify listings." },
-        { status: 403 }
-      );
+      .maybeSingle();
+    if (profileError || !profile) {
+      return NextResponse.json({ error: "Could not verify account status." }, { status: 503 });
     }
-
-    const isAdmin = isUserAdmin(user.email, profile?.role, profile?.is_suspended);
+    if (profile.is_suspended) {
+      return NextResponse.json({ error: "Suspended accounts cannot edit or remove listings." }, { status: 403 });
+    }
+    const isAdmin = isUserAdmin(user.email, profile.role, profile.is_suspended);
 
     const { image_urls, ...listingData } = parsed.data;
     const service = new ListingService(primaryClient);
 
     const updated = await service.updateListing(
-      params.id,
+      (await params).id,
       user.id,
       listingData,
       image_urls,
@@ -151,10 +149,10 @@ export async function PATCH(
 
 export async function DELETE(
   req: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const supabase = createServerSupabaseClient();
+    const supabase = await createServerSupabaseClient();
     const {
       data: { user },
     } = await supabase.auth.getUser();
@@ -166,23 +164,21 @@ export async function DELETE(
     const adminSupabase = createAdminClient();
     const primaryClient = hasServiceRoleKey() ? adminSupabase : supabase;
 
-    const { data: profile } = await primaryClient
+    const { data: profile, error: profileError } = await primaryClient
       .from("profiles")
       .select("role, is_suspended")
       .eq("id", user.id)
-      .single();
-
-    if (profile?.is_suspended) {
-      return NextResponse.json(
-        { error: "Forbidden: Suspended accounts cannot delete listings." },
-        { status: 403 }
-      );
+      .maybeSingle();
+    if (profileError || !profile) {
+      return NextResponse.json({ error: "Could not verify account status." }, { status: 503 });
     }
-
-    const isAdmin = isUserAdmin(user.email, profile?.role, profile?.is_suspended);
+    if (profile.is_suspended) {
+      return NextResponse.json({ error: "Suspended accounts cannot edit or remove listings." }, { status: 403 });
+    }
+    const isAdmin = isUserAdmin(user.email, profile.role, profile.is_suspended);
 
     const service = new ListingService(primaryClient);
-    await service.deleteListing(params.id, user.id, isAdmin);
+    await service.deleteListing((await params).id, user.id, isAdmin);
 
     // deleteListing sets deleted_at; the sitemap filters those out.
     revalidatePath("/sitemap.xml");

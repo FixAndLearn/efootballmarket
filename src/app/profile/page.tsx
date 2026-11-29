@@ -6,6 +6,7 @@ import { createClient } from "@/lib/supabase/client";
 import { evaluatePasswordPolicy } from "@/lib/security/passwordPolicy";
 import { normalizePhoneNumber } from "@/lib/utils/phone";
 import { getPublicStorefrontPath } from "@/lib/security/publicSanitizer";
+import { getMissingProfileDetails } from "@/lib/profile/completion";
 import {
   User,
   Mail,
@@ -37,7 +38,6 @@ function ProfileContent() {
   const [updatingPassword, setUpdatingPassword] = useState(false);
 
   const [userId, setUserId] = useState("");
-  const [hasExistingProfile, setHasExistingProfile] = useState(false);
   const [currentEmail, setCurrentEmail] = useState("");
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
@@ -57,8 +57,17 @@ function ProfileContent() {
 
   const [profileSuccess, setProfileSuccess] = useState("");
   const [profileError, setProfileError] = useState("");
+  const [profileSetupReminder, setProfileSetupReminder] = useState(false);
 
   useEffect(() => {
+    const currentUrl = new URL(window.location.href);
+    const profileSetupState = currentUrl.searchParams.get("profile_setup");
+    const setupWasRequested = profileSetupState === "required" || profileSetupState === "retry";
+    if (profileSetupState) {
+      currentUrl.searchParams.delete("profile_setup");
+      window.history.replaceState(window.history.state, "", `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`);
+    }
+
     async function loadUserData() {
       try {
         const supabase = createClient();
@@ -82,19 +91,32 @@ function ProfileContent() {
         const profile = Array.isArray(rpcRow) ? rpcRow[0] : rpcRow;
 
         if (profile) {
-          setHasExistingProfile(true);
           setFirstName(profile.first_name || "");
           setLastName(profile.last_name || "");
           setUsername(profile.username || "");
-          setPhoneNumber(profile.phone_number || "");
+          setPhoneNumber(
+            profile.phone_number && profile.phone_number !== "+254700000000"
+              ? profile.phone_number
+              : ""
+          );
           setIsVerifiedSeller(profile.is_verified_seller || false);
+          setProfileSetupReminder(setupWasRequested && getMissingProfileDetails(profile).length > 0);
         } else {
-          setHasExistingProfile(false);
           const meta = user.user_metadata || {};
           setFirstName(meta.first_name || "");
           setLastName(meta.last_name || "");
-          setUsername(meta.username || user.email?.split("@")[0] || "");
+          setUsername(
+            meta.username || `trader_${user.id.replace(/-/g, "").slice(0, 12)}`
+          );
           setPhoneNumber(meta.phone_number || "");
+          setProfileSetupReminder(
+            setupWasRequested &&
+              getMissingProfileDetails({
+                first_name: meta.first_name || "",
+                username: meta.username || `trader_${user.id.replace(/-/g, "").slice(0, 12)}`,
+                phone_number: meta.phone_number || "",
+              }).length > 0
+          );
         }
       } catch (err) {
         console.error("Failed to load user profile:", err);
@@ -113,6 +135,11 @@ function ProfileContent() {
     setProfileError("");
 
     const normPhone = normalizePhoneNumber(phoneNumber);
+    if (profileSetupReminder && !phoneNumber.trim()) {
+      setProfileError("Add a Safaricom M-Pesa number to finish setting up your account.");
+      setSavingProfile(false);
+      return;
+    }
     if (phoneNumber && !normPhone.isValid) {
       setProfileError("Please enter a valid phone number (e.g. 0712345678 or +254712345678).");
       setSavingProfile(false);
@@ -132,48 +159,24 @@ function ProfileContent() {
     }
 
     try {
-      const supabase = createClient();
-      const formattedPhone = normPhone.isValid ? normPhone.international : phoneNumber;
-
-      if (!hasExistingProfile) {
-        const syncRes = await fetch("/api/auth/sync-profile", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            username: cleanUsername,
-            firstName: firstName.trim(),
-            lastName: lastName.trim(),
-            phoneNumber: formattedPhone,
-          }),
-        });
-        if (!syncRes.ok) {
-          const syncBody = await syncRes.json().catch(() => ({}));
-          throw new Error(syncBody.error || "Could not initialize profile.");
-        }
-        setHasExistingProfile(true);
-      }
-
-      // Update editable columns directly without `.select()` so postgrest-js
-      // does not request `RETURNING *` on restricted columns. Using `.update()`
-      // also avoids `.upsert()` failing the INSERT RLS check when no INSERT
-      // policy is exposed to authenticated browser sessions.
-      const { error: updateErr } = await supabase
-        .from("profiles")
-        .update({
-          first_name: firstName.trim(),
-          last_name: lastName.trim(),
+      const response = await fetch("/api/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          firstName: firstName.trim(),
+          lastName: lastName.trim(),
           username: cleanUsername,
-          phone_number: formattedPhone,
-          country: "KEN",
-        })
-        .eq("id", userId);
-
-      if (updateErr) {
-        throw new Error(updateErr.message);
+          phoneNumber: normPhone.isValid ? normPhone.international : phoneNumber.trim(),
+        }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || result.success !== true) {
+        throw new Error(result.error || "Failed to save profile changes.");
       }
 
       setUsername(cleanUsername);
-      setProfileSuccess("Profile and M-Pesa phone number saved.");
+      setProfileSetupReminder(false);
+      setProfileSuccess("Profile settings saved.");
     } catch (err: any) {
       setProfileError(err.message || "Failed to save profile changes.");
     } finally {
@@ -401,6 +404,12 @@ function ProfileContent() {
             </p>
           </div>
 
+          {profileSetupReminder && (
+            <div role="alert" className="p-3 rounded-lg border border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-200 text-xs">
+              A few profile details are missing. Add the information you have and save once to finish setting up your account.
+            </div>
+          )}
+
           {profileError && (
             <div className="p-3 rounded-lg bg-sx-red-tint border border-sx-red-border text-sx-red-text text-xs flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
@@ -448,7 +457,8 @@ function ProfileContent() {
               value={phoneNumber}
               onChange={(e) => setPhoneNumber(e.target.value)}
               leftIcon={<Phone className="w-4 h-4 text-sx-green-text" />}
-              helperText="Used for STK Push prompts and seller escrow withdrawals"
+              helperText={profileSetupReminder ? "Required to finish account setup; used for M-Pesa checkout and seller payouts" : "Used for STK Push prompts and seller escrow withdrawals"}
+              required={profileSetupReminder}
             />
 
             <Button type="submit" variant="primary" size="md" className="font-bold" isLoading={savingProfile}>
@@ -615,7 +625,7 @@ function ProfileContent() {
               type="button"
               onClick={() => {
                 const text = `Join me on eFootballMarket.co.ke to browse seller-listed Konami eFootball squads. Account contents are not pre-audited; buyer protection applies only to eligible orders from published listings paid through marketplace checkout: https://www.efootballmarket.co.ke/register?ref=${encodeURIComponent(username || "you")}`;
-                window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank");
+                window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`, "_blank");
               }}
               className="w-full py-2.5 px-4 rounded-lg bg-[#25D366] hover:bg-[#20bd5a] text-slate-950 font-extrabold flex items-center justify-center gap-2 text-xs transition-colors"
             >

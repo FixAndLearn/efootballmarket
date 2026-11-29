@@ -4,7 +4,7 @@ import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { checkRateLimit } from "@/lib/security/rateLimiter";
 import { getClientIp, isValidUuid } from "@/lib/security/guards";
-import { isSuperAdminEmail, isUserAdmin } from "@/lib/security/adminAuth";
+import { isUserAdmin } from "@/lib/security/adminAuth";
 
 export const dynamic = "force-dynamic";
 
@@ -15,14 +15,14 @@ const ratingSchema = z.object({
 
 export async function GET(
   _req: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    if (!isValidUuid(params.id)) {
+    if (!isValidUuid((await params).id)) {
       return NextResponse.json({ error: "Invalid order ID" }, { status: 400 });
     }
 
-    const supabase = createServerSupabaseClient();
+    const supabase = await createServerSupabaseClient();
     const {
       data: { user },
     } = await supabase.auth.getUser();
@@ -36,7 +36,7 @@ export async function GET(
     const { data: order } = await client
       .from("orders")
       .select("id, buyer_id, seller_id")
-      .eq("id", params.id)
+      .eq("id", (await params).id)
       .maybeSingle();
 
     if (!order) {
@@ -44,15 +44,14 @@ export async function GET(
     }
 
     if (order.buyer_id !== user.id && order.seller_id !== user.id) {
-      let isAdmin = isSuperAdminEmail(user.email);
-      if (!isAdmin) {
-        const { data: prof } = await client
-          .from("profiles")
-          .select("role, is_suspended")
-          .eq("id", user.id)
-          .maybeSingle();
-        isAdmin = isUserAdmin(user.email, prof?.role, prof?.is_suspended);
-      }
+      const { data: prof, error: profileError } = await client
+        .from("profiles")
+        .select("role, is_suspended")
+        .eq("id", user.id)
+        .maybeSingle();
+      const isAdmin = Boolean(
+        !profileError && prof && isUserAdmin(user.email, prof.role, prof.is_suspended)
+      );
       if (!isAdmin) {
         return NextResponse.json({ error: "Forbidden" }, { status: 403 });
       }
@@ -62,7 +61,7 @@ export async function GET(
       .from("audit_logs")
       .select("changes, created_at")
       .eq("action", "ORDER_SELLER_RATING")
-      .eq("resource_id", params.id)
+      .eq("resource_id", (await params).id)
       .maybeSingle();
 
     if (existingLog) {
@@ -83,16 +82,16 @@ export async function GET(
 
 export async function POST(
   req: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const orderId = params.id;
+    const orderId = (await params).id;
     if (!isValidUuid(orderId)) {
       return NextResponse.json({ error: "Invalid order ID" }, { status: 400 });
     }
 
     const ip = getClientIp(req);
-    const supabase = createServerSupabaseClient();
+    const supabase = await createServerSupabaseClient();
     const {
       data: { user },
     } = await supabase.auth.getUser();
@@ -229,27 +228,50 @@ export async function POST(
       console.warn("[rate] audit insert failed:", auditError.code, auditError.message);
     }
 
-    // 3. Recompute rolling seller_rating & total_reviews_count on seller profile
-    const { data: sellerProf } = await client
-      .from("profiles")
-      .select("seller_rating, total_reviews_count")
-      .eq("id", order.seller_id)
-      .maybeSingle();
+    // 3. Recompute the profile aggregate only when it can be updated safely.
+    // The authenticated fallback intentionally lacks UPDATE grants for these
+    // trust fields, and a failed aggregate read must never reset a seller's
+    // existing score to a one-review average.
+    let nextRating: number | null = null;
+    let nextCount: number | null = null;
+    let aggregateUpdated = false;
 
-    const prevCount = Math.max(0, Number(sellerProf?.total_reviews_count || 0));
-    const prevRating = Math.max(0, Number(sellerProf?.seller_rating || 0));
-    const nextCount = prevCount + 1;
-    const nextRating =
-      Math.round(((prevRating * prevCount + rating) / nextCount) * 100) / 100;
+    if (hasServiceRoleKey()) {
+      const { data: sellerProf, error: sellerProfileError } = await client
+        .from("profiles")
+        .select("seller_rating, total_reviews_count")
+        .eq("id", order.seller_id)
+        .maybeSingle();
 
-    await client
-      .from("profiles")
-      .update({
-        seller_rating: nextRating,
-        total_reviews_count: nextCount,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", order.seller_id);
+      if (sellerProfileError || !sellerProf) {
+        console.error("[rate] seller aggregate read failed; review was saved but aggregate was not changed.", sellerProfileError?.message);
+      } else {
+        const prevCount = Math.max(0, Number(sellerProf.total_reviews_count || 0));
+        const prevRating = Math.max(0, Number(sellerProf.seller_rating || 0));
+        nextCount = prevCount + 1;
+        nextRating =
+          Math.round(((prevRating * prevCount + rating) / nextCount) * 100) / 100;
+
+        const { error: aggregateError } = await client
+          .from("profiles")
+          .update({
+            seller_rating: nextRating,
+            total_reviews_count: nextCount,
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", order.seller_id);
+
+        if (aggregateError) {
+          console.error("[rate] seller aggregate update failed; review was saved but aggregate remains unchanged.", aggregateError.message);
+          nextRating = null;
+          nextCount = null;
+        } else {
+          aggregateUpdated = true;
+        }
+      }
+    } else {
+      console.warn("[rate] service role unavailable; review saved without changing protected seller aggregates.");
+    }
 
     // 4. Notify seller
     try {
@@ -259,7 +281,9 @@ export async function POST(
         title: `New ${rating}/5 Seller Rating (#${order.order_number})`,
         message: comment
           ? `Buyer rated your handover ${rating}/5 stars: "${comment}"`
-          : `Buyer rated your squad handover ${rating}/5 stars. New overall rating: ${nextRating.toFixed(1)}.`,
+          : nextRating !== null
+            ? `Buyer rated your squad handover ${rating}/5 stars. New overall rating: ${nextRating.toFixed(1)}.`
+            : `Buyer rated your squad handover ${rating}/5 stars. The review was recorded.`,
         action_url: `/orders/${orderId}`,
         is_read: false,
       });
@@ -273,6 +297,7 @@ export async function POST(
       comment: comment || "",
       sellerNewRating: nextRating,
       sellerTotalReviews: nextCount,
+      aggregateUpdated,
     });
   } catch (err: any) {
     return NextResponse.json(
