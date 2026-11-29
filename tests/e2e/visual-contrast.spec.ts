@@ -240,6 +240,7 @@ test("Interactive upgrades & TOC jump links behave accurately", async ({ page })
 
   // 5. Helpful 404 page
   await page.goto("/this-route-does-not-exist-404", { waitUntil: "load" });
-  await expect(page.getByText("Live Squads").first()).toBeVisible();
-  await expect(page.getByText("Scammer Check").first()).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Page or Squad Not Found" })).toBeVisible();
+  await expect(page.getByText("Browse verified listings")).toBeVisible();
+  await expect(page.getByText("Check 07.../01... numbers")).toBeVisible();
 });
