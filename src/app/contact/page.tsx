@@ -1,6 +1,7 @@
 import { Metadata } from "next";
 import Link from "next/link";
 import { WhatsAppIcon } from "@/components/support/WhatsAppSupport";
+import { SupportMessageBuilder } from "@/components/support/SupportMessageBuilder";
 import {
   Mail,
   MessageCircle,
@@ -67,6 +68,9 @@ export default function ContactPage() {
           Reach <strong>eFootballMarket support</strong> for active marketplace orders, M-Pesa Till <strong>1572931</strong> verification, custom squad requests, swap proposals, or scammer reports.
         </p>
       </header>
+
+      {/* Interactive Support Builder + Quick Answers FAQ */}
+      <SupportMessageBuilder />
 
       {/* Direct Concierge & Escrow Services Grid */}
       <section className="space-y-4">

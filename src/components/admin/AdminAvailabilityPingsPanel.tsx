@@ -86,10 +86,10 @@ export function AdminAvailabilityPingsPanel() {
 
   return (
     <section aria-labelledby="availability-pings-heading" className="overflow-hidden rounded-2xl border border-pitch-border bg-pitch-surface shadow-lg">
-      <div className="border-b border-pitch-border bg-gradient-to-r from-emerald-500/[0.08] via-pitch-surface to-pitch-surface p-4 sm:p-5">
+      <div className="border-b border-pitch-border bg-gradient-to-r from-sx-green-tint/60 via-pitch-surface to-pitch-surface p-4 sm:p-5">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex min-w-0 items-start gap-3">
-            <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-emerald-400/20 bg-emerald-400/10 text-emerald-300">
+            <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-sx-green-border bg-sx-green-tint text-sx-green-text">
               <BellRing className="h-4 w-4" />
             </span>
             <div className="min-w-0">
@@ -113,7 +113,7 @@ export function AdminAvailabilityPingsPanel() {
               type="button"
               aria-pressed={filter === option.id}
               onClick={() => { setFilter(option.id); setShowAll(false); }}
-              className={`inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-full border px-3 text-[11px] font-bold transition-colors ${filter === option.id ? "border-emerald-400/40 bg-emerald-400/10 text-emerald-200" : "border-pitch-border bg-pitch-card text-sx-muted hover:text-sx-ink"}`}
+              className={`inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-full border px-3 text-[11px] font-bold transition-colors ${filter === option.id ? "border-sx-green-border bg-sx-green-tint text-sx-green-text" : "border-pitch-border bg-pitch-card text-sx-muted hover:text-sx-ink"}`}
             >
               {option.label}<span className="opacity-70">{counts[option.id]}</span>
             </button>
@@ -136,10 +136,10 @@ export function AdminAvailabilityPingsPanel() {
             const priceText = formatCurrency(p.listing?.price || 0, p.listing?.currency || "KES");
             const statusLabel = p.status === "pending" ? "Waiting on seller" : p.status;
             const statusClass = p.status === "available"
-              ? "border-emerald-400/25 bg-emerald-400/10 text-emerald-300"
+              ? "border-sx-green-border bg-sx-green-tint text-sx-green-text"
               : p.status === "unavailable"
-                ? "border-rose-400/25 bg-rose-400/10 text-rose-300"
-                : "border-amber-400/25 bg-amber-400/10 text-amber-200";
+                ? "border-sx-red-border bg-sx-red-tint text-sx-red-text"
+                : "border-sx-amber-border bg-sx-amber-tint text-sx-amber-text";
 
             return (
               <article key={p.id} className="p-4 transition-colors hover:bg-pitch-card/30 sm:p-5">
@@ -147,9 +147,9 @@ export function AdminAvailabilityPingsPanel() {
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className={`inline-flex rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide ${statusClass}`}>{statusLabel}</span>
-                      <span className="text-xs font-bold text-emerald-300">{priceText}</span>
+                      <span className="text-xs font-bold text-sx-green-text">{priceText}</span>
                     </div>
-                    <Link href={`/listings/${p.listing_id}`} target="_blank" rel="noopener noreferrer" className="mt-2 inline-flex max-w-full items-center gap-1.5 text-sm font-bold leading-snug text-sx-ink hover:text-emerald-200">
+                    <Link href={`/listings/${p.listing_id}`} target="_blank" rel="noopener noreferrer" className="mt-2 inline-flex max-w-full items-center gap-1.5 text-sm font-bold leading-snug text-sx-ink hover:text-sx-green-text">
                       <span className="truncate">{title}</span><ExternalLink className="h-3 w-3 shrink-0 opacity-60" />
                     </Link>
                     <div className="mt-2 grid gap-1 text-xs text-sx-muted sm:grid-cols-2 sm:gap-x-4">
@@ -160,18 +160,18 @@ export function AdminAvailabilityPingsPanel() {
 
                   <div className="flex shrink-0 flex-wrap items-center gap-2 lg:max-w-[390px] lg:justify-end">
                     {sellerPhone && (
-                      <a href={`https://wa.me/${formatWhatsAppPhone(sellerPhone)}?text=${encodeURIComponent(`Hello @${p.seller?.username || "Trader"}, this is eFootballMarket Admin. A buyer just tapped to check if your squad "${title}" (${priceText}) is still available for escrow handover. Is it ready?`)}`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-xl border border-emerald-400/25 bg-emerald-400/10 px-3 text-[11px] font-bold text-emerald-200 transition hover:bg-emerald-400/20 sm:flex-none">
+                      <a href={`https://wa.me/${formatWhatsAppPhone(sellerPhone)}?text=${encodeURIComponent(`Hello @${p.seller?.username || "Trader"}, this is eFootballMarket Admin. A buyer just tapped to check if your squad "${title}" (${priceText}) is still available for escrow handover. Is it ready?`)}`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-xl border border-sx-green-border bg-sx-green-tint px-3 text-[11px] font-bold text-sx-green-text transition hover:brightness-95 sm:flex-none">
                         <MessageCircle className="h-3.5 w-3.5" /> Seller
                       </a>
                     )}
                     {buyerPhone && (
-                      <a href={`https://wa.me/${formatWhatsAppPhone(buyerPhone)}?text=${encodeURIComponent(`Hello ${p.buyer_name || "Trader"}, this is eFootballMarket Admin regarding "${title}" (${priceText}). Let us know if you need help completing M-Pesa Till 1572931 Escrow checkout: https://www.efootballmarket.co.ke/pay/${p.listing_id}`)}`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-xl border border-pitch-border bg-pitch-card px-3 text-[11px] font-bold text-sx-ink-soft transition hover:border-emerald-400/30 hover:text-sx-ink sm:flex-none">
-                        <MessageCircle className="h-3.5 w-3.5 text-emerald-300" /> Buyer
+                      <a href={`https://wa.me/${formatWhatsAppPhone(buyerPhone)}?text=${encodeURIComponent(`Hello ${p.buyer_name || "Trader"}, this is eFootballMarket Admin regarding "${title}" (${priceText}). Let us know if you need help completing M-Pesa Till 1572931 Escrow checkout: https://www.efootballmarket.co.ke/pay/${p.listing_id}`)}`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-xl border border-pitch-border bg-pitch-card px-3 text-[11px] font-bold text-sx-ink-soft transition hover:border-sx-green-border hover:text-sx-ink sm:flex-none">
+                        <MessageCircle className="h-3.5 w-3.5 text-sx-green-text" /> Buyer
                       </a>
                     )}
                     {p.status === "pending" && (
                       <div className="flex w-full gap-2 border-t border-pitch-border pt-2 lg:w-auto lg:border-0 lg:pt-0">
-                        <Button type="button" variant="secondary" size="sm" disabled={busyId === p.id} onClick={() => handleMarkStatus(p.id, "available")} className="min-h-10 flex-1 border-emerald-400/25 text-[11px] font-bold text-emerald-200 lg:flex-none">
+                        <Button type="button" variant="secondary" size="sm" disabled={busyId === p.id} onClick={() => handleMarkStatus(p.id, "available")} className="min-h-10 flex-1 border-sx-green-border text-[11px] font-bold text-sx-green-text lg:flex-none">
                           <CheckCircle2 className="h-3.5 w-3.5" /><span>Available</span>
                         </Button>
                         <Button type="button" variant="danger" size="sm" disabled={busyId === p.id} onClick={() => handleMarkStatus(p.id, "unavailable")} className="min-h-10 flex-1 text-[11px] font-bold lg:flex-none">

@@ -19,7 +19,7 @@ export function TrustBadgeGuide() {
           <ShieldCheck className="w-3 h-3" />
           <span>ID-Verified</span>
         </span>
-        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-emerald-400/30 bg-emerald-400/10 text-[11px] font-semibold text-emerald-300">
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-sx-green-border bg-sx-green-tint text-[11px] font-semibold text-sx-green-text">
           <BadgeCheck className="w-3 h-3" />
           <span>EFM Checked</span>
         </span>

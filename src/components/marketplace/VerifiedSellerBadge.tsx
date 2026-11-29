@@ -61,7 +61,7 @@ export function VerifiedSellerBadge({
       {isEfmTrustVerified && (
         <span
           title="EFM Trust-Checked seller: contact and live account-ownership checks were reviewed. Not a government-ID check or a guarantee of any listing."
-          className="inline-flex items-center gap-1 rounded-full border border-emerald-400/30 bg-emerald-400/10 px-2 py-0.5 text-[9px] font-bold text-emerald-300"
+          className="inline-flex items-center gap-1 rounded-full border border-sx-green-border bg-sx-green-tint px-2 py-0.5 text-[9px] font-bold text-sx-green-text"
         >
           <BadgeCheck className="h-3 w-3 shrink-0" /> EFM Checked
         </span>

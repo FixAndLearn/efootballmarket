@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { OtpCodeInput } from "@/components/auth/OtpCodeInput";
 import { GoogleSignInButton } from "@/components/auth/GoogleSignInButton";
+import { AuthBenefitsPanel } from "@/components/auth/AuthBenefitsPanel";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useState, useEffect } from "react";
@@ -696,9 +697,16 @@ function LoginForm() {
 export default function LoginPage() {
   return (
     <div className="flex-1 w-full flex items-center justify-center px-4 py-8 sm:py-12">
-      <Suspense fallback={<div className="text-sx-muted text-sm py-12">Loading sign in...</div>}>
-        <LoginForm />
-      </Suspense>
+      <div className="w-full max-w-5xl grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+        <div className="lg:col-span-6 flex justify-center">
+          <Suspense fallback={<div className="text-sx-muted text-sm py-12">Loading sign in...</div>}>
+            <LoginForm />
+          </Suspense>
+        </div>
+        <div className="lg:col-span-6">
+          <AuthBenefitsPanel mode="login" />
+        </div>
+      </div>
     </div>
   );
 }

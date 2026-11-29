@@ -18,12 +18,12 @@ type RequestRow = {
 };
 
 const statusStyles: Record<string, string> = {
-  pending: "border-amber-400/30 bg-amber-400/10 text-amber-200",
-  under_review: "border-sky-400/30 bg-sky-400/10 text-sky-200",
-  needs_info: "border-orange-400/30 bg-orange-400/10 text-orange-200",
-  approved: "border-emerald-400/30 bg-emerald-400/10 text-emerald-200",
-  rejected: "border-rose-400/30 bg-rose-400/10 text-rose-200",
-  revoked: "border-rose-400/30 bg-rose-400/10 text-rose-200",
+  pending: "border-sx-amber-border bg-sx-amber-tint text-sx-amber-text",
+  under_review: "border-sx-info-border bg-sx-info-tint text-sx-info-text",
+  needs_info: "border-sx-amber-border bg-sx-amber-tint text-sx-amber-text",
+  approved: "border-sx-green-border bg-sx-green-tint text-sx-green-text",
+  rejected: "border-sx-red-border bg-sx-red-tint text-sx-red-text",
+  revoked: "border-sx-red-border bg-sx-red-tint text-sx-red-text",
 };
 
 export default function AdminVerificationsPage() {
@@ -77,7 +77,7 @@ export default function AdminVerificationsPage() {
     <div className="space-y-6">
       <header className="flex flex-col gap-4 border-b border-pitch-border pb-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="inline-flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.18em] text-emerald-300"><BadgeCheck className="h-4 w-4" /> Trust &amp; Safety</p>
+          <p className="inline-flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.18em] text-sx-green-text"><BadgeCheck className="h-4 w-4" /> Trust &amp; Safety</p>
           <h1 className="mt-1 text-2xl font-black text-sx-ink sm:text-3xl">EFM Seller Trust Checks</h1>
           <p className="mt-1 max-w-2xl text-xs leading-relaxed text-sx-muted">Review contact and live in-game ownership checks. This is separate from government-ID verification; never request passwords, OTPs, or recovery codes.</p>
         </div>
@@ -89,13 +89,13 @@ export default function AdminVerificationsPage() {
 
       <div className="flex flex-wrap gap-2" role="group" aria-label="Filter verification requests">
         {[{ value: "open", label: "Open queue" }, { value: "all", label: "All requests" }, { value: "approved", label: "Approved" }, { value: "rejected", label: "Declined" }].map((filter) => (
-          <button key={filter.value} type="button" aria-pressed={status === filter.value} onClick={() => setStatus(filter.value)} className={`min-h-10 rounded-full border px-4 text-xs font-bold ${status === filter.value ? "border-emerald-400/40 bg-emerald-400/10 text-emerald-200" : "border-pitch-border bg-pitch-surface text-sx-muted hover:text-sx-ink"}`}>{filter.label}</button>
+          <button key={filter.value} type="button" aria-pressed={status === filter.value} onClick={() => setStatus(filter.value)} className={`min-h-10 rounded-full border px-4 text-xs font-bold ${status === filter.value ? "border-sx-green-border bg-sx-green-tint text-sx-green-text" : "border-pitch-border bg-pitch-surface text-sx-muted hover:text-sx-ink"}`}>{filter.label}</button>
         ))}
       </div>
 
       {loading && requests.length === 0 ? <div className="rounded-2xl border border-pitch-border bg-pitch-surface p-10 text-center text-xs text-sx-muted">Loading requests…</div> : requests.length === 0 ? (
         <div className="rounded-2xl border border-pitch-border bg-pitch-surface p-10 text-center">
-          <CheckCircle2 className="mx-auto h-8 w-8 text-emerald-300" />
+          <CheckCircle2 className="mx-auto h-8 w-8 text-sx-green-text" />
           <p className="mt-3 text-sm font-bold text-sx-ink">No requests in this view</p>
           <p className="mt-1 text-xs text-sx-muted">New seller applications will appear here.</p>
         </div>
@@ -120,14 +120,14 @@ export default function AdminVerificationsPage() {
                       <p className="mt-1 text-xs text-sx-muted">Profile phone <strong className="font-mono text-sx-ink-soft">{request.seller?.phone_number || "Not provided"}</strong></p>
                     </div>
                     {request.seller_note && <p className="rounded-xl bg-pitch-card p-3 text-xs leading-relaxed text-sx-ink-soft">{request.seller_note}</p>}
-                    {request.admin_note && <p className="rounded-xl border border-amber-400/20 bg-amber-400/5 p-3 text-xs leading-relaxed text-amber-100">Previous note: {request.admin_note}</p>}
-                    {waLink && <a href={waLink} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-emerald-400/25 bg-emerald-400/10 px-3 text-xs font-bold text-emerald-200"><MessageCircle className="h-4 w-4" /> Contact seller on WhatsApp</a>}
+                    {request.admin_note && <p className="rounded-xl border border-sx-amber-border bg-sx-amber-tint p-3 text-xs leading-relaxed text-sx-amber-text">Previous note: {request.admin_note}</p>}
+                    {waLink && <a href={waLink} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-sx-green-border bg-sx-green-tint px-3 text-xs font-bold text-sx-green-text"><MessageCircle className="h-4 w-4" /> Contact seller on WhatsApp</a>}
                   </div>
 
                   <div className="w-full space-y-2 lg:max-w-sm">
                     {!closed && <>
                       <label className="block text-[10px] font-bold uppercase tracking-wide text-sx-muted">Reviewer note <span className="font-normal normal-case">(required for needs-info/decline)</span>
-                        <textarea value={notes[request.id] || ""} onChange={(event) => setNotes((old) => ({ ...old, [request.id]: event.target.value }))} rows={2} maxLength={600} placeholder="Keep it specific, respectful, and never ask for credentials." className="mt-1.5 w-full rounded-xl border border-pitch-border bg-pitch-card p-3 text-xs normal-case text-sx-ink outline-none focus:border-emerald-400" />
+                        <textarea value={notes[request.id] || ""} onChange={(event) => setNotes((old) => ({ ...old, [request.id]: event.target.value }))} rows={2} maxLength={600} placeholder="Keep it specific, respectful, and never ask for credentials." className="mt-1.5 w-full rounded-xl border border-pitch-border bg-pitch-card p-3 text-xs normal-case text-sx-ink outline-none focus:border-sx-green" />
                       </label>
                       <div className="grid grid-cols-2 gap-2">
                         <Button type="button" variant="secondary" size="sm" disabled={busyId === request.id} onClick={() => reviewRequest(request.id, "under_review")}><Clock3 className="h-3.5 w-3.5" /> Start review</Button>
@@ -137,7 +137,7 @@ export default function AdminVerificationsPage() {
                       </div>
                     </>}
                     {request.status === "approved" && <Button type="button" variant="danger" size="sm" disabled={busyId === request.id || note.trim().length < 10} onClick={() => reviewRequest(request.id, "revoke")}><XCircle className="h-3.5 w-3.5" /> Revoke check</Button>}
-                    {request.status === "approved" && <textarea value={notes[request.id] || ""} onChange={(event) => setNotes((old) => ({ ...old, [request.id]: event.target.value }))} rows={2} maxLength={600} placeholder="Reason required to revoke (10+ characters)" className="w-full rounded-xl border border-pitch-border bg-pitch-card p-3 text-xs text-sx-ink outline-none focus:border-rose-400" />}
+                    {request.status === "approved" && <textarea value={notes[request.id] || ""} onChange={(event) => setNotes((old) => ({ ...old, [request.id]: event.target.value }))} rows={2} maxLength={600} placeholder="Reason required to revoke (10+ characters)" className="w-full rounded-xl border border-pitch-border bg-pitch-card p-3 text-xs text-sx-ink outline-none focus:border-sx-red" />}
                     {closed && request.status !== "approved" && <p className="text-xs text-sx-muted">This request is closed. Seller can submit a new one if eligible.</p>}
                   </div>
                 </div>

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { BadgeCheck, Wallet, Percent, Clock, ShieldCheck, ArrowRight } from "lucide-react";
 import { StandaloneDocLayout } from "@/components/legal/StandaloneDocLayout";
+import { FeeBreakdownCalculator } from "@/components/pricing/FeeBreakdownCalculator";
 import { calculateEscrowCommission } from "@/lib/utils/commission";
 
 export const metadata: Metadata = {
@@ -106,6 +107,8 @@ export default function PriceTransparencyPage() {
           price, so an accepted offer is charged on the offer amount, not the
           original asking price.
         </p>
+
+        <FeeBreakdownCalculator />
       </section>
 
       <section className="space-y-3 pt-6 border-t border-sx-border">

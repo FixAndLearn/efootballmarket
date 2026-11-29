@@ -405,7 +405,7 @@ function ProfileContent() {
           </div>
 
           {profileSetupReminder && (
-            <div role="alert" className="p-3 rounded-lg border border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-200 text-xs">
+            <div role="alert" className="p-3 rounded-lg border border-sx-amber-border bg-sx-amber-tint text-sx-amber-text text-xs">
               A few profile details are missing. Add the information you have and save once to finish setting up your account.
             </div>
           )}

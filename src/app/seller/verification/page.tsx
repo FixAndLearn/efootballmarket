@@ -112,14 +112,14 @@ function SellerVerificationContent() {
         <ArrowLeft className="h-4 w-4" /> Seller dashboard
       </Link>
 
-      <section className="relative overflow-hidden rounded-3xl border border-emerald-400/20 bg-gradient-to-br from-emerald-500/10 via-pitch-surface to-pitch-card p-5 shadow-xl sm:p-8">
-        <div className="pointer-events-none absolute -right-10 -top-10 h-56 w-56 rounded-full bg-emerald-400/10 blur-3xl" />
+      <section className="relative overflow-hidden rounded-3xl border border-sx-green-border bg-gradient-to-br from-sx-green-tint/70 via-pitch-surface to-pitch-card p-5 shadow-xl sm:p-8">
+        <div className="pointer-events-none absolute -right-10 -top-10 h-56 w-56 rounded-full bg-sx-green-tint blur-3xl" />
         <div className="relative flex items-start gap-4">
-          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-emerald-400/25 bg-emerald-400/10 text-emerald-300">
+          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-sx-green-border bg-sx-green-tint text-sx-green-text">
             <BadgeCheck className="h-6 w-6" />
           </div>
           <div className="min-w-0">
-            <span className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-[0.18em] text-emerald-300"><Sparkles className="h-3 w-3" /> eFootballMarket trust check</span>
+            <span className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-[0.18em] text-sx-green-text"><Sparkles className="h-3 w-3" /> eFootballMarket trust check</span>
             <h1 className="mt-1 text-2xl font-black tracking-tight text-sx-ink sm:text-3xl">Earn the EFM Checked mark</h1>
             <p className="mt-2 max-w-2xl text-sm leading-relaxed text-sx-muted">A lightweight seller review—no national ID upload, no passwords, and no OTPs. We verify your seller contact and arrange a quick live in-game ownership check.</p>
           </div>
@@ -132,8 +132,8 @@ function SellerVerificationContent() {
             { title: "Quick live check", text: "Our team arranges a short WhatsApp or screen-share check. You stay in control.", icon: ShieldCheck },
           ].map((item) => {
             const Icon = item.icon;
-            return <div key={item.title} className="rounded-2xl border border-pitch-border bg-pitch-surface/80 p-4">
-              <Icon className="h-4 w-4 text-emerald-300" />
+            return <div key={item.title} className="rounded-2xl border border-pitch-border bg-sx-canvas/90 p-4">
+              <Icon className="h-4 w-4 text-sx-green-text" />
               <p className="mt-2 text-xs font-bold text-sx-ink">{item.title}</p>
               <p className="mt-1 text-[11px] leading-relaxed text-sx-muted">{item.text}</p>
             </div>;
@@ -152,59 +152,59 @@ function SellerVerificationContent() {
           {success && <div role="status" className="rounded-xl border border-sx-green-border bg-sx-green-tint p-3 text-xs text-sx-green-text">{success}</div>}
 
           {isVerified && (
-            <div className="flex items-start gap-3 rounded-2xl border border-emerald-400/25 bg-emerald-400/10 p-4">
-              <BadgeCheck className="mt-0.5 h-5 w-5 shrink-0 text-emerald-300" />
-              <div><p className="text-sm font-bold text-emerald-200">You’re EFM Trust-Checked</p><p className="mt-1 text-xs leading-relaxed text-sx-muted">The mark appears beside your seller badge on public listings and your storefront. It confirms a contact and live ownership review—not a guarantee of every listing.</p></div>
+            <div className="flex items-start gap-3 rounded-2xl border border-sx-green-border bg-sx-green-tint p-4">
+              <BadgeCheck className="mt-0.5 h-5 w-5 shrink-0 text-sx-green-text" />
+              <div><p className="text-sm font-bold text-sx-green-text">You’re EFM Trust-Checked</p><p className="mt-1 text-xs leading-relaxed text-sx-ink-soft">The mark appears beside your seller badge on public listings and your storefront. It confirms a contact and live ownership review—not a guarantee of every listing.</p></div>
             </div>
           )}
 
           {!isVerified && activeRequest && (
-            <div className="rounded-2xl border border-amber-400/25 bg-amber-400/10 p-4">
-              <p className="text-sm font-bold text-amber-200">{statusLabels[latestRequest.status]}</p>
-              <p className="mt-1 text-xs text-sx-muted">Request for <strong className="text-sx-ink">{latestRequest.game_display_name}</strong> · {latestRequest.game_platform}</p>
+            <div className="rounded-2xl border border-sx-amber-border bg-sx-amber-tint p-4">
+              <p className="text-sm font-bold text-sx-amber-text">{statusLabels[latestRequest.status]}</p>
+              <p className="mt-1 text-xs text-sx-ink-soft">Request for <strong className="text-sx-ink">{latestRequest.game_display_name}</strong> · {latestRequest.game_platform}</p>
               <p className="mt-1 text-[11px] text-sx-muted">Submitted {new Date(latestRequest.created_at).toLocaleDateString()}</p>
             </div>
           )}
 
           {!isVerified && latestRequest?.status === "needs_info" && (
-            <div className="rounded-2xl border border-amber-400/25 bg-amber-400/10 p-4">
-              <p className="text-sm font-bold text-amber-200">One more detail needed</p>
-              <p className="mt-1 text-xs text-sx-muted">{latestRequest.admin_note || "Please submit an updated request with the requested detail."}</p>
+            <div className="rounded-2xl border border-sx-amber-border bg-sx-amber-tint p-4">
+              <p className="text-sm font-bold text-sx-amber-text">One more detail needed</p>
+              <p className="mt-1 text-xs text-sx-ink-soft">{latestRequest.admin_note || "Please submit an updated request with the requested detail."}</p>
             </div>
           )}
 
           {!isVerified && latestRequest?.status === "rejected" && (
             <div className="rounded-2xl border border-sx-red-border bg-sx-red-tint p-4">
               <p className="text-sm font-bold text-sx-red-text">We couldn’t approve this request yet</p>
-              <p className="mt-1 text-xs text-sx-muted">{latestRequest.admin_note || "You can review your details and apply again."}</p>
+              <p className="mt-1 text-xs text-sx-ink-soft">{latestRequest.admin_note || "You can review your details and apply again."}</p>
             </div>
           )}
 
           {isVerified || activeRequest ? null : !hasPhone ? (
-            <div className="rounded-2xl border border-amber-400/25 bg-amber-400/10 p-4">
-              <p className="text-sm font-bold text-amber-200">Add your M-Pesa/WhatsApp number first</p>
-              <p className="mt-1 text-xs text-sx-muted">We’ll use the number already in your profile to arrange the check; you don’t need to type it again here.</p>
-              <Link href="/profile" className="mt-3 inline-flex min-h-10 items-center rounded-xl bg-amber-300 px-4 text-xs font-bold text-slate-950">Update Profile</Link>
+            <div className="rounded-2xl border border-sx-amber-border bg-sx-amber-tint p-4">
+              <p className="text-sm font-bold text-sx-amber-text">Add your M-Pesa/WhatsApp number first</p>
+              <p className="mt-1 text-xs text-sx-ink-soft">We’ll use the number already in your profile to arrange the check; you don’t need to type it again here.</p>
+              <Link href="/profile" className="mt-3 inline-flex min-h-10 items-center rounded-xl bg-sx-contrast px-4 text-xs font-bold text-sx-contrast-fg">Update Profile</Link>
             </div>
           ) : (
             <form onSubmit={submitRequest} className="space-y-4">
               {data?.profile?.username && <p className="rounded-xl bg-pitch-card px-3 py-2 text-xs text-sx-muted">Applying as <strong className="text-sx-ink">@{data.profile.username}</strong> · contact number on file <strong className="text-sx-ink">{phone}</strong></p>}
               <label className="block space-y-1.5">
                 <span className="text-xs font-semibold text-sx-ink">In-game display name</span>
-                <input value={gameDisplayName} onChange={(event) => setGameDisplayName(event.target.value)} required minLength={2} maxLength={60} placeholder="The name shown on your eFootball profile" className="min-h-11 w-full rounded-xl border border-pitch-border bg-pitch-card px-3 text-sm text-sx-ink outline-none focus:border-emerald-400" />
+                <input value={gameDisplayName} onChange={(event) => setGameDisplayName(event.target.value)} required minLength={2} maxLength={60} placeholder="The name shown on your eFootball profile" className="min-h-11 w-full rounded-xl border border-pitch-border bg-pitch-card px-3 text-sm text-sx-ink outline-none focus:border-sx-green" />
               </label>
               <label className="block space-y-1.5">
                 <span className="text-xs font-semibold text-sx-ink">Main platform</span>
-                <select value={platform} onChange={(event) => setPlatform(event.target.value)} className="min-h-11 w-full rounded-xl border border-pitch-border bg-pitch-card px-3 text-sm text-sx-ink outline-none focus:border-emerald-400">
+                <select value={platform} onChange={(event) => setPlatform(event.target.value)} className="min-h-11 w-full rounded-xl border border-pitch-border bg-pitch-card px-3 text-sm text-sx-ink outline-none focus:border-sx-green">
                   <option value="android">Android</option><option value="ios">iPhone / iPad</option><option value="playstation">PlayStation</option><option value="steam">PC / Steam</option><option value="xbox">Xbox</option>
                 </select>
               </label>
               <label className="block space-y-1.5">
                 <span className="text-xs font-semibold text-sx-ink">Anything helpful for the reviewer? <span className="font-normal text-sx-muted">Optional</span></span>
-                <textarea value={sellerNote} onChange={(event) => setSellerNote(event.target.value)} maxLength={600} rows={3} placeholder="For example, a good time to reach you or a note about your listings." className="w-full rounded-xl border border-pitch-border bg-pitch-card px-3 py-2.5 text-sm text-sx-ink outline-none focus:border-emerald-400" />
+                <textarea value={sellerNote} onChange={(event) => setSellerNote(event.target.value)} maxLength={600} rows={3} placeholder="For example, a good time to reach you or a note about your listings." className="w-full rounded-xl border border-pitch-border bg-pitch-card px-3 py-2.5 text-sm text-sx-ink outline-none focus:border-sx-green" />
               </label>
               <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-pitch-border bg-pitch-card p-3">
-                <input type="checkbox" checked={agreesToLiveCheck} onChange={(event) => setAgreesToLiveCheck(event.target.checked)} required className="mt-0.5 h-4 w-4 accent-emerald-500" />
+                <input type="checkbox" checked={agreesToLiveCheck} onChange={(event) => setAgreesToLiveCheck(event.target.checked)} required className="mt-0.5 h-4 w-4 accent-emerald-600" />
                 <span className="text-[11px] leading-relaxed text-sx-muted">I agree to a short live check of my in-game profile and understand EFM will <strong className="text-sx-ink">never ask for my password, OTP, recovery code, or remote access</strong>.</span>
               </label>
               <Button type="submit" variant="primary" size="md" isLoading={submitting} className="w-full font-bold sm:w-auto"><ShieldCheck className="h-4 w-4" /> Submit Trust Check request</Button>
@@ -215,13 +215,13 @@ function SellerVerificationContent() {
         </div>
 
         <aside className="h-fit space-y-4 rounded-3xl border border-pitch-border bg-pitch-card p-5">
-          <div className="flex items-center gap-2 text-sx-ink"><LockKeyhole className="h-4 w-4 text-emerald-300" /><h3 className="text-sm font-bold">Your privacy, first</h3></div>
+          <div className="flex items-center gap-2 text-sx-ink"><LockKeyhole className="h-4 w-4 text-sx-green-text" /><h3 className="text-sm font-bold">Your privacy, first</h3></div>
           <ul className="space-y-3 text-xs leading-relaxed text-sx-muted">
-            <li className="flex gap-2"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-300" />No national ID or selfie upload.</li>
-            <li className="flex gap-2"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-300" />No eFootball/Konami credentials or OTPs.</li>
-            <li className="flex gap-2"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-300" />The badge means EFM checked contact and arranged a live ownership demonstration—not that every squad listing is guaranteed.</li>
+            <li className="flex gap-2"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-sx-green-text" />No national ID or selfie upload.</li>
+            <li className="flex gap-2"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-sx-green-text" />No eFootball/Konami credentials or OTPs.</li>
+            <li className="flex gap-2"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-sx-green-text" />The badge means EFM checked contact and arranged a live ownership demonstration—not that every squad listing is guaranteed.</li>
           </ul>
-          <div className="border-t border-pitch-border pt-3 text-[11px] text-sx-muted">Need help? <Link href="/contact" className="font-semibold text-emerald-300 hover:underline">Talk to EFM support</Link>.</div>
+          <div className="border-t border-pitch-border pt-3 text-[11px] text-sx-muted">Need help? <Link href="/contact" className="font-semibold text-sx-green-text hover:underline">Talk to EFM support</Link>.</div>
           {latestRequest && <p className="inline-flex items-center gap-1 text-[10px] text-sx-muted"><CircleHelp className="h-3 w-3" /> Latest status: {statusLabels[latestRequest.status] || latestRequest.status}</p>}
         </aside>
       </section>

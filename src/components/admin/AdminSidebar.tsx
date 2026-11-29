@@ -164,7 +164,7 @@ export function AdminSidebar({ userEmail }: AdminSidebarProps) {
       icon: BadgeCheck,
       href: "/admin/verifications",
       badge: counts.pendingVerifications > 0 ? `${counts.pendingVerifications} pending` : null,
-      badgeColor: "bg-emerald-500/10 text-emerald-300 border-emerald-400/30",
+      badgeColor: "bg-sx-green-tint text-sx-green-text border-sx-green-border",
     },
     {
       id: "payments",

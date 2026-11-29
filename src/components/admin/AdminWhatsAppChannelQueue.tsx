@@ -174,15 +174,15 @@ export function AdminWhatsAppChannelQueue() {
         </button>
       </header>
 
-      <div className="flex gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-100">
-        <ShieldAlert className="w-5 h-5 shrink-0 text-amber-300 mt-0.5" />
+      <div className="flex gap-3 rounded-xl border border-sx-amber-border bg-sx-amber-tint p-4 text-sm text-sx-ink-soft">
+        <ShieldAlert className="w-5 h-5 shrink-0 text-sx-amber-text mt-0.5" />
         <p>
           Opening Channels copies the draft and automatically marks it “Posted” to save you a step. WhatsApp does not confirm to this site that the post was actually published, so if Channels fails to open or you do not post it, use “Return to ready” to correct the status. Only public titles, prices, and links are included—never account credentials or seller contact details.
         </p>
       </div>
 
-      {notice && <div role="status" className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-emerald-200">{notice}</div>}
-      {error && <div role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-200">{error}</div>}
+      {notice && <div role="status" className="rounded-lg border border-sx-green-border bg-sx-green-tint p-3 text-sm text-sx-green-text">{notice}</div>}
+      {error && <div role="alert" className="rounded-lg border border-sx-red-border bg-sx-red-tint p-3 text-sm text-sx-red-text">{error}</div>}
 
       <div className="flex flex-wrap items-center gap-2">
         {(["pending", "opened", "posted", "dismissed", "all"] as const).map((status) => {
@@ -193,7 +193,7 @@ export function AdminWhatsAppChannelQueue() {
               key={status}
               type="button"
               onClick={() => setStatusFilter(status)}
-              className={`rounded-full border px-3 py-1.5 text-xs font-bold transition ${statusFilter === status ? "border-emerald-500 bg-emerald-500/15 text-emerald-200" : "border-sx-border bg-sx-canvas text-sx-muted hover:text-sx-ink"}`}
+              className={`rounded-full border px-3 py-1.5 text-xs font-bold transition ${statusFilter === status ? "border-sx-green-border bg-sx-green-tint text-sx-green-text" : "border-sx-border bg-sx-canvas text-sx-muted hover:text-sx-ink"}`}
             >
               {label} <span className="ml-1 opacity-75">{count}</span>
             </button>
@@ -218,7 +218,7 @@ export function AdminWhatsAppChannelQueue() {
                   <span className="inline-flex rounded-full bg-sx-stone px-2.5 py-1 text-[11px] font-bold text-sx-muted">{SOURCE_LABEL[post.source_type] || "Website update"}</span>
                   <h2 className="mt-2 text-base font-bold text-sx-ink break-words">{post.source_title}</h2>
                 </div>
-                <span className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold ${post.status === "posted" ? "bg-emerald-500/15 text-emerald-300" : post.status === "opened" ? "bg-sky-500/15 text-sky-200" : post.status === "dismissed" ? "bg-slate-500/20 text-slate-300" : "bg-amber-500/15 text-amber-200"}`}>
+                <span className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-bold ${post.status === "posted" ? "border-sx-green-border bg-sx-green-tint text-sx-green-text" : post.status === "opened" ? "border-sx-info-border bg-sx-info-tint text-sx-info-text" : post.status === "dismissed" ? "border-sx-border bg-sx-stone text-sx-muted" : "border-sx-amber-border bg-sx-amber-tint text-sx-amber-text"}`}>
                   {post.status === "posted" ? "Posted" : post.status === "opened" ? "Opened · not confirmed" : post.status === "dismissed" ? "Dismissed" : "Ready"}
                 </span>
               </div>
@@ -245,18 +245,18 @@ export function AdminWhatsAppChannelQueue() {
                   target="_blank"
                   rel="noopener noreferrer"
                   onClick={() => { void openChannelsAndMarkPosted(post); }}
-                  className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-sky-500/40 px-3 py-2 text-xs font-bold text-sky-200 hover:bg-sky-500/10"
+                  className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-sx-info-border bg-sx-info-tint px-3 py-2 text-xs font-bold text-sx-info-text hover:brightness-95"
                 >
                   <ExternalLink className="w-4 h-4" /> Open our Channel · mark posted
                 </a>
                 {post.status !== "posted" && post.status !== "dismissed" && (
-                  <button type="button" disabled={busyId === post.id} onClick={() => updateStatus(post, "posted")} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-emerald-600/40 px-3 py-2 text-xs font-bold text-emerald-300 hover:bg-emerald-500/10 disabled:opacity-50">
+                  <button type="button" disabled={busyId === post.id} onClick={() => updateStatus(post, "posted")} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-sx-green-border bg-sx-green-tint px-3 py-2 text-xs font-bold text-sx-green-text hover:brightness-95 disabled:opacity-50">
                     {busyId === post.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
                     Mark posted
                   </button>
                 )}
                 {post.status === "pending" && (
-                  <button type="button" disabled={busyId === post.id} onClick={() => updateStatus(post, "dismissed")} className="inline-flex min-h-10 items-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold text-sx-muted hover:text-red-300 disabled:opacity-50">
+                  <button type="button" disabled={busyId === post.id} onClick={() => updateStatus(post, "dismissed")} className="inline-flex min-h-10 items-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold text-sx-muted hover:text-sx-red-text disabled:opacity-50">
                     <X className="w-4 h-4" /> Dismiss
                   </button>
                 )}

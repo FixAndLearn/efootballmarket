@@ -211,7 +211,7 @@ export function ScammerLookupTool() {
       )}
 
       {/* Always-accessible Online Report Bar & Expandable Form */}
-      <div className="pt-2 border-t border-sx-border space-y-4">
+      <div id="scammer-report-anchor" className="scroll-mt-24 pt-2 border-t border-sx-border space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
           <button
             type="button"

@@ -21,6 +21,7 @@ import { Button } from "@/components/ui/Button";
 import { Listing } from "@/types/database";
 import {
   MAX_COMPARE_SQUADS,
+  clearCompareSquads,
   toggleCompareListing,
   useCompareSquads,
 } from "@/lib/compare/compareStore";
@@ -38,6 +39,23 @@ export default function CompareSquadsPage() {
   const [catalog, setCatalog] = useState<Listing[]>([]);
   const [loadingCatalog, setLoadingCatalog] = useState(true);
   const [catalogError, setCatalogError] = useState("");
+
+  const applyPresetMatchup = (mode: "ovr" | "budget" | "coins") => {
+    if (catalog.length === 0) return;
+    let sorted = [...catalog];
+    if (mode === "ovr") {
+      sorted.sort((a, b) => (b.overall_team_strength || 0) - (a.overall_team_strength || 0));
+    } else if (mode === "budget") {
+      const underBudget = sorted.filter((l) => Number(l.price || 0) > 0 && Number(l.price) <= 3500);
+      sorted = (underBudget.length >= 2 ? underBudget : sorted).sort((a, b) => a.price - b.price);
+    } else if (mode === "coins") {
+      sorted.sort((a, b) => (b.coin_balance || 0) - (a.coin_balance || 0));
+    }
+    clearCompareSquads();
+    for (const sq of sorted.slice(0, 3)) {
+      toggleCompareListing(sq);
+    }
+  };
 
   const loadCatalog = useCallback(async () => {
     setLoadingCatalog(true);
@@ -372,14 +390,29 @@ export default function CompareSquadsPage() {
           </table>
         </div>
       ) : (
-        <div className="rounded-2xl bg-sx-subtle border border-sx-border p-8 text-center space-y-3">
+        <div className="rounded-2xl bg-sx-subtle border border-sx-border p-6 sm:p-8 text-center space-y-4">
           <Scale className="w-8 h-8 text-sx-green-text mx-auto" />
           <h2 className="text-lg font-bold text-sx-ink font-display">
             Pick 2 to 4 Squads Below to Compare Side-by-Side
           </h2>
           <p className="text-xs sm:text-sm text-sx-muted max-w-md mx-auto">
-            Tap <strong>+ Add to Compare</strong> on any live squad below (or while browsing the marketplace) to unlock instant side-by-side winner highlights.
+            Tap <strong>+ Add to Compare</strong> on any live squad below, or load an instant 3-squad matchup in one tap:
           </p>
+          {catalog.length >= 2 && (
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              <Button type="button" variant="primary" size="sm" onClick={() => applyPresetMatchup("ovr")}>
+                <Trophy className="w-3.5 h-3.5" />
+                <span>Compare Top OVR Squads</span>
+              </Button>
+              <Button type="button" variant="secondary" size="sm" onClick={() => applyPresetMatchup("budget")}>
+                <span>Compare Lowest Price</span>
+              </Button>
+              <Button type="button" variant="secondary" size="sm" onClick={() => applyPresetMatchup("coins")}>
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Compare Most Coins</span>
+              </Button>
+            </div>
+          )}
         </div>
       )}
 

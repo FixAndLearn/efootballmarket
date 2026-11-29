@@ -302,6 +302,30 @@ test("Site-wide visual, asset, and UX regression guards hold", () => {
         `${rel} references missing public asset ${m[1]}`
       );
     }
+    for (const m of Array.from(src.matchAll(/["'](\/videos\/[^"']+\.(?:mp4|webm|jpg|jpeg|png|webp))["']/g))) {
+      const assetPath = path.join(ROOT, "public", m[1].replace(/^\//, ""));
+      assert.equal(
+        fs.existsSync(assetPath),
+        true,
+        `${rel} references missing public video/poster asset ${m[1]}`
+      );
+    }
+  }
+
+  for (const adaptiveRel of [
+    "src/app/seller/verification/page.tsx",
+    "src/app/admin/verifications/page.tsx",
+    "src/components/marketplace/VerifiedSellerBadge.tsx",
+    "src/components/marketplace/TrustBadgeGuide.tsx",
+    "src/components/admin/AdminAvailabilityPingsPanel.tsx",
+    "src/components/admin/AdminWhatsAppChannelQueue.tsx",
+  ]) {
+    const adaptiveSrc = readRepoFile(adaptiveRel);
+    assert.equal(
+      /\btext-(?:emerald|amber|sky|rose)-[123]00\b/.test(adaptiveSrc),
+      false,
+      `${adaptiveRel} must use theme-adaptive sx-* text tokens instead of low-contrast light-mode dark-only colors`
+    );
   }
 
   assert.equal(readRepoFile("src/components/layout/Header.tsx").includes("isUserAdmin"), true);

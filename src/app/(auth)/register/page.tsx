@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { OtpCodeInput } from "@/components/auth/OtpCodeInput";
 import { GoogleSignInButton } from "@/components/auth/GoogleSignInButton";
+import { AuthBenefitsPanel } from "@/components/auth/AuthBenefitsPanel";
 import { normalizePhoneNumber } from "@/lib/utils/phone";
 import { evaluatePasswordPolicy } from "@/lib/security/passwordPolicy";
 import Link from "next/link";
@@ -667,9 +668,16 @@ function RegisterForm() {
 export default function RegisterPage() {
   return (
     <div className="flex-1 w-full flex items-center justify-center px-4 py-8 sm:py-12">
-      <Suspense fallback={<div className="text-sx-muted text-sm py-12">Loading registration...</div>}>
-        <RegisterForm />
-      </Suspense>
+      <div className="w-full max-w-5xl grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+        <div className="lg:col-span-6 flex justify-center">
+          <Suspense fallback={<div className="text-sx-muted text-sm py-12">Loading registration...</div>}>
+            <RegisterForm />
+          </Suspense>
+        </div>
+        <div className="lg:col-span-6">
+          <AuthBenefitsPanel mode="register" />
+        </div>
+      </div>
     </div>
   );
 }

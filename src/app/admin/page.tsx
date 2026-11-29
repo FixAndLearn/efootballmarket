@@ -746,7 +746,7 @@ function AdminControlCenterContent() {
               </div>
               <h2 className="text-2xl font-bold text-sx-ink font-display flex items-center gap-2.5">
                 <span>Squad Listings</span>
-                <span className="text-xs px-2.5 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 font-mono font-bold">
+                <span className="text-xs px-2.5 py-0.5 rounded-full bg-sx-info-tint text-sx-info-text border border-sx-info-border font-mono font-bold">
                   {filteredListings.length} shown
                 </span>
               </h2>
@@ -761,7 +761,7 @@ function AdminControlCenterContent() {
                 value={listingSearch}
                 onChange={(e) => setListingSearch(e.target.value)}
                 placeholder="Search listing or seller..."
-                className="w-full pl-9 pr-3.5 py-2 rounded-xl bg-pitch-surface border border-pitch-border text-xs text-sx-ink-soft placeholder:text-sx-muted focus:outline-none focus:border-cyan-400 shadow-sm"
+                className="w-full pl-9 pr-3.5 py-2 rounded-xl bg-pitch-surface border border-pitch-border text-xs text-sx-ink-soft placeholder:text-sx-muted focus:outline-none focus:border-sx-green shadow-sm"
               />
             </div>
           </div>
@@ -809,7 +809,7 @@ function AdminControlCenterContent() {
                 type="button"
                 aria-pressed={listingStatusFilter === filterOption.id}
                 onClick={() => setListingStatusFilter(filterOption.id)}
-                className={`min-h-10 rounded-full border px-4 py-2 text-xs font-bold transition-colors ${listingStatusFilter === filterOption.id ? "border-cyan-400 bg-cyan-500/15 text-cyan-200" : "border-pitch-border bg-pitch-surface text-sx-muted hover:text-sx-ink"}`}
+                className={`min-h-10 rounded-full border px-4 py-2 text-xs font-bold transition-colors ${listingStatusFilter === filterOption.id ? "border-sx-info-border bg-sx-info-tint text-sx-info-text" : "border-pitch-border bg-pitch-surface text-sx-muted hover:text-sx-ink"}`}
               >
                 {filterOption.label}
               </button>
@@ -817,17 +817,17 @@ function AdminControlCenterContent() {
           </div>
 
           {listingWhatsAppDraft && (
-            <div role="status" className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-4 space-y-3">
+            <div role="status" className="rounded-2xl border border-sx-green-border bg-sx-green-tint p-4 space-y-3">
               <div>
                 <p className="text-sm font-bold text-sx-ink">Rejection reason ready for WhatsApp</p>
-                <p className="mt-1 text-xs text-sx-muted">The seller was notified in-app and by email where available. WhatsApp opens a prefilled draft; review it and tap Send there.</p>
+                <p className="mt-1 text-xs text-sx-ink-soft">The seller was notified in-app and by email where available. WhatsApp opens a prefilled draft; review it and tap Send there.</p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <button type="button" onClick={() => void copyListingWhatsAppMessage()} className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-sx-contrast px-3 py-2 text-xs font-bold text-sx-contrast-fg">
                   <Copy className="h-4 w-4" /> {copiedListingMessage ? "Copied" : "Copy message"}
                 </button>
                 {listingWhatsAppDraft.url ? (
-                  <a href={listingWhatsAppDraft.url} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-emerald-500/40 px-3 py-2 text-xs font-bold text-emerald-200 hover:bg-emerald-500/10">
+                  <a href={listingWhatsAppDraft.url} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-sx-green-border bg-sx-canvas px-3 py-2 text-xs font-bold text-sx-green-text hover:bg-sx-stone">
                     <MessageCircle className="h-4 w-4" /> Open seller WhatsApp
                   </a>
                 ) : (

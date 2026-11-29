@@ -189,7 +189,7 @@ export function SellerDashboardView({
               </span>
             )}
             {sellerProfile.is_efm_trust_verified ? (
-              <span className="flex items-center gap-1 text-emerald-300 font-bold text-[11px]">
+              <span className="flex items-center gap-1 text-sx-green-text font-bold text-[11px]">
                 <ShieldCheck className="w-3.5 h-3.5" /> EFM Trust-Checked
               </span>
             ) : (

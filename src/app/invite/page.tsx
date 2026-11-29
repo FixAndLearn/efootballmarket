@@ -175,16 +175,19 @@ function InviteContent() {
 
   // View B: Member inviting others OR general invite hub
   return (
-    <div className="w-full max-w-xl bg-pitch-surface border border-pitch-border rounded-2xl p-6 sm:p-8 shadow-2xl space-y-6 animate-in fade-in">
-      <div className="text-center">
-        <div className="w-14 h-14 rounded-2xl bg-sx-green-tint border border-sx-green-border flex items-center justify-center text-sx-green-text mx-auto mb-3 shadow-inner">
-          <Users className="w-7 h-7" />
+    <div className="w-full max-w-5xl grid grid-cols-1 lg:grid-cols-12 gap-6 items-start animate-in fade-in">
+      <div className="lg:col-span-7 bg-pitch-surface border border-pitch-border rounded-2xl p-6 sm:p-8 shadow-2xl space-y-6">
+        <div className="text-center sm:text-left flex flex-col sm:flex-row sm:items-center gap-4">
+          <div className="w-14 h-14 rounded-2xl bg-sx-green-tint border border-sx-green-border flex items-center justify-center text-sx-green-text mx-auto sm:mx-0 shrink-0 shadow-inner">
+            <Users className="w-7 h-7" />
+          </div>
+          <div>
+            <h1 className="text-2xl font-bold text-sx-ink font-display">Invite Friends &amp; Traders</h1>
+            <p className="text-xs text-sx-muted mt-1 leading-relaxed">
+              Invite friends to browse published listings and complete purchases through marketplace checkout; eligible orders receive buyer protection.
+            </p>
+          </div>
         </div>
-        <h1 className="text-2xl font-bold text-sx-ink font-display">Invite Friends &amp; Traders</h1>
-        <p className="text-xs text-sx-muted mt-1">
-          Invite friends to browse published listings and complete purchases through marketplace checkout; eligible orders receive buyer protection.
-        </p>
-      </div>
 
       {statusMessage && (
         <div
@@ -287,20 +290,51 @@ function InviteContent() {
           Dispatch Invitation Email
         </Button>
       </form>
-
-      {/* Benefits info */}
-      <div className="p-3.5 rounded-xl bg-sx-subtle border border-pitch-border text-xs text-sx-muted space-y-1.5">
-        <p className="font-semibold text-sx-ink-soft">Invite Benefits:</p>
-        <p>1. Strengthen your trader reputation score across the platform.</p>
-        <p>2. Share scam-avoidance tips and encourage friends to use marketplace checkout.</p>
-        <p>3. Orders placed from published listings and paid through marketplace checkout are eligible for buyer protection.</p>
       </div>
 
-      <div className="text-center pt-1">
-        <Link href="/" className="text-xs text-sx-muted hover:text-sx-ink transition-colors">
-          Return to Marketplace
-        </Link>
-      </div>
+      {/* Right Column: How Invites Work & Quick Destinations */}
+      <aside className="lg:col-span-5 space-y-4">
+        <div className="p-5 sm:p-6 rounded-2xl bg-sx-subtle border border-sx-border space-y-4">
+          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-sx-green-text">
+            <Share2 className="w-4 h-4" />
+            <span>How Community Invites Work</span>
+          </div>
+          <ol className="space-y-3 text-xs text-sx-ink-soft leading-relaxed">
+            <li className="flex gap-2.5">
+              <span className="w-5 h-5 rounded-full bg-sx-green-tint border border-sx-green-border text-sx-green-text font-mono font-bold text-[10px] flex items-center justify-center shrink-0">1</span>
+              <span>Share your personal link or send a branded email invite to fellow eFootball players in your WhatsApp groups or clan.</span>
+            </li>
+            <li className="flex gap-2.5">
+              <span className="w-5 h-5 rounded-full bg-sx-green-tint border border-sx-green-border text-sx-green-text font-mono font-bold text-[10px] flex items-center justify-center shrink-0">2</span>
+              <span>Encourage friends to check phone numbers on Scammer Check and pay strictly through Till 1572931 marketplace checkout.</span>
+            </li>
+            <li className="flex gap-2.5">
+              <span className="w-5 h-5 rounded-full bg-sx-green-tint border border-sx-green-border text-sx-green-text font-mono font-bold text-[10px] flex items-center justify-center shrink-0">3</span>
+              <span>Every eligible checkout order includes a 24-hour Clean Konami ID login verification and 7-day 80/20 recovery hold.</span>
+            </li>
+          </ol>
+        </div>
+
+        <div className="p-5 rounded-2xl bg-sx-canvas border border-sx-border space-y-3">
+          <h3 className="text-xs font-bold uppercase tracking-wider text-sx-muted">
+            Quick Marketplace Links
+          </h3>
+          <div className="grid grid-cols-1 gap-2 text-xs">
+            <Link href="/browse" className="p-3 rounded-xl bg-sx-subtle hover:bg-sx-stone border border-sx-border flex items-center justify-between font-semibold text-sx-ink transition-colors">
+              <span>Browse Live Squads</span>
+              <ArrowRight className="w-3.5 h-3.5 text-sx-green-text" />
+            </Link>
+            <Link href="/tournaments" className="p-3 rounded-xl bg-sx-subtle hover:bg-sx-stone border border-sx-border flex items-center justify-between font-semibold text-sx-ink transition-colors">
+              <span>Explore Tournaments &amp; 1v1s</span>
+              <ArrowRight className="w-3.5 h-3.5 text-sx-green-text" />
+            </Link>
+            <Link href="/scammer-check" className="p-3 rounded-xl bg-sx-subtle hover:bg-sx-stone border border-sx-border flex items-center justify-between font-semibold text-sx-ink transition-colors">
+              <span>Free Scammer Phone Check</span>
+              <ArrowRight className="w-3.5 h-3.5 text-sx-green-text" />
+            </Link>
+          </div>
+        </div>
+      </aside>
     </div>
   );
 }

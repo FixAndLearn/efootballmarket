@@ -168,6 +168,20 @@ export default function AboutPage() {
           Browse Squads
         </Link>
         <Link
+          href="/pricing"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="px-5 py-2.5 rounded-lg bg-sx-canvas border border-sx-border hover:border-sx-border-strong text-sx-ink text-sm font-semibold transition-colors"
+        >
+          Fee &amp; Payout Calculator ↗
+        </Link>
+        <Link
+          href="/scammer-check"
+          className="px-5 py-2.5 rounded-lg bg-sx-canvas border border-sx-border hover:border-sx-border-strong text-sx-ink text-sm font-semibold transition-colors"
+        >
+          Scammer Phone Check
+        </Link>
+        <Link
           href="/contact"
           className="px-5 py-2.5 rounded-lg bg-sx-canvas border border-sx-border hover:border-sx-border-strong text-sx-ink text-sm font-semibold transition-colors"
         >
