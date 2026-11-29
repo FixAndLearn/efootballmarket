@@ -17,6 +17,9 @@ const PUBLIC_ROUTES = [
   { path: "/terms", name: "terms" },
   { path: "/escrow-guarantee", name: "escrow-guarantee" },
   { path: "/dispute-policy", name: "dispute-policy" },
+  { path: "/policies", name: "policies" },
+  { path: "/seller/guidelines", name: "seller-guidelines" },
+  { path: "/fraud-prevention", name: "fraud-prevention" },
   { path: "/login", name: "login" },
   { path: "/register", name: "register" },
 ];
@@ -226,19 +229,37 @@ test("Interactive upgrades & TOC jump links behave accurately", async ({ page })
   await page.getByRole("button", { name: "Interactive Steps", exact: true }).click();
   await expect(page.getByText("01. Pay M-Pesa Till 1572931").first()).toBeVisible();
 
-  // 3. Quick-Jump TOC on /privacy & /terms
+  // 3. Quick-Jump TOC & Policy Library Bar across /privacy, /terms, and /policies
   await page.goto("/privacy", { waitUntil: "load" });
   await expect(page.locator("#cookies-adsense")).toBeAttached();
+  await expect(page.getByRole("navigation", { name: "Trust and Policy Switcher" })).toBeVisible();
   await page.goto("/terms", { waitUntil: "load" });
   await expect(page.locator("#delivery-inspection")).toBeAttached();
+  await expect(page.getByRole("link", { name: "Open Tab" }).first()).toBeVisible();
 
-  // 4. Red Flag Checklist on /scammer-check
+  await page.goto("/policies", { waitUntil: "load" });
+  await expect(page.getByRole("heading", { name: "Trust, Safety & Policies Hub" })).toBeVisible();
+  await expect(page.locator("#policy-directory")).toBeAttached();
+
+  // 4. Footer Elaborated Policies + Quick Read modal + Free Open
+  await page.goto("/about", { waitUntil: "load" });
+  const footer = page.locator("footer");
+  await expect(footer.getByText("Trust, Protection & Policies")).toBeVisible();
+  await footer.getByRole("button", { name: "Quick Read" }).first().click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("link", { name: "Open Full Policy" })).toBeVisible();
+  await expect(dialog.getByRole("link", { name: "Open Tab" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Close policy quick reader" }).click();
+  await expect(dialog).toBeHidden();
+
+  // 5. Red Flag Checklist on /scammer-check
   await page.goto("/scammer-check", { waitUntil: "load" });
   await expect(page.getByText("0 red flags ticked")).toBeVisible();
   await page.locator('input[type="checkbox"]').first().check();
   await expect(page.getByText("1 red flag spotted")).toBeVisible();
 
-  // 5. Helpful 404 page
+  // 6. Helpful 404 page
   await page.goto("/this-route-does-not-exist-404", { waitUntil: "load" });
   await expect(page.getByRole("heading", { name: "Page or Squad Not Found" })).toBeVisible();
   await expect(page.getByText("Browse verified listings")).toBeVisible();

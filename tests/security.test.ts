@@ -345,7 +345,16 @@ test("Site-wide visual, asset, and UX regression guards hold", () => {
 
   const privacySrc = readRepoFile("src/app/privacy/page.tsx");
   const termsSrc = readRepoFile("src/app/terms/page.tsx");
+  const sellerGuideSrc = readRepoFile("src/app/seller/guidelines/page.tsx");
+  const fraudPolicySrc = readRepoFile("src/app/fraud-prevention/page.tsx");
+  const policiesHubSrc = readRepoFile("src/app/policies/page.tsx");
+  const footerSrc = readRepoFile("src/components/layout/Footer.tsx");
   assert.equal(privacySrc.includes('id="cookies-adsense"'), true);
   assert.equal(termsSrc.includes('id="delivery-inspection"'), true);
+  assert.equal(sellerGuideSrc.includes('id="clean-konami-id"'), true);
+  assert.equal(fraudPolicySrc.includes('id="verified-receipts"'), true);
+  assert.equal(policiesHubSrc.includes('id="policy-directory"'), true);
+  assert.equal(footerSrc.includes("PolicyQuickReaderModal"), true);
+  assert.equal(footerSrc.includes("Open Tab"), true);
 });
 

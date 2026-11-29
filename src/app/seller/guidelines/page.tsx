@@ -21,8 +21,13 @@ export default function SellerGuidelinesPage() {
         { value: "12 Hours", label: "Login & OTP Delivery" },
         { value: "Manual", label: "M-Pesa Withdrawal" },
       ]}
+      sections={[
+        { id: "clean-konami-id", label: "1. Prepare Clean Konami ID" },
+        { id: "screenshot-accuracy", label: "2. Screenshot & Accuracy Rules" },
+        { id: "handover-payouts", label: "3. 12h Handover & M-Pesa Payouts" },
+      ]}
     >
-      <section className="space-y-3">
+      <section id="clean-konami-id" className="scroll-mt-24 space-y-3">
         <h2 className="text-lg sm:text-xl font-bold text-sx-ink font-display">
           1. Prepare a Clean Konami ID Before Publishing
         </h2>
@@ -33,7 +38,7 @@ export default function SellerGuidelinesPage() {
         </ol>
       </section>
 
-      <section className="space-y-3 pt-6 border-t border-sx-border">
+      <section id="screenshot-accuracy" className="scroll-mt-24 space-y-3 pt-6 border-t border-sx-border">
         <h2 className="text-lg sm:text-xl font-bold text-sx-ink font-display">
           2. Screenshot &amp; Accuracy Standards
         </h2>
@@ -44,7 +49,7 @@ export default function SellerGuidelinesPage() {
         </ul>
       </section>
 
-      <section className="space-y-3 pt-6 border-t border-sx-border">
+      <section id="handover-payouts" className="scroll-mt-24 space-y-3 pt-6 border-t border-sx-border">
         <h2 className="text-lg sm:text-xl font-bold text-sx-ink font-display">
           3. 12-Hour Handover &amp; Net M-Pesa Payouts
         </h2>

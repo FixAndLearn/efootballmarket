@@ -196,11 +196,9 @@ export function Header() {
               </Link>
               <Link
                 href="/escrow-guarantee"
-                target="_blank"
-                rel="noopener noreferrer"
                 className="hover:text-sx-ink transition-colors"
               >
-                How Escrow Works ↗
+                How Escrow Works
               </Link>
               <Link href="/news" className="hover:text-sx-ink transition-colors">
                 Guides
@@ -460,7 +458,7 @@ export function Header() {
               { name: "1v1 Tournaments", href: "/tournaments", newTab: false },
               { name: "Buyer Wanted Board", href: "/wanted", newTab: false },
               { name: "Compare Squads", href: "/compare", newTab: false },
-              { name: "How Escrow Works ↗", href: "/escrow-guarantee", newTab: true },
+              { name: "How Escrow Works", href: "/escrow-guarantee", newTab: false },
             ].map((link) => (
               <Link
                 key={link.href}

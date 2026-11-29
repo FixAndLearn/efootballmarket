@@ -21,8 +21,13 @@ export default function FraudPreventionPage() {
         { value: "Not Linked", label: "Google/Apple Link Check" },
         { value: "Free", label: "Scammer Check Appeals" },
       ]}
+      sections={[
+        { id: "verified-receipts", label: "1. Server-Verified M-Pesa Receipts" },
+        { id: "encrypted-vault", label: "2. Encrypted Vault & Link Protection" },
+        { id: "phishing-appeals", label: "3. Chat Filters & Scammer Appeals" },
+      ]}
     >
-      <section className="space-y-3">
+      <section id="verified-receipts" className="scroll-mt-24 space-y-3">
         <h2 className="text-lg sm:text-xl font-bold text-sx-ink font-display">
           1. Server-Verified M-Pesa Receipts (No Fake SMS)
         </h2>
@@ -31,7 +36,7 @@ export default function FraudPreventionPage() {
         </p>
       </section>
 
-      <section className="space-y-3 pt-6 border-t border-sx-border">
+      <section id="encrypted-vault" className="scroll-mt-24 space-y-3 pt-6 border-t border-sx-border">
         <h2 className="text-lg sm:text-xl font-bold text-sx-ink font-display">
           2. Encrypted Login Handover &amp; Dual-Link Protection
         </h2>
@@ -40,7 +45,7 @@ export default function FraudPreventionPage() {
         </p>
       </section>
 
-      <section className="space-y-3 pt-6 border-t border-sx-border">
+      <section id="phishing-appeals" className="scroll-mt-24 space-y-3 pt-6 border-t border-sx-border">
         <h2 className="text-lg sm:text-xl font-bold text-sx-ink font-display">
           3. Chat Phishing Filters &amp; Scammer Check Appeals
         </h2>
