@@ -178,11 +178,18 @@ async function gotoAuditRoute(
   onBeforeWafRetry?: () => void
 ) {
   if (process.env.PLAYWRIGHT_BASE_URL) {
-    await page.waitForTimeout(1200);
+    await page.waitForTimeout(2200);
   }
   let res = await page.goto(routePath, { waitUntil: "load" });
-  if (process.env.PLAYWRIGHT_BASE_URL && (res?.status() === 403 || res?.status() === 429)) {
-    await page.waitForTimeout(15000);
+  const wafCooldowns = [20000, 45000];
+  for (const waitMs of wafCooldowns) {
+    if (
+      !process.env.PLAYWRIGHT_BASE_URL ||
+      (res?.status() !== 403 && res?.status() !== 429)
+    ) {
+      break;
+    }
+    await page.waitForTimeout(waitMs);
     onBeforeWafRetry?.();
     res = await page.goto(routePath, { waitUntil: "load" });
   }
@@ -292,9 +299,13 @@ test("Interactive upgrades & TOC jump links behave accurately", async ({ page })
   const browseRes = await gotoAuditRoute(page, "/browse");
   expect(browseRes?.status(), "Unexpected status on /browse").toBeLessThan(400);
   await expect(page.getByRole("heading", { name: "Browse Squads", level: 1 })).toBeVisible();
+  await expect(page.locator('[data-filters-hydrated="1"]').first()).toBeAttached({
+    timeout: 15000,
+  });
   const browseSearchInput = page.locator('input[placeholder*="ios under 3k"]:visible').first();
   await expect(browseSearchInput).toBeVisible();
   await browseSearchInput.fill("ios under 3k");
+  await expect(browseSearchInput).toHaveValue("ios under 3k");
   await browseSearchInput.press("Enter");
   await expect(page).toHaveURL(/\/browse\?(?=.*platform=ios)(?=.*maxPrice=3000)/, { timeout: 15000 });
 

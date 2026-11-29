@@ -34,6 +34,18 @@ export function ListingFilters() {
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
   const mobileFilterTriggerRef = useRef<HTMLButtonElement>(null);
   const mobileFilterCloseRef = useRef<HTMLButtonElement>(null);
+  const desktopSearchRef = useRef<HTMLInputElement>(null);
+  const mobileSearchRef = useRef<HTMLInputElement>(null);
+  const drawerSearchRef = useRef<HTMLInputElement>(null);
+  const desktopMinPriceRef = useRef<HTMLInputElement>(null);
+  const desktopMaxPriceRef = useRef<HTMLInputElement>(null);
+  const desktopManagerRef = useRef<HTMLInputElement>(null);
+  const didHydratePreTypedRef = useRef(false);
+  const [isHydrated, setIsHydrated] = useState(false);
+
+  useEffect(() => {
+    setIsHydrated(true);
+  }, []);
 
   const syncStateFromSearchParams = useCallback(() => {
     setSearch(searchParams.get("search") || "");
@@ -50,8 +62,19 @@ export function ListingFilters() {
   }, [searchParams]);
 
   useEffect(() => {
+    // Preserve any text a visitor typed into SSR inputs before React hydrated.
+    if (!didHydratePreTypedRef.current) {
+      didHydratePreTypedRef.current = true;
+      const preTypedSearch =
+        desktopSearchRef.current?.value || mobileSearchRef.current?.value || "";
+      const initialSearch = searchParams.get("search") || "";
+      if (preTypedSearch && preTypedSearch !== initialSearch) {
+        setSearch(preTypedSearch);
+        return;
+      }
+    }
     syncStateFromSearchParams();
-  }, [syncStateFromSearchParams]);
+  }, [syncStateFromSearchParams, searchParams]);
 
   const closeMobileDrawerWithoutApply = useCallback(() => {
     syncStateFromSearchParams();
@@ -118,8 +141,18 @@ export function ListingFilters() {
   ].reduce((a, b) => a + b, 0);
 
   const applyFilters = (customOverrides: Record<string, string> = {}) => {
+    const isDesktopViewport =
+      typeof window !== "undefined" && window.innerWidth >= 1024;
+    const domSearch =
+      (isMobileDrawerOpen
+        ? drawerSearchRef.current?.value
+        : isDesktopViewport
+        ? desktopSearchRef.current?.value
+        : mobileSearchRef.current?.value) || "";
     let finalSearch =
-      customOverrides.search !== undefined ? customOverrides.search : search;
+      customOverrides.search !== undefined
+        ? customOverrides.search
+        : search || domSearch;
     let finalPlatform =
       customOverrides.platform !== undefined ? customOverrides.platform : platform;
     let finalPlaystyle =
@@ -139,11 +172,17 @@ export function ListingFilters() {
         ? "1"
         : "";
     const finalManager =
-      customOverrides.manager !== undefined ? customOverrides.manager : manager;
+      customOverrides.manager !== undefined
+        ? customOverrides.manager
+        : manager || desktopManagerRef.current?.value || "";
     let finalMinPrice =
-      customOverrides.minPrice !== undefined ? customOverrides.minPrice : minPrice;
+      customOverrides.minPrice !== undefined
+        ? customOverrides.minPrice
+        : minPrice || desktopMinPriceRef.current?.value || "";
     let finalMaxPrice =
-      customOverrides.maxPrice !== undefined ? customOverrides.maxPrice : maxPrice;
+      customOverrides.maxPrice !== undefined
+        ? customOverrides.maxPrice
+        : maxPrice || desktopMaxPriceRef.current?.value || "";
     let finalSortBy =
       customOverrides.sortBy !== undefined ? customOverrides.sortBy : sortBy;
 
@@ -273,12 +312,18 @@ export function ListingFilters() {
           <div className="relative mb-2">
             <Search className="w-3.5 h-3.5 text-sx-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
+              ref={scope === "desktop" ? desktopSearchRef : drawerSearchRef}
               id={fieldId("search")}
               type="text"
               placeholder="e.g. Del Piero, ios under 3k..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && applyFilters()}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  applyFilters({ search: e.currentTarget.value });
+                }
+              }}
               className="w-full min-h-[40px] pl-8 pr-8 py-2 bg-sx-canvas border border-sx-border focus:border-sx-green rounded-lg text-xs text-sx-ink placeholder:text-sx-muted focus:outline-none"
             />
             {search && (
@@ -359,6 +404,7 @@ export function ListingFilters() {
           </label>
           <div className="grid grid-cols-2 gap-2">
             <input
+              ref={scope === "desktop" ? desktopMinPriceRef : undefined}
               id={fieldId("minPrice")}
               type="number"
               inputMode="numeric"
@@ -368,10 +414,16 @@ export function ListingFilters() {
               placeholder="Min KES"
               value={minPrice}
               onChange={(e) => setMinPrice(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && applyFilters()}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  applyFilters({ minPrice: e.currentTarget.value });
+                }
+              }}
               className="w-full min-h-[40px] bg-sx-canvas border border-sx-border rounded-lg px-2.5 py-2 text-xs text-sx-ink placeholder:text-sx-muted focus:outline-none focus:border-sx-green font-mono"
             />
             <input
+              ref={scope === "desktop" ? desktopMaxPriceRef : undefined}
               id={fieldId("maxPrice")}
               type="number"
               inputMode="numeric"
@@ -381,7 +433,12 @@ export function ListingFilters() {
               placeholder="Max KES"
               value={maxPrice}
               onChange={(e) => setMaxPrice(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && applyFilters()}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  applyFilters({ maxPrice: e.currentTarget.value });
+                }
+              }}
               className="w-full min-h-[40px] bg-sx-canvas border border-sx-border rounded-lg px-2.5 py-2 text-xs text-sx-ink placeholder:text-sx-muted focus:outline-none focus:border-sx-green font-mono"
             />
           </div>
@@ -532,12 +589,18 @@ export function ListingFilters() {
             </label>
             <div className="relative">
               <input
+                ref={scope === "desktop" ? desktopManagerRef : undefined}
                 id={fieldId("manager")}
                 type="text"
                 placeholder="e.g. Mourinho, Capello, Lampard..."
                 value={manager}
                 onChange={(e) => setManager(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && applyFilters()}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    applyFilters({ manager: e.currentTarget.value });
+                  }
+                }}
                 className="w-full min-h-[40px] bg-sx-canvas border border-sx-border rounded-lg pl-3 pr-8 py-2 text-xs text-sx-ink placeholder:text-sx-muted focus:outline-none focus:border-sx-green"
               />
               {manager && (
@@ -584,17 +647,21 @@ export function ListingFilters() {
   return (
     <>
       {/* Mobile One-Handed Sticky Search, Sort & Filter Bar */}
-      <div className="lg:hidden space-y-2.5 sticky top-[57px] sm:top-[65px] md:top-[106px] z-30 bg-sx-canvas/95 backdrop-blur-md py-2.5 -mx-4 px-4 sm:-mx-6 sm:px-6 border-b border-sx-border">
+      <div
+        data-filters-hydrated={isHydrated ? "1" : undefined}
+        className="lg:hidden space-y-2.5 sticky top-[57px] sm:top-[65px] md:top-[106px] z-30 bg-sx-canvas/95 backdrop-blur-md py-2.5 -mx-4 px-4 sm:-mx-6 sm:px-6 border-b border-sx-border"
+      >
         <div className="flex items-center gap-2">
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              applyFilters();
+              applyFilters({ search: mobileSearchRef.current?.value ?? search });
             }}
             className="relative flex-1"
           >
             <Search className="w-4 h-4 text-sx-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
+              ref={mobileSearchRef}
               type="search"
               aria-label="Search squads by player, OVR, or smart filter"
               placeholder="Search player, OVR, or 'ios under 3k'..."
@@ -694,7 +761,14 @@ export function ListingFilters() {
       </div>
 
       {/* Desktop Left Rail (scrollable body + pinned header/apply CTA so Apply is never clipped) */}
-      <div className="hidden lg:flex lg:flex-col rounded-xl bg-sx-subtle border border-sx-border lg:max-h-[calc(100vh-132px)] overflow-hidden">
+      <form
+        data-filters-hydrated={isHydrated ? "1" : undefined}
+        onSubmit={(e) => {
+          e.preventDefault();
+          applyFilters();
+        }}
+        className="hidden lg:flex lg:flex-col rounded-xl bg-sx-subtle border border-sx-border lg:max-h-[calc(100vh-132px)] overflow-hidden"
+      >
         <div className="px-5 py-4 border-b border-sx-border flex items-center justify-between shrink-0 bg-sx-subtle">
           <div className="flex items-center gap-2">
             <span className="text-sm font-bold text-sx-ink uppercase tracking-wider">
@@ -725,17 +799,17 @@ export function ListingFilters() {
 
         <div className="p-4 border-t border-sx-border bg-sx-subtle shrink-0">
           <Button
+            type="submit"
             variant="primary"
             size="md"
             className="w-full"
             isLoading={isPending}
             disabled={isPriceRangeInvalid}
-            onClick={() => applyFilters()}
           >
             Apply Filters
           </Button>
         </div>
-      </div>
+      </form>
 
       {/* Mobile Filter Drawer */}
       {isMobileDrawerOpen && (
@@ -747,7 +821,11 @@ export function ListingFilters() {
           onClick={closeMobileDrawerWithoutApply}
           className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center bg-black/55 backdrop-blur-sm"
         >
-          <div
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              applyFilters();
+            }}
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-lg bg-sx-canvas border-t sm:border border-sx-border rounded-t-2xl sm:rounded-xl overflow-hidden flex flex-col max-h-[85vh]"
           >
@@ -769,21 +847,21 @@ export function ListingFilters() {
             <div className="p-5 overflow-y-auto">{renderFilterFormFields("drawer")}</div>
 
             <div className="p-4 border-t border-sx-border bg-sx-subtle flex items-center gap-3">
-              <Button variant="outline" size="md" onClick={resetFilters} className="flex-1">
+              <Button type="button" variant="outline" size="md" onClick={resetFilters} className="flex-1">
                 Reset
               </Button>
               <Button
+                type="submit"
                 variant="primary"
                 size="md"
                 isLoading={isPending}
                 disabled={isPriceRangeInvalid}
-                onClick={() => applyFilters()}
                 className="flex-1"
               >
                 Show Squads
               </Button>
             </div>
-          </div>
+          </form>
         </div>
       )}
     </>

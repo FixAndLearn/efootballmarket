@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { WhatsAppIcon } from "@/components/support/WhatsAppSupport";
 import { PolicyIcon } from "@/components/legal/PolicyIcon";
 import { SITE_POLICIES, getPolicyByPath } from "@/lib/policies/catalog";
+import { normalizeAppPathname } from "@/lib/layout/footerVisibility";
 import {
   ArrowLeft,
   ArrowRight,
@@ -32,8 +33,9 @@ export const STANDALONE_DOC_PATHS = [
 ];
 
 export function isStandaloneDocPath(pathname?: string | null): boolean {
-  if (!pathname) return false;
-  return STANDALONE_DOC_PATHS.includes(pathname);
+  const clean = normalizeAppPathname(pathname);
+  if (!clean) return false;
+  return STANDALONE_DOC_PATHS.includes(clean);
 }
 
 export interface StandaloneDocSection {
@@ -60,7 +62,7 @@ export function StandaloneDocLayout({
   sections,
   children,
 }: StandaloneDocLayoutProps) {
-  const pathname = usePathname() || "/policies";
+  const pathname = normalizeAppPathname(usePathname()) || "/policies";
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [activeSectionId, setActiveSectionId] = useState<string>(
     sections?.[0]?.id || ""
