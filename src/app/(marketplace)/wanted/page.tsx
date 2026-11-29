@@ -59,6 +59,74 @@ export default function WantedBoardPage() {
   }, [displayName, profile?.phone_number]);
 
   useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const plat = params.get("platform") as Platform | null;
+    const style = params.get("playstyle") as Playstyle | null;
+    const minStr = params.get("minStrength");
+    const maxBudget = params.get("maxPrice");
+    const search = params.get("search");
+    const shouldOpen = params.get("post") === "1";
+
+    const validPlatforms = new Set<Platform>([
+      "android",
+      "ios",
+      "pc_steam",
+      "playstation_4",
+      "playstation_5",
+      "xbox_one",
+      "xbox_series_x",
+    ]);
+    const validPlaystyles = new Set<Playstyle>([
+      "possession",
+      "quick_counter",
+      "long_ball_counter",
+      "out_wide",
+      "long_ball",
+    ]);
+
+    if (plat && validPlatforms.has(plat)) {
+      setReqPlatform(plat);
+    }
+    if (style && validPlaystyles.has(style)) {
+      setReqPlaystyle(style);
+    }
+    if (minStr && /^\d+$/.test(minStr)) {
+      setReqMinOvr(minStr);
+    }
+    if (maxBudget && /^\d+$/.test(maxBudget)) {
+      setReqBudget(maxBudget);
+    }
+    if (search) {
+      setReqKeyPlayers(search);
+      setSearchQuery(search);
+    }
+
+    if (plat || minStr || search || maxBudget) {
+      const parts: string[] = ["Looking for"];
+      if (plat && validPlatforms.has(plat)) {
+        parts.push(getPlatformLabel(plat).replace(" Mobile", ""));
+      }
+      if (minStr && /^\d+$/.test(minStr)) {
+        parts.push(`${minStr}+ OVR`);
+      }
+      if (search) {
+        parts.push(`with ${search}`);
+      } else {
+        parts.push("eFootball Squad");
+      }
+      if (maxBudget && /^\d+$/.test(maxBudget)) {
+        parts.push(`around KES ${Number(maxBudget).toLocaleString("en-KE")}`);
+      }
+      setReqTitle((prev) => prev || parts.join(" "));
+    }
+
+    if (shouldOpen) {
+      setIsModalOpen(true);
+    }
+  }, []);
+
+  useEffect(() => {
     if (!isModalOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") setIsModalOpen(false);

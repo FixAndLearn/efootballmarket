@@ -17,9 +17,11 @@ import {
 import {
   ArrowRight,
   Coins,
+  Eye,
   Images,
   Lock,
   Repeat2,
+  ShieldCheck,
   Sparkles,
   Trophy,
   Zap,
@@ -31,6 +33,9 @@ export interface ListingCardProps {
   priority?: boolean;
   initialFavorited?: boolean;
   favoriteStatusLoading?: boolean;
+  onQuickInspect?: (listing: Listing) => void;
+  nowMs?: number;
+  duplicateCount?: number;
 }
 
 function SquadPlaceholder({ ovr }: { ovr?: number }) {
@@ -87,6 +92,9 @@ export function ListingCard({
   priority = false,
   initialFavorited,
   favoriteStatusLoading = false,
+  onQuickInspect,
+  nowMs,
+  duplicateCount = 0,
 }: ListingCardProps) {
   const galleryImages = useMemo(() => {
     const raw = Array.isArray(listing.images) ? [...listing.images] : [];
@@ -116,6 +124,16 @@ export function ListingCard({
   const playstyle = getShortPlaystyleLabel(listing.primary_playstyle);
   const displayTitle = formatSmartListingTitle(listing);
   const keyPlayers = (listing.key_players_list || []).filter(Boolean).slice(0, 3);
+  const kesPerEpic =
+    epics >= 8 && Number(listing.price || 0) > 0
+      ? Math.round(Number(listing.price) / epics)
+      : null;
+  const isRecentDrop = Boolean(
+    nowMs &&
+      listing.created_at &&
+      nowMs - Date.parse(listing.created_at) <= 72 * 3600 * 1000
+  );
+  const isUnlinkedId = listing.konami_id_status === "unlinked";
 
   const canOptimize =
     Boolean(activeImage) &&
@@ -123,10 +141,22 @@ export function ListingCard({
       activeImage!.includes(".supabase.co") ||
       activeImage!.includes("images.unsplash.com"));
 
+  const handleImagePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType !== "mouse" || galleryImages.length <= 1) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const relX = Math.max(0, Math.min(0.999, (e.clientX - rect.left) / rect.width));
+    const nextIdx = Math.floor(relX * galleryImages.length);
+    if (nextIdx !== imgIdx) {
+      setImgIdx(nextIdx);
+    }
+  };
+
   return (
     <article className="group sx-card-lift relative w-full h-full flex flex-col rounded-2xl bg-sx-subtle border border-sx-border hover:border-sx-green-border shadow-raised hover:shadow-floating">
-      {/* 1. Squad Screenshot + Multi-Photo Scrubber */}
+      {/* 1. Squad Screenshot + Multi-Photo Hover Scrubber */}
       <div
+        onPointerMove={handleImagePointerMove}
         onMouseLeave={() => setImgIdx(0)}
         className="block relative aspect-[4/3] w-full bg-sx-stone overflow-hidden rounded-t-2xl border-b border-sx-border"
       >
@@ -189,10 +219,20 @@ export function ListingCard({
             <span className="px-2 py-0.5 rounded-md bg-black/75 border border-white/15 text-[10.5px] font-bold text-white uppercase tracking-wide">
               {getShortPlatformLabel(listing.platform)}
             </span>
+            {isRecentDrop && (
+              <span className="px-2 py-0.5 rounded-md bg-emerald-600/95 text-[10px] font-bold text-white uppercase tracking-wide">
+                New
+              </span>
+            )}
             {listing.allows_swap && (
               <span className="px-2 py-0.5 rounded-md bg-indigo-600/90 text-[10px] font-bold text-white inline-flex items-center gap-1">
                 <Repeat2 className="w-2.5 h-2.5" />
                 <span>Swap</span>
+              </span>
+            )}
+            {duplicateCount > 0 && (
+              <span className="px-2 py-0.5 rounded-md bg-black/75 border border-white/15 text-[10px] font-semibold text-white">
+                +{duplicateCount} copy
               </span>
             )}
           </div>
@@ -291,6 +331,25 @@ export function ListingCard({
                 {formatCompactNumber(gp)} GP
               </span>
             )}
+
+            {isUnlinkedId && (
+              <span
+                title="Seller reports Konami ID is not yet linked so you can bind your own email."
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sx-canvas border border-sx-green-border text-sx-green-text text-[10.5px] font-semibold"
+              >
+                <ShieldCheck className="w-2.5 h-2.5 shrink-0" />
+                <span>Unlinked ID</span>
+              </span>
+            )}
+
+            {kesPerEpic !== null && (
+              <span
+                title={`Asking price divided by ${epics} Epic/Big Time cards`}
+                className="inline-flex items-center px-2 py-0.5 rounded-md bg-sx-canvas border border-sx-border text-sx-muted text-[10.5px] font-mono font-semibold"
+              >
+                ~KES {kesPerEpic.toLocaleString("en-KE")}/Epic
+              </span>
+            )}
           </div>
 
           {/* Notable Players */}
@@ -311,13 +370,30 @@ export function ListingCard({
               </span>
             </div>
 
-            <Link
-              href={`/listings/${listing.id}`}
-              className="inline-flex items-center gap-1 min-h-[34px] px-3 py-1.5 rounded-lg bg-sx-canvas hover:bg-sx-green hover:text-white border border-sx-border-strong/70 hover:border-sx-green text-xs font-bold text-sx-ink transition-colors shrink-0"
-            >
-              <span>Inspect</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </Link>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {onQuickInspect && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onQuickInspect(listing);
+                  }}
+                  aria-label={`Quick peek ${displayTitle}`}
+                  title="Quick peek gallery & full player list"
+                  className="inline-flex items-center justify-center min-h-[34px] w-[34px] rounded-lg bg-sx-canvas hover:bg-sx-stone border border-sx-border-strong/70 text-sx-ink transition-colors cursor-pointer"
+                >
+                  <Eye className="w-3.5 h-3.5" />
+                </button>
+              )}
+              <Link
+                href={`/listings/${listing.id}`}
+                className="inline-flex items-center gap-1 min-h-[34px] px-3 py-1.5 rounded-lg bg-sx-canvas hover:bg-sx-green hover:text-white border border-sx-border-strong/70 hover:border-sx-green text-xs font-bold text-sx-ink transition-colors shrink-0"
+              >
+                <span>Inspect</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </Link>
+            </div>
           </div>
 
           <div className="pt-2 border-t border-sx-border/60 flex items-center justify-between gap-1.5">

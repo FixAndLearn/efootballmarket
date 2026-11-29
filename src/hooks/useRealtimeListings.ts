@@ -44,6 +44,7 @@ export interface UseRealtimeListingsOptions {
     search?: string;
     platform?: string;
     playstyle?: string;
+    konamiStatus?: string;
     minStrength?: number;
     minCoins?: number;
     minEpics?: number;
@@ -88,6 +89,9 @@ export function useRealtimeListings(options: UseRealtimeListingsOptions = {}) {
         return false;
       }
       if (filters.playstyle && filters.playstyle !== "all" && listing.primary_playstyle !== filters.playstyle) {
+        return false;
+      }
+      if (filters.konamiStatus && filters.konamiStatus !== "all" && listing.konami_id_status !== filters.konamiStatus) {
         return false;
       }
       if (filters.minStrength && (listing.overall_team_strength || 0) < filters.minStrength) {
@@ -157,6 +161,7 @@ export function useRealtimeListings(options: UseRealtimeListingsOptions = {}) {
     if (filters?.search) params.set("search", filters.search);
     if (filters?.platform && filters.platform !== "all") params.set("platform", filters.platform);
     if (filters?.playstyle && filters.playstyle !== "all") params.set("playstyle", filters.playstyle);
+    if (filters?.konamiStatus && filters.konamiStatus !== "all") params.set("konami", filters.konamiStatus);
     if (filters?.minStrength) params.set("minStrength", String(filters.minStrength));
     if (filters?.minCoins) params.set("minCoins", String(filters.minCoins));
     if (filters?.minEpics) params.set("minEpics", String(filters.minEpics));

@@ -5,6 +5,7 @@ import { dispatchAdminWhatsAppAlert } from "@/lib/notifications/adminAlert";
 import { isUserAdmin } from "@/lib/security/adminAuth";
 import { redactAccidentalPii, sanitizePublicUsername } from "@/lib/security/publicSanitizer";
 import { revalidatePublicHomepageCache } from "@/lib/cache/publicHomepageCache";
+import { notifyMatchingSavedSearches } from "@/lib/marketplace/savedSearchAlerts";
 import {
   parseListingFilterParams,
   parseNonNegativeIntParam,
@@ -116,6 +117,7 @@ export async function GET(req: NextRequest) {
       search: normalized.search,
       platform: normalized.platform,
       playstyle: normalized.playstyle,
+      konamiStatus: normalized.konamiStatus,
       minPrice: normalized.minPrice,
       maxPrice: normalized.maxPrice,
       minStrength: normalized.minStrength,
@@ -358,6 +360,7 @@ export async function POST(req: NextRequest) {
 
     if (listing.status === "published") {
       revalidatePublicHomepageCache();
+      notifyMatchingSavedSearches(primaryClient, listing).catch(() => {});
     }
 
     return NextResponse.json({ success: true, listing, reviewNotificationCreated }, { status: 201 });

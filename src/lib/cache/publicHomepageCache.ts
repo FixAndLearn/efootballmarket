@@ -7,6 +7,7 @@ import {
 import { ListingService } from "@/services/listingService";
 import { NewsService } from "@/services/newsService";
 import { PublicActivityEvent } from "@/lib/home/homepageInsights";
+import type { BrowseFacetEntry } from "@/lib/marketplace/listingFilters";
 import { PUBLIC_TOURNAMENT_PARTICIPANT_SELECT } from "@/lib/security/publicSanitizer";
 import { listSharedTournamentStates } from "@/lib/tournaments/runtimeState";
 import { Listing, NewsArticle, Tournament, WantedRequest } from "@/types/database";
@@ -192,4 +193,44 @@ export const getCachedPublishedGuides = unstable_cache(
   },
   ["home-published-guides-v1"],
   { revalidate: 60, tags: [PUBLIC_HOMEPAGE_TAG] }
+);
+
+export const getCachedBrowseFacetCatalog = unstable_cache(
+  async (): Promise<{ entries: BrowseFacetEntry[]; truncated: boolean }> => {
+    const client = createPublicSupabaseClient();
+    if (!client) {
+      return { entries: [], truncated: false };
+    }
+
+    const FACET_LIMIT = 250;
+    const { data, error } = await client
+      .from("listings")
+      .select(
+        "id, title, description, price, platform, primary_playstyle, overall_team_strength, coin_balance, epic_players_count, big_time_players_count, allows_swap, konami_id_status, manager_name, dream_team_name, key_players_list"
+      )
+      .eq("status", "published")
+      .is("deleted_at", null)
+      .order("created_at", { ascending: false })
+      .limit(FACET_LIMIT + 1);
+
+    if (error || !Array.isArray(data)) {
+      return { entries: [], truncated: false };
+    }
+
+    const truncated = data.length > FACET_LIMIT;
+    const entries = (data.slice(0, FACET_LIMIT) as unknown as BrowseFacetEntry[]).map((row) => ({
+      ...row,
+      price: Number(row.price || 0),
+      overall_team_strength: Number(row.overall_team_strength || 0),
+      coin_balance: Number(row.coin_balance || 0),
+      epic_players_count: Number(row.epic_players_count || 0),
+      big_time_players_count: Number(row.big_time_players_count || 0),
+      allows_swap: Boolean(row.allows_swap),
+      key_players_list: Array.isArray(row.key_players_list) ? row.key_players_list : [],
+    }));
+
+    return { entries, truncated };
+  },
+  ["browse-facet-catalog-v1"],
+  { revalidate: 30, tags: [PUBLIC_HOMEPAGE_TAG] }
 );

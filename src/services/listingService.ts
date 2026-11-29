@@ -8,14 +8,18 @@ import {
 } from "@/lib/security/publicSanitizer";
 import {
   tokenizeSearchQuery,
+  VALID_KONAMI_STATUS,
   VALID_PLATFORMS,
   VALID_PLAYSTYLES,
+  type KonamiFilterStatus,
+  type ListingSortBy,
 } from "@/lib/marketplace/listingFilters";
 
 export interface ListingFilterParams {
   search?: string;
   platform?: Platform | "all";
   playstyle?: Playstyle | "all";
+  konamiStatus?: KonamiFilterStatus | "all";
   minPrice?: number;
   maxPrice?: number;
   minStrength?: number;
@@ -24,7 +28,7 @@ export interface ListingFilterParams {
   minEpics?: number;
   allowsSwap?: boolean;
   manager?: string;
-  sortBy?: "newest" | "price_asc" | "price_desc" | "strength_desc" | "coins_desc" | "views";
+  sortBy?: ListingSortBy;
   limit?: number;
   offset?: number;
   _skipPlayerSearchCol?: boolean;
@@ -58,6 +62,7 @@ export class ListingService {
       search,
       platform,
       playstyle,
+      konamiStatus,
       minPrice,
       maxPrice,
       minStrength,
@@ -86,6 +91,14 @@ export class ListingService {
 
     if (playstyle && playstyle !== "all" && VALID_PLAYSTYLES.has(playstyle)) {
       query = query.eq("primary_playstyle", playstyle);
+    }
+
+    if (
+      konamiStatus &&
+      konamiStatus !== "all" &&
+      VALID_KONAMI_STATUS.has(konamiStatus)
+    ) {
+      query = query.eq("konami_id_status", konamiStatus);
     }
 
     if (minPrice !== undefined && Number.isFinite(minPrice) && minPrice > 0) {
@@ -166,6 +179,12 @@ export class ListingService {
         break;
       case "coins_desc":
         query = query.order("coin_balance", { ascending: false });
+        break;
+      case "epics_desc":
+        query = query
+          .order("epic_players_count", { ascending: false })
+          .order("big_time_players_count", { ascending: false })
+          .order("overall_team_strength", { ascending: false });
         break;
       case "views":
         query = query.order("views_count", { ascending: false });

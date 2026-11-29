@@ -3,8 +3,14 @@
 import { Button } from "@/components/ui/Button";
 import { parseSquadQuery } from "@/lib/search/parseSquadQuery";
 import {
+  matchesListingFacet,
+  type BrowseFacetEntry,
+  type BrowseFacetsSummary,
+} from "@/lib/marketplace/listingFilters";
+import {
   ArrowUpDown,
   Loader2,
+  Lock,
   Repeat2,
   RotateCcw,
   Search,
@@ -12,9 +18,27 @@ import {
   X,
 } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useId, useRef, useState, useTransition } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  useTransition,
+} from "react";
 
-export function ListingFilters() {
+export interface ListingFiltersProps {
+  facetCatalog?: BrowseFacetEntry[];
+  facets?: BrowseFacetsSummary;
+  facetCatalogTruncated?: boolean;
+}
+
+export function ListingFilters({
+  facetCatalog = [],
+  facets,
+  facetCatalogTruncated = false,
+}: ListingFiltersProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const [isPending, startTransition] = useTransition();
@@ -23,6 +47,7 @@ export function ListingFilters() {
   const [search, setSearch] = useState(searchParams.get("search") || "");
   const [platform, setPlatform] = useState(searchParams.get("platform") || "all");
   const [playstyle, setPlaystyle] = useState(searchParams.get("playstyle") || "all");
+  const [konamiStatus, setKonamiStatus] = useState(searchParams.get("konami") || "");
   const [minStrength, setMinStrength] = useState(searchParams.get("minStrength") || "");
   const [minEpics, setMinEpics] = useState(searchParams.get("minEpics") || "");
   const [minCoins, setMinCoins] = useState(searchParams.get("minCoins") || "");
@@ -51,6 +76,7 @@ export function ListingFilters() {
     setSearch(searchParams.get("search") || "");
     setPlatform(searchParams.get("platform") || "all");
     setPlaystyle(searchParams.get("playstyle") || "all");
+    setKonamiStatus(searchParams.get("konami") || "");
     setMinStrength(searchParams.get("minStrength") || "");
     setMinEpics(searchParams.get("minEpics") || "");
     setMinCoins(searchParams.get("minCoins") || "");
@@ -62,7 +88,6 @@ export function ListingFilters() {
   }, [searchParams]);
 
   useEffect(() => {
-    // Preserve any text a visitor typed into SSR inputs before React hydrated.
     if (!didHydratePreTypedRef.current) {
       didHydratePreTypedRef.current = true;
       const preTypedSearch =
@@ -131,6 +156,7 @@ export function ListingFilters() {
     search.trim() ? 1 : 0,
     platform && platform !== "all" ? 1 : 0,
     playstyle && playstyle !== "all" ? 1 : 0,
+    konamiStatus ? 1 : 0,
     minStrength ? 1 : 0,
     minEpics ? 1 : 0,
     minCoins ? 1 : 0,
@@ -139,6 +165,88 @@ export function ListingFilters() {
     minPrice ? 1 : 0,
     maxPrice ? 1 : 0,
   ].reduce((a, b) => a + b, 0);
+
+  const liveMatchCount = useMemo(() => {
+    if (facetCatalogTruncated || facetCatalog.length === 0 || isPriceRangeInvalid) {
+      return null;
+    }
+
+    let effectiveSearch = search.trim();
+    let effectivePlatform = platform;
+    let effectiveMinPrice = hasMinPrice ? Number(minPrice) : undefined;
+    let effectiveMaxPrice = hasMaxPrice ? Number(maxPrice) : undefined;
+    let effectiveMinStrength = minStrength ? Number(minStrength) : undefined;
+    let effectiveMinEpics = minEpics ? Number(minEpics) : undefined;
+    let effectiveMinCoins = minCoins ? Number(minCoins) : undefined;
+    let effectiveSwap = allowsSwap;
+
+    if (effectiveSearch) {
+      const parsed = parseSquadQuery(effectiveSearch);
+      if (parsed.hasStructuredFilters) {
+        effectiveSearch = parsed.searchText;
+        if (parsed.platform && effectivePlatform === "all") {
+          effectivePlatform = parsed.platform;
+        }
+        if (parsed.minPrice !== undefined && effectiveMinPrice === undefined) {
+          effectiveMinPrice = parsed.minPrice;
+        }
+        if (parsed.maxPrice !== undefined && effectiveMaxPrice === undefined) {
+          effectiveMaxPrice = parsed.maxPrice;
+        }
+        if (parsed.minStrength !== undefined && effectiveMinStrength === undefined) {
+          effectiveMinStrength = parsed.minStrength;
+        }
+        if (parsed.minEpics !== undefined && effectiveMinEpics === undefined) {
+          effectiveMinEpics = parsed.minEpics;
+        }
+        if (parsed.minCoins !== undefined && effectiveMinCoins === undefined) {
+          effectiveMinCoins = parsed.minCoins;
+        }
+        if (parsed.allowsSwap) {
+          effectiveSwap = true;
+        }
+      }
+    }
+
+    let count = 0;
+    for (const entry of facetCatalog) {
+      if (
+        matchesListingFacet(entry, {
+          search: effectiveSearch || undefined,
+          platform: effectivePlatform,
+          playstyle,
+          konamiStatus: konamiStatus || undefined,
+          minPrice: effectiveMinPrice,
+          maxPrice: effectiveMaxPrice,
+          minStrength: effectiveMinStrength,
+          minEpics: effectiveMinEpics,
+          minCoins: effectiveMinCoins,
+          allowsSwap: effectiveSwap,
+          manager: manager.trim() || undefined,
+        })
+      ) {
+        count += 1;
+      }
+    }
+    return count;
+  }, [
+    facetCatalogTruncated,
+    facetCatalog,
+    isPriceRangeInvalid,
+    search,
+    platform,
+    playstyle,
+    konamiStatus,
+    hasMinPrice,
+    minPrice,
+    hasMaxPrice,
+    maxPrice,
+    minStrength,
+    minEpics,
+    minCoins,
+    allowsSwap,
+    manager,
+  ]);
 
   const applyFilters = (customOverrides: Record<string, string> = {}) => {
     const isDesktopViewport =
@@ -157,6 +265,8 @@ export function ListingFilters() {
       customOverrides.platform !== undefined ? customOverrides.platform : platform;
     let finalPlaystyle =
       customOverrides.playstyle !== undefined ? customOverrides.playstyle : playstyle;
+    const finalKonami =
+      customOverrides.konami !== undefined ? customOverrides.konami : konamiStatus;
     let finalMinStrength =
       customOverrides.minStrength !== undefined
         ? customOverrides.minStrength
@@ -198,8 +308,6 @@ export function ListingFilters() {
     let finalSortBy =
       customOverrides.sortBy !== undefined ? customOverrides.sortBy : sortBy;
 
-    // Extract natural-language tokens (e.g. "ios under 3k", "gullit 3200+ swap")
-    // whenever the user submits a search query on /browse.
     if (finalSearch.trim()) {
       const parsed = parseSquadQuery(finalSearch);
       if (parsed.hasStructuredFilters) {
@@ -248,6 +356,7 @@ export function ListingFilters() {
       params.set("platform", finalPlatform);
     if (finalPlaystyle && finalPlaystyle !== "all")
       params.set("playstyle", finalPlaystyle);
+    if (finalKonami) params.set("konami", finalKonami);
     if (finalMinStrength) params.set("minStrength", finalMinStrength);
     if (finalMinEpics) params.set("minEpics", finalMinEpics);
     if (finalMinCoins) params.set("minCoins", finalMinCoins);
@@ -264,11 +373,6 @@ export function ListingFilters() {
     });
   };
 
-  /**
-   * Desktop instant filter commit: updates results immediately via React transition
-   * without forcing a manual "Apply Filters" click, while keeping mobile drawer
-   * selections batched until "Show Squads" is tapped.
-   */
   const commitIfDesktop = (overrides: Record<string, string>) => {
     if (!isMobileDrawerOpen && typeof window !== "undefined" && window.innerWidth >= 1024) {
       applyFilters(overrides);
@@ -279,6 +383,7 @@ export function ListingFilters() {
     setSearch("");
     setPlatform("all");
     setPlaystyle("all");
+    setKonamiStatus("");
     setMinStrength("");
     setMinEpics("");
     setMinCoins("");
@@ -300,7 +405,18 @@ export function ListingFilters() {
 
   const ovrPresets = ["3100", "3150", "3200", "3250"];
   const epicPresets = ["1", "3", "6", "10"];
-  const notablePlayers = ["Messi", "Mbappe", "Del Piero", "Yamal", "Gullit", "Vieira"];
+  const notablePlayers =
+    facets && facets.topPlayers.length > 0
+      ? facets.topPlayers
+      : [
+          { label: "Messi", value: "Messi", count: 0 },
+          { label: "Mbappe", value: "Mbappe", count: 0 },
+          { label: "Del Piero", value: "Del Piero", count: 0 },
+          { label: "Yamal", value: "Yamal", count: 0 },
+          { label: "Sneijder", value: "Sneijder", count: 0 },
+          { label: "Vitinha", value: "Vitinha", count: 0 },
+        ];
+  const notableManagers = facets?.topManagers || [];
   const priceCapPresets = [
     { label: "Under 1.5K", val: "1500" },
     { label: "Under 3K", val: "3000" },
@@ -308,18 +424,63 @@ export function ListingFilters() {
     { label: "Under 10K", val: "10000" },
   ];
 
+  const mobileQuickChips = [
+    {
+      key: "maxPrice",
+      val: "1500",
+      label: "Under KES 1.5K",
+      count: facets?.presetCounts.under1500,
+    },
+    {
+      key: "maxPrice",
+      val: "3000",
+      label: "Under KES 3K",
+      count: facets?.presetCounts.under3000,
+    },
+    {
+      key: "minStrength",
+      val: "3200",
+      label: "3200+ OVR",
+      count: facets?.presetCounts.ovr3200,
+    },
+    {
+      key: "konami",
+      val: "unlinked",
+      label: "Unlinked ID",
+      count: facets?.presetCounts.unlinked,
+    },
+    {
+      key: "platform",
+      val: "android",
+      label: "Android",
+      count: facets?.presetCounts.android,
+    },
+    {
+      key: "platform",
+      val: "ios",
+      label: "iOS",
+      count: facets?.presetCounts.ios,
+    },
+    {
+      key: "swap",
+      val: "1",
+      label: "Swap Open",
+      count: facets?.presetCounts.swap,
+    },
+  ].filter((chip) => chip.count === undefined || chip.count > 0 || searchParams.get(chip.key) === chip.val);
+
   const renderFilterFormFields = (scope: "desktop" | "drawer") => {
     const fieldId = (name: string) => `${idPrefix}-${scope}-${name}`;
 
     return (
       <div className="space-y-5 text-xs">
-        {/* 1. Notable Players & Smart Search */}
+        {/* 1. Live Inventory Players & Smart Search */}
         <div>
           <label
             htmlFor={fieldId("search")}
             className="block text-[11px] font-bold uppercase tracking-wider text-sx-ink mb-2"
           >
-            Notable Players or Smart Query
+            Live Players or Smart Query
           </label>
           <div className="relative mb-2">
             <Search className="w-3.5 h-3.5 text-sx-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -354,14 +515,14 @@ export function ListingFilters() {
           </div>
           <div className="flex flex-wrap gap-1.5">
             {notablePlayers.map((player) => {
-              const isSelected = search.toLowerCase() === player.toLowerCase();
+              const isSelected = search.toLowerCase() === player.value.toLowerCase();
               return (
                 <button
-                  key={player}
+                  key={player.value}
                   type="button"
                   aria-pressed={isSelected}
                   onClick={() => {
-                    const next = isSelected ? "" : player;
+                    const next = isSelected ? "" : player.value;
                     setSearch(next);
                     commitIfDesktop({ search: next });
                   }}
@@ -371,7 +532,8 @@ export function ListingFilters() {
                       : "bg-sx-canvas border-sx-border text-sx-ink hover:border-sx-border-strong"
                   }`}
                 >
-                  {player}
+                  {player.label}
+                  {player.count > 0 ? ` (${player.count})` : ""}
                 </button>
               );
             })}
@@ -397,8 +559,12 @@ export function ListingFilters() {
             className="w-full min-h-[40px] bg-sx-canvas border border-sx-border rounded-lg px-3 py-2 text-xs font-medium text-sx-ink focus:outline-none focus:border-sx-green"
           >
             <option value="all">All Platforms</option>
-            <option value="android">Android Mobile</option>
-            <option value="ios">iOS (iPhone / iPad)</option>
+            <option value="android">
+              Android Mobile{facets ? ` (${facets.presetCounts.android})` : ""}
+            </option>
+            <option value="ios">
+              iOS (iPhone / iPad){facets ? ` (${facets.presetCounts.ios})` : ""}
+            </option>
             <option value="playstation_5">PlayStation 5</option>
             <option value="playstation_4">PlayStation 4</option>
             <option value="pc_steam">PC / Steam</option>
@@ -406,7 +572,52 @@ export function ListingFilters() {
           </select>
         </div>
 
-        {/* 3. Price (KES) */}
+        {/* 3. Konami ID Transfer Status */}
+        <div className="pt-3 border-t border-sx-border">
+          <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-sx-ink mb-2">
+            <Lock className="w-3 h-3 text-sx-green-text" />
+            <span>Konami ID Link Safety</span>
+          </span>
+          <div className="grid grid-cols-1 gap-1.5">
+            {[
+              { val: "", label: "Any Link Status" },
+              {
+                val: "unlinked",
+                label: `Unlinked (Bind Your Own)${
+                  facets ? ` · ${facets.presetCounts.unlinked}` : ""
+                }`,
+              },
+              {
+                val: "linked_changeable",
+                label: `Konami ID Changeable${
+                  facets ? ` · ${facets.presetCounts.changeable}` : ""
+                }`,
+              },
+            ].map((opt) => {
+              const active = konamiStatus === opt.val;
+              return (
+                <button
+                  key={opt.val || "any"}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => {
+                    setKonamiStatus(opt.val);
+                    commitIfDesktop({ konami: opt.val });
+                  }}
+                  className={`text-left px-3 py-2 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
+                    active
+                      ? "bg-sx-green text-white border-sx-green"
+                      : "bg-sx-canvas border-sx-border text-sx-ink hover:border-sx-border-strong"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* 4. Price (KES) */}
         <div className="pt-3 border-t border-sx-border space-y-2">
           <label
             htmlFor={fieldId("minPrice")}
@@ -482,7 +693,7 @@ export function ListingFilters() {
           </div>
         </div>
 
-        {/* 4. Team Strength (OVR) */}
+        {/* 5. Team Strength (OVR) */}
         <div className="pt-3 border-t border-sx-border">
           <span className="block text-[11px] font-bold uppercase tracking-wider text-sx-ink mb-2">
             Minimum OVR (Team Strength)
@@ -510,7 +721,7 @@ export function ListingFilters() {
           </div>
         </div>
 
-        {/* 5. eFootball Coins */}
+        {/* 6. eFootball Coins */}
         <div className="pt-3 border-t border-sx-border">
           <label
             htmlFor={fieldId("coins")}
@@ -529,7 +740,9 @@ export function ListingFilters() {
             className="w-full min-h-[40px] bg-sx-canvas border border-sx-border rounded-lg px-3 py-2 text-xs font-medium text-sx-ink focus:outline-none focus:border-sx-green"
           >
             <option value="">Any Coin Balance</option>
-            <option value="100">100+ Coins</option>
+            <option value="100">
+              100+ Coins{facets ? ` (${facets.presetCounts.coins100})` : ""}
+            </option>
             <option value="300">300+ Coins</option>
             <option value="1000">1,000+ Coins</option>
             <option value="2500">2,500+ Coins</option>
@@ -537,7 +750,7 @@ export function ListingFilters() {
           </select>
         </div>
 
-        {/* 6. Epic Count & Playstyle */}
+        {/* 7. Epic Count, Playstyle & Live Managers */}
         <div className="pt-3 border-t border-sx-border space-y-3">
           <div>
             <span className="block text-[11px] font-bold uppercase tracking-wider text-sx-ink mb-2">
@@ -592,10 +805,10 @@ export function ListingFilters() {
             </select>
           </div>
 
-          <div>
+          <div className="space-y-2">
             <label
               htmlFor={fieldId("manager")}
-              className="block text-[11px] font-bold uppercase tracking-wider text-sx-ink mb-1.5"
+              className="block text-[11px] font-bold uppercase tracking-wider text-sx-ink"
             >
               Manager
             </label>
@@ -629,6 +842,32 @@ export function ListingFilters() {
                 </button>
               )}
             </div>
+            {notableManagers.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {notableManagers.map((mgr) => {
+                  const isSelected = manager.toLowerCase() === mgr.value.toLowerCase();
+                  return (
+                    <button
+                      key={mgr.value}
+                      type="button"
+                      aria-pressed={isSelected}
+                      onClick={() => {
+                        const next = isSelected ? "" : mgr.value;
+                        setManager(next);
+                        commitIfDesktop({ manager: next });
+                      }}
+                      className={`text-[10.5px] px-2 py-0.5 rounded-full border transition-colors cursor-pointer ${
+                        isSelected
+                          ? "bg-sx-green border-sx-green text-white font-semibold"
+                          : "bg-sx-canvas border-sx-border text-sx-muted hover:text-sx-ink"
+                      }`}
+                    >
+                      {mgr.label} ({mgr.count})
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           <label
@@ -637,7 +876,10 @@ export function ListingFilters() {
           >
             <span className="inline-flex items-center gap-1.5 text-xs font-bold text-sx-ink">
               <Repeat2 className="w-3.5 h-3.5 text-sx-green-text" />
-              <span>Open to Squad Swap</span>
+              <span>
+                Open to Squad Swap
+                {facets ? ` (${facets.presetCounts.swap})` : ""}
+              </span>
             </span>
             <input
               id={fieldId("swap")}
@@ -655,6 +897,18 @@ export function ListingFilters() {
       </div>
     );
   };
+
+  const applyButtonLabel =
+    liveMatchCount !== null
+      ? `Apply Filters (${liveMatchCount})`
+      : "Apply Filters";
+
+  const showSquadsButtonLabel =
+    liveMatchCount !== null
+      ? liveMatchCount === 1
+        ? "Show 1 Squad"
+        : `Show ${liveMatchCount} Squads`
+      : "Show Squads";
 
   return (
     <>
@@ -718,7 +972,7 @@ export function ListingFilters() {
           </button>
         </div>
 
-        {/* One-Handed Mobile Sort + Quick Filter Row */}
+        {/* One-Handed Mobile Sort + Live-Count Quick Filter Row */}
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 text-xs">
           <div className="relative shrink-0">
             <ArrowUpDown className="w-3 h-3 text-sx-green-text absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -734,19 +988,13 @@ export function ListingFilters() {
               <option value="newest">Sort: Newest</option>
               <option value="price_asc">Lowest Price</option>
               <option value="strength_desc">Highest OVR</option>
-              <option value="price_desc">Highest Price</option>
+              <option value="epics_desc">Most Epics</option>
               <option value="coins_desc">Most Coins</option>
+              <option value="price_desc">Highest Price</option>
             </select>
           </div>
 
-          {[
-            { key: "maxPrice", val: "1500", label: "Under KES 1.5K" },
-            { key: "maxPrice", val: "3000", label: "Under KES 3K" },
-            { key: "minStrength", val: "3200", label: "3200+ OVR" },
-            { key: "platform", val: "android", label: "Android" },
-            { key: "platform", val: "ios", label: "iOS" },
-            { key: "swap", val: "1", label: "Swap Open" },
-          ].map((chip) => {
+          {mobileQuickChips.map((chip) => {
             const active = searchParams.get(chip.key) === chip.val;
             return (
               <button
@@ -772,7 +1020,7 @@ export function ListingFilters() {
         )}
       </div>
 
-      {/* Desktop Left Rail (scrollable body + pinned header/apply CTA so Apply is never clipped) */}
+      {/* Desktop Left Rail */}
       <form
         data-filters-hydrated={isHydrated ? "1" : undefined}
         onSubmit={(e) => {
@@ -809,7 +1057,12 @@ export function ListingFilters() {
           {renderFilterFormFields("desktop")}
         </div>
 
-        <div className="p-4 border-t border-sx-border bg-sx-subtle shrink-0">
+        <div className="p-4 border-t border-sx-border bg-sx-subtle shrink-0 space-y-1.5">
+          {liveMatchCount === 0 && (
+            <p className="text-[11px] text-center font-medium text-sx-amber-text">
+              0 live matches — try widening price or player filters
+            </p>
+          )}
           <Button
             type="submit"
             variant="primary"
@@ -818,7 +1071,7 @@ export function ListingFilters() {
             isLoading={isPending}
             disabled={isPriceRangeInvalid}
           >
-            Apply Filters
+            {applyButtonLabel}
           </Button>
         </div>
       </form>
@@ -870,7 +1123,7 @@ export function ListingFilters() {
                 disabled={isPriceRangeInvalid}
                 className="flex-1"
               >
-                Show Squads
+                {showSquadsButtonLabel}
               </Button>
             </div>
           </form>

@@ -5,6 +5,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { revalidatePublicHomepageCache } from "@/lib/cache/publicHomepageCache";
 import { sendSellerListingReviewEmail } from "@/lib/notifications/emailAlert";
+import { notifyMatchingSavedSearches } from "@/lib/marketplace/savedSearchAlerts";
 import { z } from "zod";
 
 export const dynamic = "force-dynamic";
@@ -139,6 +140,23 @@ export async function PATCH(req: NextRequest) {
       revalidatePublicHomepageCache();
       revalidatePath(`/listings/${listingId}`);
       revalidatePath("/sitemap.xml");
+
+      if (nextStatus === "published") {
+        void Promise.resolve(
+          primaryClient
+            .from("listings")
+            .select("*")
+            .eq("id", listingId)
+            .maybeSingle()
+        )
+          .then(({ data: fullListing }) => {
+            if (fullListing) {
+              return notifyMatchingSavedSearches(primaryClient, fullListing as any);
+            }
+            return 0;
+          })
+          .catch(() => {});
+      }
 
       const { data: seller, error: sellerError } = await primaryClient
         .from("profiles")
@@ -293,6 +311,21 @@ export async function PATCH(req: NextRequest) {
       revalidatePublicHomepageCache();
       revalidatePath(`/listings/${listingId}`);
       revalidatePath("/sitemap.xml");
+
+      void Promise.resolve(
+        primaryClient
+          .from("listings")
+          .select("*")
+          .eq("id", listingId)
+          .maybeSingle()
+      )
+        .then(({ data: fullListing }) => {
+          if (fullListing) {
+            return notifyMatchingSavedSearches(primaryClient, fullListing as any);
+          }
+          return 0;
+        })
+        .catch(() => {});
 
       await primaryClient.from("notifications").insert({
         recipient_id: listing.seller_id,

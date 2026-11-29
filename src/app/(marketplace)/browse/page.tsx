@@ -2,12 +2,16 @@ import { ListingFilters } from "@/components/marketplace/ListingFilters";
 import { ListingGrid } from "@/components/marketplace/ListingGrid";
 import { TrustBadgeGuide } from "@/components/marketplace/TrustBadgeGuide";
 import { RecentlyViewedRow } from "@/components/marketplace/RecentlyViewedRow";
+import { SaveSearchAlertButton } from "@/components/marketplace/SaveSearchAlertButton";
 import { AdBanner } from "@/components/common/AdBanner";
 import { getButtonClasses } from "@/components/ui/Button";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { getCachedBrowseFacetCatalog } from "@/lib/cache/publicHomepageCache";
 import {
   BROWSE_PAGE_SIZE,
+  computeBrowseFacets,
   parseListingFilterParams,
+  type BrowseFacetEntry,
 } from "@/lib/marketplace/listingFilters";
 import { ListingService } from "@/services/listingService";
 import { Listing, Platform, Playstyle } from "@/types/database";
@@ -45,6 +49,7 @@ const SORT_OPTIONS = [
   { id: "newest", label: "Newest" },
   { id: "price_asc", label: "Lowest Price" },
   { id: "strength_desc", label: "Highest OVR" },
+  { id: "epics_desc", label: "Most Epics" },
   { id: "coins_desc", label: "Most Coins" },
   { id: "price_desc", label: "Highest Price" },
 ] as const;
@@ -54,6 +59,7 @@ interface BrowsePageProps {
     search?: string;
     platform?: Platform | "all";
     playstyle?: Playstyle | "all";
+    konami?: string;
     minStrength?: string;
     minEpics?: string;
     minCoins?: string;
@@ -61,7 +67,14 @@ interface BrowsePageProps {
     manager?: string;
     minPrice?: string;
     maxPrice?: string;
-    sortBy?: "newest" | "price_asc" | "price_desc" | "strength_desc" | "coins_desc" | "views";
+    sortBy?:
+      | "newest"
+      | "price_asc"
+      | "price_desc"
+      | "strength_desc"
+      | "coins_desc"
+      | "epics_desc"
+      | "views";
     page?: string;
   }>;
 }
@@ -86,6 +99,7 @@ function buildPaginationSlots(currentPage: number, totalPages: number): Array<nu
 }
 
 export default async function BrowsePage({ searchParams }: BrowsePageProps) {
+  const nowMs = Date.now();
   const resolvedSearchParams = await searchParams;
   const supabase = await createServerSupabaseClient();
   const listingService = new ListingService(supabase);
@@ -96,6 +110,7 @@ export default async function BrowsePage({ searchParams }: BrowsePageProps) {
     search,
     platform,
     playstyle,
+    konamiStatus,
     minPrice,
     maxPrice,
     priceRangeInverted,
@@ -111,6 +126,7 @@ export default async function BrowsePage({ searchParams }: BrowsePageProps) {
     search,
     platform,
     playstyle,
+    konamiStatus,
     minStrength,
     minEpics,
     minCoins,
@@ -127,23 +143,39 @@ export default async function BrowsePage({ searchParams }: BrowsePageProps) {
   let totalCount = 0;
   let loadError: string | null = null;
   let outOfRange = false;
+  let facetEntries: BrowseFacetEntry[] = [];
+  let facetTruncated = false;
 
-  try {
-    const result = await listingService.getListings(filters);
-    listings = result.listings;
-    totalCount = result.totalCount;
-    outOfRange = result.outOfRange === true;
-  } catch (err) {
-    loadError = err instanceof Error ? err.message : "Unknown listing query failure";
+  const [listingsOutcome, facetOutcome] = await Promise.allSettled([
+    listingService.getListings(filters),
+    getCachedBrowseFacetCatalog(),
+  ]);
+
+  if (listingsOutcome.status === "fulfilled") {
+    listings = listingsOutcome.value.listings;
+    totalCount = listingsOutcome.value.totalCount;
+    outOfRange = listingsOutcome.value.outOfRange === true;
+  } else {
+    loadError =
+      listingsOutcome.reason instanceof Error
+        ? listingsOutcome.reason.message
+        : "Unknown listing query failure";
     console.error("[browse] listing query failed:", loadError);
   }
 
+  if (facetOutcome.status === "fulfilled") {
+    facetEntries = facetOutcome.value.entries;
+    facetTruncated = facetOutcome.value.truncated;
+  }
+
+  const facets = computeBrowseFacets(facetEntries);
   const totalPages = Math.max(1, Math.ceil(totalCount / BROWSE_PAGE_SIZE));
 
   const canonicalBaseQuery: Record<string, string | undefined> = {
     search,
     platform,
     playstyle,
+    konami: konamiStatus,
     minStrength: minStrength !== undefined ? String(minStrength) : undefined,
     minEpics: minEpics !== undefined ? String(minEpics) : undefined,
     minCoins: minCoins !== undefined ? String(minCoins) : undefined,
@@ -171,6 +203,8 @@ export default async function BrowsePage({ searchParams }: BrowsePageProps) {
     return qs ? `/browse?${qs}` : "/browse";
   };
 
+  const currentBrowseHref = buildQueryHref({});
+
   if (!loadError && (outOfRange || (totalCount > 0 && currentPage > totalPages))) {
     redirect(buildQueryHref({ page: undefined }));
   }
@@ -179,6 +213,7 @@ export default async function BrowsePage({ searchParams }: BrowsePageProps) {
     search ||
       platform ||
       playstyle ||
+      konamiStatus ||
       minStrength !== undefined ||
       minEpics !== undefined ||
       minCoins !== undefined ||
@@ -268,13 +303,17 @@ export default async function BrowsePage({ searchParams }: BrowsePageProps) {
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-7 items-start">
         <div className="lg:col-span-3 min-w-0 lg:sticky lg:top-[116px]">
-          <ListingFilters />
+          <ListingFilters
+            facetCatalog={facetEntries}
+            facets={facets}
+            facetCatalogTruncated={facetTruncated}
+          />
         </div>
 
         <div className="lg:col-span-9 min-w-0 space-y-5">
-          {/* Desktop Result Count & Sort Strip (mobile/tablet uses ListingFilters sticky sort dropdown) */}
+          {/* Desktop Result Count & Sort Strip */}
           <div className="hidden lg:flex items-center justify-between gap-3 pb-3 border-b border-sx-border text-xs">
-            <span className="text-sx-muted font-medium">
+            <span className="text-sx-muted font-medium shrink-0">
               {totalCount > 0 ? (
                 <>
                   Showing <strong className="text-sx-ink">{rangeStart}&ndash;{rangeEnd}</strong> of{" "}
@@ -286,16 +325,16 @@ export default async function BrowsePage({ searchParams }: BrowsePageProps) {
               )}
             </span>
 
-            <div className="flex items-center gap-2 shrink-0">
-              <span className="text-sx-muted font-medium">Sort by:</span>
-              <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-sx-muted font-medium shrink-0">Sort by:</span>
+              <div className="flex flex-wrap items-center gap-1.5">
                 {SORT_OPTIONS.map((opt) => {
                   const isSelected = activeSort === opt.id;
                   return (
                     <Link
                       key={opt.id}
                       href={buildQueryHref({ sortBy: opt.id, page: "1" })}
-                      className={`px-3 py-1.5 rounded-full border font-semibold whitespace-nowrap transition-colors ${
+                      className={`px-2.5 py-1.5 rounded-full border font-semibold whitespace-nowrap transition-colors ${
                         isSelected
                           ? "bg-sx-green border-sx-green text-white"
                           : "bg-sx-subtle border-sx-border text-sx-ink hover:border-sx-border-strong"
@@ -345,6 +384,18 @@ export default async function BrowsePage({ searchParams }: BrowsePageProps) {
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-sx-green-tint border border-sx-green-border text-sx-green-text font-semibold transition-colors"
                 >
                   <span>Swap Open</span>
+                  <X className="w-3 h-3" />
+                </Link>
+              )}
+              {konamiStatus && (
+                <Link
+                  href={buildQueryHref({ konami: undefined, page: "1" })}
+                  title="Remove Konami ID status filter"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-sx-green-tint border border-sx-green-border text-sx-green-text font-semibold transition-colors"
+                >
+                  <span>
+                    {konamiStatus === "unlinked" ? "Unlinked Konami ID" : "Konami ID Changeable"}
+                  </span>
                   <X className="w-3 h-3" />
                 </Link>
               )}
@@ -421,13 +472,20 @@ export default async function BrowsePage({ searchParams }: BrowsePageProps) {
                   <X className="w-3 h-3 text-sx-muted" />
                 </Link>
               )}
-              <Link
-                href="/browse"
-                className="inline-flex items-center gap-1 text-xs text-sx-green-text hover:underline font-semibold ml-auto"
-              >
-                <X className="w-3.5 h-3.5" />
-                <span>Clear All</span>
-              </Link>
+              <div className="flex items-center gap-3 ml-auto">
+                <SaveSearchAlertButton
+                  filters={filters}
+                  currentBrowseHref={currentBrowseHref}
+                  variant="inline"
+                />
+                <Link
+                  href="/browse"
+                  className="inline-flex items-center gap-1 text-xs text-sx-green-text hover:underline font-semibold shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>Clear All</span>
+                </Link>
+              </div>
             </div>
           )}
 
@@ -462,7 +520,13 @@ export default async function BrowsePage({ searchParams }: BrowsePageProps) {
               </div>
             </div>
           ) : (
-            <ListingGrid listings={listings} filters={filters} />
+            <ListingGrid
+              listings={listings}
+              filters={filters}
+              nowMs={nowMs}
+              currentBrowseHref={currentBrowseHref}
+              facets={facets}
+            />
           )}
 
           {/* Pagination Bar */}

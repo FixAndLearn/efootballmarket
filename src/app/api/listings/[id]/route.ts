@@ -3,6 +3,7 @@ import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { ListingService } from "@/services/listingService";
 import { revalidatePublicHomepageCache } from "@/lib/cache/publicHomepageCache";
+import { notifyMatchingSavedSearches } from "@/lib/marketplace/savedSearchAlerts";
 import { NextRequest, NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
@@ -120,14 +121,36 @@ export async function PATCH(
 
     const { image_urls, ...listingData } = parsed.data;
     const service = new ListingService(primaryClient);
+    const listingId = (await params).id;
+
+    let previousStatus: string | null = null;
+    if (isAdmin && listingData.status === "published") {
+      const { data: beforeRow } = await primaryClient
+        .from("listings")
+        .select("status")
+        .eq("id", listingId)
+        .maybeSingle();
+      previousStatus = beforeRow?.status ?? null;
+    }
 
     const updated = await service.updateListing(
-      (await params).id,
+      listingId,
       user.id,
       listingData,
       image_urls,
       isAdmin
     );
+
+    if (
+      isAdmin &&
+      updated.status === "published" &&
+      previousStatus !== null &&
+      previousStatus !== "published"
+    ) {
+      await notifyMatchingSavedSearches(adminSupabase, updated).catch((notifyErr) =>
+        console.warn("Saved search alert notification failed:", notifyErr)
+      );
+    }
 
     // The sitemap only lists status='published' rows, but it is cached. Without
     // this, a squad archived a minute ago keeps being advertised to search

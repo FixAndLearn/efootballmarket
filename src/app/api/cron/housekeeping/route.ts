@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
 import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { EscrowService } from "@/services/escrowService";
+import { revalidatePublicHomepageCache } from "@/lib/cache/publicHomepageCache";
+import { notifyMatchingSavedSearches } from "@/lib/marketplace/savedSearchAlerts";
 
 export const dynamic = "force-dynamic";
 
@@ -229,15 +232,26 @@ export async function GET(req: NextRequest) {
             .maybeSingle();
 
           if (!fundedOrder) {
-            await supabase
+            const { data: unlockedRow } = await supabase
               .from("listings")
               .update({ status: "published", updated_at: now.toISOString() })
               .eq("id", item.id)
-              .eq("status", "in_escrow");
+              .eq("status", "in_escrow")
+              .select("*")
+              .maybeSingle();
 
-            results.unlocked_listings += 1;
+            if (unlockedRow) {
+              results.unlocked_listings += 1;
+              await notifyMatchingSavedSearches(supabase, unlockedRow as any).catch((notifyErr) =>
+                console.warn("[housekeeping] saved search notify skipped:", notifyErr)
+              );
+            }
           }
         }
+      }
+      if (results.unlocked_listings > 0) {
+        revalidatePublicHomepageCache();
+        revalidatePath("/sitemap.xml");
       }
     } catch (step3Err: any) {
       results.errors.push(`Step 3 error: ${step3Err?.message}`);

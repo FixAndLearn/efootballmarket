@@ -295,19 +295,46 @@ test("Interactive upgrades & TOC jump links behave accurately", async ({ page })
   await expect(page.getByText("KES 15,600", { exact: true }).first()).toBeVisible();
   await expect(page.getByText("KES 500", { exact: true }).first()).toBeVisible();
 
-  // 0b. Page 2 (/browse): Smart query parsing inside Browse + invalid query guard
+  // 0b. Page 2 (/browse): Smart query parsing, new filter/sort, 3-Tap Matchmaker & Grid/Table toggle
   const browseRes = await gotoAuditRoute(page, "/browse");
   expect(browseRes?.status(), "Unexpected status on /browse").toBeLessThan(400);
   await expect(page.getByRole("heading", { name: "Browse Squads", level: 1 })).toBeVisible();
   await expect(page.locator('[data-filters-hydrated="1"]').first()).toBeAttached({
     timeout: 15000,
   });
+
+  // Test 3-Tap Matchmaker, Quick Peek Drawer & Spec Table toggle when listings exist
+  const quickPeekBtn = page.locator('button[aria-label^="Quick peek "]').first();
+  if (await quickPeekBtn.isVisible().catch(() => false)) {
+    await quickPeekBtn.click();
+    await expect(page.locator("#quick-inspect-title")).toBeVisible();
+    await page.getByRole("button", { name: "Close quick inspect" }).click();
+    await expect(page.locator("#quick-inspect-title")).toHaveCount(0);
+  }
+
+  const matchmakerBtn = page.getByRole("button", { name: /3-Tap Matchmaker/i });
+  if (await matchmakerBtn.isVisible().catch(() => false)) {
+    await matchmakerBtn.click();
+    await expect(page.getByText("1. Device")).toBeVisible();
+    await matchmakerBtn.click();
+    await page.getByRole("button", { name: "Table", exact: true }).click();
+    await expect(page.locator("table thead")).toBeVisible();
+    await page.getByRole("button", { name: "Grid", exact: true }).click();
+  }
+
   const browseSearchInput = page.locator('input[placeholder*="ios under 3k"]:visible').first();
   await expect(browseSearchInput).toBeVisible();
   await browseSearchInput.fill("ios under 3k");
   await expect(browseSearchInput).toHaveValue("ios under 3k");
   await browseSearchInput.press("Enter");
   await expect(page).toHaveURL(/\/browse\?(?=.*platform=ios)(?=.*maxPrice=3000)/, { timeout: 15000 });
+
+  const konamiEpicsRes = await gotoAuditRoute(
+    page,
+    "/browse?konami=unlinked&sortBy=epics_desc"
+  );
+  expect(konamiEpicsRes?.status(), "Unexpected status on /browse?konami=unlinked&sortBy=epics_desc").toBeLessThan(400);
+  await expect(page.getByText("Unlinked Konami ID").first()).toBeVisible();
 
   const invalidBrowseRes = await gotoAuditRoute(
     page,
@@ -316,6 +343,17 @@ test("Interactive upgrades & TOC jump links behave accurately", async ({ page })
   expect(invalidBrowseRes?.status(), "Unexpected status on malformed /browse query").toBeLessThan(400);
   await expect(page.getByText("Your minimum price is higher than your maximum")).toBeVisible();
   await expect(page.getByText("NaN+ Coins")).toHaveCount(0);
+
+  // Verify pre-filled /wanted?post=1 bridge from /browse empty states
+  const wantedPrefillRes = await gotoAuditRoute(
+    page,
+    "/wanted?post=1&platform=ios&maxPrice=3000&minStrength=3200&search=Gullit"
+  );
+  expect(wantedPrefillRes?.status(), "Unexpected status on pre-filled /wanted").toBeLessThan(400);
+  await expect(page.getByRole("dialog", { name: "Post Desired Account Request" })).toBeVisible();
+  await expect(
+    page.getByPlaceholder("e.g. Looking for 3200+ OVR with Blitz Curler Son + Vieira")
+  ).toHaveValue(/iOS.*3200\+ OVR.*Gullit.*3,000/);
 
   // 1. Live Fee & Payout Calculator on /pricing
   const pricingRes = await gotoAuditRoute(page, "/pricing");

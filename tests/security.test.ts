@@ -26,9 +26,16 @@ import {
 import { evaluatePasswordPolicy } from "@/lib/security/passwordPolicy";
 import { normalizeAppPathname, shouldShowFooter } from "@/lib/layout/footerVisibility";
 import {
+  buildPreFilledWantedHref,
+  computeBrowseFacets,
+  computeMarketSnapshot,
+  groupDuplicateReposts,
+  matchesListingFacet,
   parseListingFilterParams,
   tokenizeSearchQuery,
+  type BrowseFacetEntry,
 } from "@/lib/marketplace/listingFilters";
+import { savedSearchMatchesListing } from "@/lib/marketplace/savedSearchAlerts";
 import { ListingService } from "@/services/listingService";
 
 const ROOT = process.cwd();
@@ -616,6 +623,7 @@ test("Page 2 browse filter validation, tokenizer, API parity, and HTML guards ho
   for (const rel of [
     "src/app/(marketplace)/browse/page.tsx",
     "src/components/marketplace/ListingGrid.tsx",
+    "src/components/marketplace/QuickInspectDrawer.tsx",
     "src/app/(marketplace)/browse/error.tsx",
   ]) {
     const src = readRepoFile(rel);
@@ -625,6 +633,128 @@ test("Page 2 browse filter validation, tokenizer, API parity, and HTML guards ho
       `${rel} must not nest <Button> inside <Link>`
     );
   }
+
+  // 6. Extended Page 2 features: konami filter, epics_desc sort, dynamic facets, saved search matcher, duplicate grouping, wanted prefill
+  const konamiSortQuery = parseListingFilterParams(
+    new URLSearchParams("konami=unlinked&sortBy=epics_desc&platform=ios&maxPrice=3000")
+  );
+  assert.equal(konamiSortQuery.konamiStatus, "unlinked");
+  assert.equal(konamiSortQuery.sortBy, "epics_desc");
+  assert.equal(
+    parseListingFilterParams({ konami: "bogus" }).konamiStatus,
+    undefined
+  );
+
+  const facetEntries: BrowseFacetEntry[] = [
+    {
+      id: "l1",
+      title: "3240 OVR 20-Epic (Maddison & Sneijder) Android Squad",
+      description: "Clean unlinked squad",
+      price: 2100,
+      platform: "android",
+      primary_playstyle: "long_ball_counter",
+      overall_team_strength: 3240,
+      coin_balance: 100,
+      epic_players_count: 20,
+      big_time_players_count: 0,
+      allows_swap: true,
+      konami_id_status: "unlinked",
+      manager_name: "Jose Mourinho",
+      dream_team_name: null,
+      key_players_list: ["Maddison", "Sneijder"],
+    },
+    {
+      id: "l2",
+      title: "3248 OVR Quick Counter iOS Squad",
+      description: "Ready",
+      price: 2500,
+      platform: "ios",
+      primary_playstyle: "quick_counter",
+      overall_team_strength: 3248,
+      coin_balance: 200,
+      epic_players_count: 10,
+      big_time_players_count: 0,
+      allows_swap: false,
+      konami_id_status: "linked_changeable",
+      manager_name: "CAPELLO",
+      dream_team_name: null,
+      key_players_list: ["Del Piero"],
+    },
+  ];
+
+  const facets = computeBrowseFacets(facetEntries);
+  assert.equal(facets.totalLive, 2);
+  assert.equal(facets.presetCounts.unlinked, 1);
+  assert.equal(facets.presetCounts.changeable, 1);
+  assert.equal(facets.presetCounts.ios, 1);
+  assert.equal(facets.topManagers.some((m) => m.value === "Mourinho" && m.count === 1), true);
+  assert.equal(facets.topPlayers.some((p) => p.value === "Del Piero" && p.count === 1), true);
+  assert.equal(
+    matchesListingFacet(facetEntries[0], {
+      platform: "android",
+      konamiStatus: "unlinked",
+      search: "Sneijder",
+      maxPrice: 2500,
+    }),
+    true
+  );
+  assert.equal(
+    matchesListingFacet(facetEntries[0], { konamiStatus: "linked_changeable" }),
+    false
+  );
+
+  // Saved search matcher aligns cleanly with Page 2 filter semantics
+  assert.equal(
+    savedSearchMatchesListing(
+      {
+        search_query: "Del Piero",
+        filters: { platform: "ios", maxPrice: 3000, konamiStatus: "linked_changeable" },
+      },
+      facetEntries[1]
+    ),
+    true
+  );
+  assert.equal(
+    savedSearchMatchesListing(
+      {
+        search_query: "Del Piero",
+        filters: { platform: "android", maxPrice: 3000 },
+      },
+      facetEntries[1]
+    ),
+    false
+  );
+
+  // Duplicate grouping + market snapshot + Wanted prefill URL
+  const mockL1: any = { ...facetEntries[0], seller_id: "rtech" };
+  const mockL1Dup: any = { ...facetEntries[0], id: "l1-dup", seller_id: "rtech" };
+  const mockL2: any = { ...facetEntries[1], seller_id: "seller-2" };
+  const grouped = groupDuplicateReposts([mockL1, mockL1Dup, mockL2]);
+  assert.equal(grouped.primary.length, 2);
+  assert.equal(grouped.hiddenDuplicates.length, 1);
+  assert.equal(grouped.duplicateIds.has("l1-dup"), true);
+
+  const snap = computeMarketSnapshot([mockL1, mockL1Dup, mockL2]);
+  assert.ok(snap);
+  assert.equal(snap.minPrice, 2100);
+  assert.equal(snap.maxPrice, 2500);
+  assert.equal(snap.medianPrice, 2100);
+  assert.equal(snap.peakOvr, 3248);
+  assert.equal(snap.peakEpics, 20);
+
+  assert.equal(
+    buildPreFilledWantedHref({
+      platform: "ios",
+      maxPrice: 3000,
+      minStrength: 3200,
+      search: "Gullit",
+    }),
+    "/wanted?post=1&platform=ios&minStrength=3200&maxPrice=3000&search=Gullit"
+  );
+
+  const savedSearchMigration = readRepoFile("supabase/migrations/20261129195441_enable_saved_searches_policies.sql");
+  assert.equal(savedSearchMigration.includes("saved_searches_select_own"), true);
+  assert.equal(savedSearchMigration.includes("auth.uid() = user_id"), true);
 });
 
 
