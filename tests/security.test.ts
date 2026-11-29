@@ -19,7 +19,7 @@ import { ListingService } from "@/services/listingService";
 const ROOT = process.cwd();
 
 function readRepoFile(relPath: string): string {
-  return fs.readFileSync(path.join(ROOT, relPath), "utf8");
+  return fs.readFileSync(path.join(ROOT, relPath), "utf8").replace(/\r\n/g, "\n");
 }
 
 function createMockListingSupabase(existing: { id: string; seller_id: string; status: string }) {

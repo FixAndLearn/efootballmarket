@@ -25,15 +25,15 @@ try {
       outDir,
       rootDir: root,
     },
-    include: [path.join(root, "tests/**/*.ts")],
+    include: [`${root.replace(/\\/g, "/")}/tests/**/*.ts`],
   };
 
   fs.mkdirSync(outDir, { recursive: true });
   const tempConfigPath = path.join(outDir, "tsconfig.test.json");
   fs.writeFileSync(tempConfigPath, JSON.stringify(tsconfig, null, 2));
 
-  const tscBin = path.join(root, "node_modules", ".bin", "tsc");
-  execFileSync(tscBin, ["-p", tempConfigPath], { stdio: "inherit" });
+  const tscEntrypoint = path.join(root, "node_modules", "typescript", "bin", "tsc");
+  execFileSync(process.execPath, [tscEntrypoint, "-p", tempConfigPath], { stdio: "inherit" });
 
   const aliasHookPath = path.join(outDir, "alias-hook.cjs");
   fs.writeFileSync(
