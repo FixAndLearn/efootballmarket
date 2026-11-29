@@ -178,10 +178,10 @@ async function gotoAuditRoute(
   onBeforeWafRetry?: () => void
 ) {
   if (process.env.PLAYWRIGHT_BASE_URL) {
-    await page.waitForTimeout(2200);
+    await page.waitForTimeout(2600 + Math.floor(Math.random() * 900));
   }
   let res = await page.goto(routePath, { waitUntil: "load" });
-  const wafCooldowns = [20000, 45000];
+  const wafCooldowns = [25000, 50000];
   for (const waitMs of wafCooldowns) {
     if (
       !process.env.PLAYWRIGHT_BASE_URL ||
@@ -295,7 +295,18 @@ test("Interactive upgrades & TOC jump links behave accurately", async ({ page })
   await expect(page.getByText("KES 15,600", { exact: true }).first()).toBeVisible();
   await expect(page.getByText("KES 500", { exact: true }).first()).toBeVisible();
 
-  // 0b. Page 2 (/browse): Smart query parsing, new filter/sort, 3-Tap Matchmaker & Grid/Table toggle
+  await expect(page.getByRole("link", { name: "Unlinked ID" }).first()).toBeVisible();
+  await expect(page.getByRole("link", { name: /3-Tap Matchmaker/i }).first()).toBeVisible();
+
+  const homeQuickPeekBtn = page.locator('button[aria-label^="Quick peek "]').first();
+  if (await homeQuickPeekBtn.isVisible().catch(() => false)) {
+    await homeQuickPeekBtn.click();
+    await expect(page.locator("#quick-inspect-title")).toBeVisible();
+    await page.getByRole("button", { name: "Close quick inspect" }).click();
+    await expect(page.locator("#quick-inspect-title")).toHaveCount(0);
+  }
+
+  // 0b. Page 2 (/browse): Smart query parsing, new filter/sort, 3-Tap Matchmaker & Grid/Table URL sync
   const browseRes = await gotoAuditRoute(page, "/browse");
   expect(browseRes?.status(), "Unexpected status on /browse").toBeLessThan(400);
   await expect(page.getByRole("heading", { name: "Browse Squads", level: 1 })).toBeVisible();
@@ -303,7 +314,7 @@ test("Interactive upgrades & TOC jump links behave accurately", async ({ page })
     timeout: 15000,
   });
 
-  // Test 3-Tap Matchmaker, Quick Peek Drawer & Spec Table toggle when listings exist
+  // Test 3-Tap Matchmaker, Quick Peek Drawer & Spec Table toggle + URL state sync when listings exist
   const quickPeekBtn = page.locator('button[aria-label^="Quick peek "]').first();
   if (await quickPeekBtn.isVisible().catch(() => false)) {
     await quickPeekBtn.click();
@@ -316,10 +327,19 @@ test("Interactive upgrades & TOC jump links behave accurately", async ({ page })
   if (await matchmakerBtn.isVisible().catch(() => false)) {
     await matchmakerBtn.click();
     await expect(page.getByText("1. Device")).toBeVisible();
-    await matchmakerBtn.click();
+    await expect(page).toHaveURL(/matchmaker=1/);
     await page.getByRole("button", { name: "Table", exact: true }).click();
     await expect(page.locator("table thead")).toBeVisible();
+    await expect(page).toHaveURL(/view=table/);
     await page.getByRole("button", { name: "Grid", exact: true }).click();
+    await matchmakerBtn.click();
+  }
+
+  const deepMatchmakerRes = await gotoAuditRoute(page, "/browse?matchmaker=1&view=table");
+  expect(deepMatchmakerRes?.status(), "Unexpected status on /browse?matchmaker=1&view=table").toBeLessThan(400);
+  if ((await page.locator("table thead").count()) > 0) {
+    await expect(page.getByText("1. Device")).toBeVisible();
+    await expect(page.locator("table thead")).toBeVisible();
   }
 
   const browseSearchInput = page.locator('input[placeholder*="ios under 3k"]:visible').first();

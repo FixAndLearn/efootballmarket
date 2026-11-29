@@ -18,6 +18,7 @@ import {
   ArrowRight,
   Coins,
   Eye,
+  Flame,
   Images,
   Lock,
   Repeat2,
@@ -134,6 +135,8 @@ export function ListingCard({
       nowMs - Date.parse(listing.created_at) <= 72 * 3600 * 1000
   );
   const isUnlinkedId = listing.konami_id_status === "unlinked";
+  const viewsCount = Number(listing.views_count || 0);
+  const isHighDemand = viewsCount >= 180;
 
   const canOptimize =
     Boolean(activeImage) &&
@@ -225,7 +228,13 @@ export function ListingCard({
               </span>
             )}
             {listing.allows_swap && (
-              <span className="px-2 py-0.5 rounded-md bg-indigo-600/90 text-[10px] font-bold text-white inline-flex items-center gap-1">
+              <span
+                title={
+                  listing.swap_preferences ||
+                  "Seller is open to clean Konami ID squad swaps + KES top-up"
+                }
+                className="px-2 py-0.5 rounded-md bg-indigo-600/90 text-[10px] font-bold text-white inline-flex items-center gap-1"
+              >
                 <Repeat2 className="w-2.5 h-2.5" />
                 <span>Swap</span>
               </span>
@@ -348,6 +357,16 @@ export function ListingCard({
                 className="inline-flex items-center px-2 py-0.5 rounded-md bg-sx-canvas border border-sx-border text-sx-muted text-[10.5px] font-mono font-semibold"
               >
                 ~KES {kesPerEpic.toLocaleString("en-KE")}/Epic
+              </span>
+            )}
+
+            {isHighDemand && (
+              <span
+                title={`${viewsCount.toLocaleString("en-KE")} buyer views recorded on this squad`}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sx-amber-tint border border-sx-amber-border text-sx-amber-text text-[10.5px] font-semibold"
+              >
+                <Flame className="w-2.5 h-2.5 shrink-0" />
+                <span>Hot &middot; {formatCompactNumber(viewsCount)} views</span>
               </span>
             )}
           </div>

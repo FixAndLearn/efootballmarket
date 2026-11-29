@@ -29,6 +29,9 @@ import {
   buildPreFilledWantedHref,
   computeBrowseFacets,
   computeMarketSnapshot,
+  countMatchingListingsForWanted,
+  expandManagerFilterAliases,
+  expandSearchTokenAliases,
   groupDuplicateReposts,
   matchesListingFacet,
   parseListingFilterParams,
@@ -755,6 +758,86 @@ test("Page 2 browse filter validation, tokenizer, API parity, and HTML guards ho
   const savedSearchMigration = readRepoFile("supabase/migrations/20261129195441_enable_saved_searches_policies.sql");
   assert.equal(savedSearchMigration.includes("saved_searches_select_own"), true);
   assert.equal(savedSearchMigration.includes("auth.uid() = user_id"), true);
+
+  // 7. Fuzzy/alias normalization across real seller typos, Wanted Board matching, and Page 1 unlinked parser
+  const parsedUnlinked = parseSquadQuery("android unlinked under 2k");
+  assert.equal(parsedUnlinked.platform, "android");
+  assert.equal(parsedUnlinked.maxPrice, 2000);
+  assert.equal(parsedUnlinked.konamiStatus, "unlinked");
+  assert.equal(parsedUnlinked.browseHref, "/browse?platform=android&maxPrice=2000&konami=unlinked");
+
+  assert.equal(expandSearchTokenAliases("Bergkamp").includes("bargkamp"), true);
+  assert.equal(expandManagerFilterAliases("Beckenbauer").includes("backenbauer"), true);
+  assert.equal(expandSearchTokenAliases("Davids", { forPostgrestIlike: true }).includes("david_s"), true);
+
+  const typoEntryA: BrowseFacetEntry = {
+    id: "typo-1",
+    title: "3200 OVR Double Booster Dennis Bargkamp",
+    description: "With Steven Gerald and edger David's plus Van Baten",
+    price: 1800,
+    platform: "android",
+    primary_playstyle: "quick_counter",
+    overall_team_strength: 3200,
+    coin_balance: 50,
+    epic_players_count: 10,
+    big_time_players_count: 0,
+    allows_swap: true,
+    konami_id_status: "unlinked",
+    manager_name: "F.Backenbauer",
+    dream_team_name: null,
+    key_players_list: ["Dennis Bargkamp", "Steven Gerald", "edger David's", "k.kavaratskhelia"],
+  };
+  const typoEntryB: BrowseFacetEntry = {
+    id: "typo-2",
+    title: "3190 OVR Quick Counter",
+    description: "Andry shevchenko gaol poacher",
+    price: 1500,
+    platform: "ios",
+    primary_playstyle: "possession",
+    overall_team_strength: 3190,
+    coin_balance: 0,
+    epic_players_count: 8,
+    big_time_players_count: 0,
+    allows_swap: false,
+    konami_id_status: "linked_changeable",
+    manager_name: "José morinho",
+    dream_team_name: null,
+    key_players_list: ["Andry shevchenko", "Johan Cryuff 89"],
+  };
+
+  assert.equal(matchesListingFacet(typoEntryA, { search: "Bergkamp" }), true);
+  assert.equal(matchesListingFacet(typoEntryA, { search: "Gerrard" }), true);
+  assert.equal(matchesListingFacet(typoEntryA, { search: "Edgar Davids" }), true);
+  assert.equal(matchesListingFacet(typoEntryA, { search: "Van Basten" }), true);
+  assert.equal(matchesListingFacet(typoEntryA, { search: "Kvaratskhelia" }), true);
+  assert.equal(matchesListingFacet(typoEntryA, { manager: "Beckenbauer" }), true);
+  assert.equal(matchesListingFacet(typoEntryB, { manager: "Mourinho" }), true);
+  assert.equal(matchesListingFacet(typoEntryB, { search: "Cruyff" }), true);
+
+  const typoFacets = computeBrowseFacets([typoEntryA, typoEntryB]);
+  assert.equal(typoFacets.topManagers.some((m) => m.label === "Beckenbauer" && m.count === 1), true);
+  assert.equal(typoFacets.topManagers.some((m) => m.label === "Mourinho" && m.count === 1), true);
+  assert.equal(typoFacets.topPlayers.some((p) => p.label === "Bergkamp" && p.count === 1), true);
+  assert.equal(typoFacets.topPlayers.some((p) => p.label === "Gerrard" && p.count === 1), true);
+  assert.equal(typoFacets.topPlayers.some((p) => p.label === "Davids" && p.count === 1), true);
+
+  const wantedMatch = countMatchingListingsForWanted([typoEntryA as any, typoEntryB as any], {
+    preferred_platform: "android",
+    min_overall_rating: 3180,
+    budget_kes: 2000,
+  });
+  assert.equal(wantedMatch.count, 1);
+  assert.equal(wantedMatch.browseHref, "/browse?platform=android&minStrength=3180&maxPrice=2000");
+
+  // 8. Verify Page 1 QuickInspectDrawer, duplicate collapsing, and live CI WAF sharding
+  const homeCatalogSrc = readRepoFile("src/components/home/HomeSquadCatalog.tsx");
+  assert.equal(homeCatalogSrc.includes("QuickInspectDrawer"), true);
+  assert.equal(homeCatalogSrc.includes("groupDuplicateReposts"), true);
+  assert.equal(homeCatalogSrc.includes("konami=unlinked"), true);
+
+  const ciSrc = readRepoFile(".github/workflows/ci.yml");
+  assert.equal(ciSrc.includes("desktop-light"), true);
+  assert.equal(ciSrc.includes("mobile-dark"), true);
 });
 
 

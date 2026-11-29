@@ -4,16 +4,20 @@ import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import { Listing } from "@/types/database";
 import { ListingCard } from "@/components/marketplace/ListingCard";
+import { QuickInspectDrawer } from "@/components/marketplace/QuickInspectDrawer";
+import { SaveSearchAlertButton } from "@/components/marketplace/SaveSearchAlertButton";
 import { useFavoriteStatuses } from "@/hooks/useFavoriteStatuses";
 import {
   computeHomeMarketTiers,
   MarketTierTabId,
 } from "@/lib/home/homepageInsights";
+import { groupDuplicateReposts } from "@/lib/marketplace/listingFilters";
 import { Button, getButtonClasses } from "@/components/ui/Button";
-import { ArrowDownUp, ArrowRight, ChevronDown } from "lucide-react";
+import { ArrowDownUp, ArrowRight, ChevronDown, SlidersHorizontal } from "lucide-react";
 
 type HomeTabId =
   | "all"
+  | "unlinked"
   | "budget1500"
   | "budget"
   | "meta3200"
@@ -29,6 +33,7 @@ type HomeSortId = "newest" | "price_asc" | "ovr_desc" | "epics_desc" | "coins_de
 interface HomeSquadCatalogProps {
   listings: Listing[];
   totalSquads: number;
+  nowMs?: number;
 }
 
 const SORT_LABELS: Record<HomeSortId, string> = {
@@ -50,10 +55,13 @@ function mapTierToTab(tierId: MarketTierTabId): HomeTabId {
 export function HomeSquadCatalog({
   listings,
   totalSquads,
+  nowMs,
 }: HomeSquadCatalogProps) {
   const [activeTab, setActiveTab] = useState<HomeTabId>("all");
   const [sortBy, setSortBy] = useState<HomeSortId>("newest");
   const [visibleLimit, setVisibleLimit] = useState(8);
+  const [showDuplicates, setShowDuplicates] = useState(false);
+  const [quickInspectListing, setQuickInspectListing] = useState<Listing | null>(null);
 
   const { statuses: favoriteStatuses, loading: favoriteStatusesLoading } =
     useFavoriteStatuses(listings);
@@ -65,6 +73,7 @@ export function HomeSquadCatalog({
 
   const tabs: { id: HomeTabId; label: string; browseHref: string }[] = [
     { id: "all", label: "Latest Squads", browseHref: "/browse" },
+    { id: "unlinked", label: "Unlinked ID", browseHref: "/browse?konami=unlinked" },
     { id: "budget1500", label: "Under KES 1.5K", browseHref: "/browse?maxPrice=1500" },
     { id: "budget", label: "Under KES 3.5K", browseHref: "/browse?maxPrice=3500" },
     { id: "meta3200", label: "3200+ OVR", browseHref: "/browse?minStrength=3200" },
@@ -76,10 +85,11 @@ export function HomeSquadCatalog({
   const getEpicsCount = (l: Listing) =>
     Number(l.epic_players_count || 0) + Number(l.big_time_players_count || 0);
 
-  const filteredAll = useMemo(() => {
+  const filteredRaw = useMemo(() => {
     const subset = listings.filter((l) => {
       const price = Number(l.price || 0);
       const ovr = Number(l.overall_team_strength || 0);
+      if (activeTab === "unlinked") return l.konami_id_status === "unlinked";
       if (activeTab === "budget1500") return price > 0 && price <= 1500;
       if (activeTab === "budget") return price > 0 && price <= 3500;
       if (activeTab === "meta3200") return ovr >= 3200;
@@ -117,10 +127,53 @@ export function HomeSquadCatalog({
     return sorted;
   }, [listings, activeTab, sortBy]);
 
+  const duplicateGroup = useMemo(
+    () => groupDuplicateReposts(filteredRaw),
+    [filteredRaw]
+  );
+
+  const duplicateCountByPrimaryId = useMemo(() => {
+    const counts = new Map<string, number>();
+    if (duplicateGroup.hiddenDuplicates.length === 0) return counts;
+    const sigOf = (item: Listing) =>
+      [
+        item.seller_id || "",
+        (item.title || "").trim().toLowerCase().replace(/\s+/g, " "),
+        Number(item.overall_team_strength || 0),
+        Math.round(Number(item.price || 0)),
+        item.platform || "",
+      ].join("|");
+    const hiddenBySig = new Map<string, number>();
+    for (const dup of duplicateGroup.hiddenDuplicates) {
+      const s = sigOf(dup);
+      hiddenBySig.set(s, (hiddenBySig.get(s) || 0) + 1);
+    }
+    for (const p of duplicateGroup.primary) {
+      const c = hiddenBySig.get(sigOf(p)) || 0;
+      if (c > 0) counts.set(p.id, c);
+    }
+    return counts;
+  }, [duplicateGroup]);
+
+  const filteredAll = showDuplicates ? filteredRaw : duplicateGroup.primary;
+
   const filtered = useMemo(
     () => filteredAll.slice(0, visibleLimit),
     [filteredAll, visibleLimit]
   );
+
+  const activeAlertFilters = useMemo(() => {
+    if (activeTab === "unlinked") return { konamiStatus: "unlinked" };
+    if (activeTab === "budget1500") return { maxPrice: 1500 };
+    if (activeTab === "budget") return { maxPrice: 3500 };
+    if (activeTab === "meta3200") return { minStrength: 3200 };
+    if (activeTab === "meta") return { minStrength: 3150 };
+    if (activeTab === "epics") return { minEpics: 15 };
+    if (activeTab === "android") return { platform: "android" };
+    if (activeTab === "ios") return { platform: "ios" };
+    if (activeTab === "swap") return { allowsSwap: true };
+    return {};
+  }, [activeTab]);
 
   const activeTabMeta =
     tabs.find((t) => t.id === activeTab) ||
@@ -244,6 +297,41 @@ export function HomeSquadCatalog({
         </div>
       </div>
 
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href="/browse?matchmaker=1"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-sx-subtle border border-sx-border hover:border-sx-green-border text-xs font-bold text-sx-ink transition-colors"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5 text-sx-green-text" />
+            <span>3-Tap Matchmaker</span>
+          </Link>
+
+          {duplicateGroup.hiddenDuplicates.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowDuplicates((prev) => !prev)}
+              className="px-2.5 py-1.5 rounded-full bg-sx-subtle border border-sx-border hover:border-sx-border-strong text-[11px] font-semibold text-sx-muted hover:text-sx-ink cursor-pointer"
+            >
+              {showDuplicates
+                ? `Fold ${duplicateGroup.hiddenDuplicates.length} duplicate`
+                : `+${duplicateGroup.hiddenDuplicates.length} duplicate collapsed`}
+            </button>
+          )}
+        </div>
+
+        <SaveSearchAlertButton
+          filters={activeAlertFilters}
+          currentBrowseHref={activeTabMeta?.browseHref || "/browse"}
+          variant="inline"
+          buttonLabel={
+            activeTab === "all"
+              ? "Alert on New Squads"
+              : `Alert on ${activeTabMeta.label}`
+          }
+        />
+      </div>
+
       <p role="status" aria-live="polite" className="sr-only">
         Showing {filtered.length} of {filteredAll.length} squad
         {filteredAll.length === 1 ? "" : "s"} for{" "}
@@ -257,13 +345,35 @@ export function HomeSquadCatalog({
             key={listing.id}
             listing={listing}
             priority={idx < 2}
+            nowMs={nowMs}
+            duplicateCount={
+              showDuplicates ? 0 : duplicateCountByPrimaryId.get(listing.id) || 0
+            }
             initialFavorited={favoriteStatuses[listing.id]}
             favoriteStatusLoading={
               favoriteStatusesLoading && favoriteStatuses[listing.id] === undefined
             }
+            onQuickInspect={(sq) => setQuickInspectListing(sq)}
           />
         ))}
       </div>
+
+      <QuickInspectDrawer
+        listing={quickInspectListing}
+        allListings={filteredAll}
+        onSelectListing={(sq) => setQuickInspectListing(sq)}
+        onClose={() => setQuickInspectListing(null)}
+        initialFavorited={
+          quickInspectListing ? favoriteStatuses[quickInspectListing.id] : undefined
+        }
+        favoriteStatusLoading={
+          Boolean(
+            quickInspectListing &&
+              favoriteStatusesLoading &&
+              favoriteStatuses[quickInspectListing.id] === undefined
+          )
+        }
+      />
 
       {filtered.length > 0 &&
         (filteredAll.length > filtered.length ||

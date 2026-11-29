@@ -16,6 +16,7 @@ export interface ParsedSquadQuery {
   raw: string;
   searchText: string;
   platform?: Platform;
+  konamiStatus?: "unlinked";
   minPrice?: number;
   maxPrice?: number;
   minStrength?: number;
@@ -74,6 +75,7 @@ export function parseSquadQuery(rawInput: string): ParsedSquadQuery {
 
   let platform: Platform | undefined;
   let platformLabel: string | undefined;
+  let konamiStatus: "unlinked" | undefined;
   let minPrice: number | undefined;
   let maxPrice: number | undefined;
   let minStrength: number | undefined;
@@ -172,7 +174,12 @@ export function parseSquadQuery(rawInput: string): ParsedSquadQuery {
     }
   }
 
-  // 7. Swap intent
+  // 7. Swap & Konami link safety intent
+  if (/\bunlinked(?:\s+konami)?(?:\s+id)?\b/i.test(working)) {
+    konamiStatus = "unlinked";
+    working = working.replace(/\bunlinked(?:\s+konami)?(?:\s+id)?\b/gi, " ");
+  }
+
   if (/\b(?:swap|swaps|swap[\s-]*open|exchange|trade[\s-]*in)\b/i.test(working)) {
     allowsSwap = true;
     working = working.replace(
@@ -196,6 +203,7 @@ export function parseSquadQuery(rawInput: string): ParsedSquadQuery {
   // Strip leftover filler prepositions when structured filters were found
   const hasStructuredFilters = Boolean(
     platform ||
+      konamiStatus ||
       minPrice ||
       maxPrice ||
       minStrength ||
@@ -239,6 +247,7 @@ export function parseSquadQuery(rawInput: string): ParsedSquadQuery {
     });
   }
   if (allowsSwap) chips.push({ key: "swap", label: "Swap Open" });
+  if (konamiStatus === "unlinked") chips.push({ key: "konami", label: "Unlinked ID" });
   if (sortBy === "price_asc") chips.push({ key: "sort", label: "Lowest Price" });
   if (sortBy === "strength_desc") chips.push({ key: "sort", label: "Highest OVR" });
   if (sortBy === "coins_desc") chips.push({ key: "sort", label: "Most Coins" });
@@ -255,6 +264,7 @@ export function parseSquadQuery(rawInput: string): ParsedSquadQuery {
   if (minEpics) params.set("minEpics", String(minEpics));
   if (minCoins) params.set("minCoins", String(minCoins));
   if (allowsSwap) params.set("swap", "1");
+  if (konamiStatus) params.set("konami", konamiStatus);
   if (sortBy) params.set("sortBy", sortBy);
 
   const qs = params.toString();
@@ -264,6 +274,7 @@ export function parseSquadQuery(rawInput: string): ParsedSquadQuery {
     raw,
     searchText,
     platform,
+    konamiStatus,
     minPrice,
     maxPrice,
     minStrength,

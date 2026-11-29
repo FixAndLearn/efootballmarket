@@ -18,6 +18,7 @@ import {
   PublicActivityEvent,
   selectSpotlightSquads,
 } from "@/lib/home/homepageInsights";
+import { countMatchingListingsForWanted } from "@/lib/marketplace/listingFilters";
 import { Listing, NewsArticle, Tournament, WantedRequest } from "@/types/database";
 import { HeroSpotlightDeck } from "@/components/home/HeroSpotlightDeck";
 import { HomeSquadCatalog } from "@/components/home/HomeSquadCatalog";
@@ -60,11 +61,16 @@ export const metadata: Metadata = {
 async function CommunityActivitySection() {
   let tournaments: Tournament[] = [];
   let wantedRequests: WantedRequest[] = [];
+  let homeListings: Listing[] = [];
 
   try {
-    const snapshot = await getCachedCommunitySnapshot();
+    const [snapshot, homeFeed] = await Promise.all([
+      getCachedCommunitySnapshot(),
+      getCachedHomeListings(),
+    ]);
     tournaments = snapshot.tournaments || [];
     wantedRequests = snapshot.wantedRequests || [];
+    homeListings = homeFeed.listings || [];
   } catch {
     // graceful fallback
   }
@@ -145,29 +151,48 @@ async function CommunityActivitySection() {
 
               {hasActiveWanted ? (
                 <div className="space-y-3">
-                  {wantedRequests.map((req) => (
-                    <Link
-                      key={req.id}
-                      href="/wanted"
-                      className="block rounded-xl bg-sx-subtle border border-sx-border hover:border-sx-amber-border p-4 transition-colors"
-                    >
-                      <div className="flex items-center justify-between gap-2 text-xs mb-1">
-                        <span className="font-bold text-sx-ink line-clamp-1">
-                          {req.title}
-                        </span>
-                        <span className="font-mono font-bold text-sx-amber-text shrink-0">
-                          Budget: {formatCurrency(req.budget_kes, "KES")}
-                        </span>
+                  {wantedRequests.map((req) => {
+                    const match = countMatchingListingsForWanted(homeListings, req);
+                    return (
+                      <div
+                        key={req.id}
+                        className="rounded-xl bg-sx-subtle border border-sx-border hover:border-sx-amber-border p-4 transition-colors space-y-2"
+                      >
+                        <Link href="/wanted" className="block space-y-1">
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <span className="font-bold text-sx-ink line-clamp-1">
+                              {req.title}
+                            </span>
+                            <span className="font-mono font-bold text-sx-amber-text shrink-0">
+                              Budget: {formatCurrency(req.budget_kes, "KES")}
+                            </span>
+                          </div>
+                        </Link>
+                        <div className="flex items-center justify-between gap-2 text-[11px] text-sx-muted">
+                          <span>
+                            {getPlatformLabel(req.preferred_platform)} &middot;{" "}
+                            {req.min_overall_rating}+ OVR
+                          </span>
+                          <div className="flex items-center gap-3 shrink-0">
+                            {match.count > 0 && (
+                              <Link
+                                href={match.browseHref}
+                                className="font-bold text-sx-green-text hover:underline"
+                              >
+                                {match.count} live match{match.count === 1 ? "" : "es"} &rarr;
+                              </Link>
+                            )}
+                            <Link
+                              href="/wanted"
+                              className="font-semibold text-sx-ink hover:text-sx-green-text"
+                            >
+                              Pitch Squad &rarr;
+                            </Link>
+                          </div>
+                        </div>
                       </div>
-                      <div className="flex items-center justify-between text-[11px] text-sx-muted">
-                        <span>
-                          {getPlatformLabel(req.preferred_platform)} &middot;{" "}
-                          {req.min_overall_rating}+ OVR
-                        </span>
-                        <span>Pitch Squad &rarr;</span>
-                      </div>
-                    </Link>
-                  ))}
+                    );
+                  })}
                 </div>
               ) : (
                 <div className="rounded-xl bg-sx-subtle border border-sx-border p-4 flex items-center justify-between gap-3">
@@ -415,6 +440,7 @@ export default async function HomePage() {
                 <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar sm:flex-wrap sm:overflow-visible text-[11px] sm:text-xs pb-0.5 sm:pb-0">
                   <span className="text-sx-muted font-medium mr-0.5 shrink-0">Popular:</span>
                   {[
+                    { label: "Unlinked ID", href: "/browse?konami=unlinked" },
                     { label: "Under KES 1,000", href: "/browse?maxPrice=1000" },
                     { label: "3200+ OVR", href: "/browse?minStrength=3200" },
                     { label: "Android", href: "/browse?platform=android" },
@@ -499,17 +525,29 @@ export default async function HomePage() {
                 Compare OVR, Epics, Coins, and KES prices · Buyer pays KES 0 extra fee
               </p>
             </div>
-            <Link
-              href="/browse"
-              className="inline-flex items-center gap-1 text-xs sm:text-sm font-semibold text-sx-green-text hover:underline shrink-0"
-            >
-              <span>Compare All Squads</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </Link>
+            <div className="flex items-center gap-4 shrink-0">
+              <Link
+                href="/browse?matchmaker=1"
+                className="inline-flex items-center gap-1 text-xs sm:text-sm font-semibold text-sx-ink hover:text-sx-green-text hover:underline"
+              >
+                <span>3-Tap Matchmaker</span>
+              </Link>
+              <Link
+                href="/browse"
+                className="inline-flex items-center gap-1 text-xs sm:text-sm font-semibold text-sx-green-text hover:underline"
+              >
+                <span>Compare All Squads</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </Link>
+            </div>
           </div>
 
           {listings.length > 0 ? (
-            <HomeSquadCatalog listings={listings} totalSquads={totalSquads} />
+            <HomeSquadCatalog
+              listings={listings}
+              totalSquads={totalSquads}
+              nowMs={nowMs}
+            />
           ) : listingsLoadError ? (
             <div className="rounded-xl bg-sx-subtle border border-sx-border p-6 flex flex-col md:flex-row items-start md:items-center justify-between gap-5">
               <div className="space-y-1.5 max-w-lg">

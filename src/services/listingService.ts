@@ -7,6 +7,8 @@ import {
   sanitizeListingForPublic,
 } from "@/lib/security/publicSanitizer";
 import {
+  expandManagerFilterAliases,
+  expandSearchTokenAliases,
   tokenizeSearchQuery,
   VALID_KONAMI_STATUS,
   VALID_PLATFORMS,
@@ -130,9 +132,13 @@ export class ListingService {
     }
 
     if (manager && manager.trim() !== "") {
-      const cleanManager = manager.trim().replace(/[,()*"%\\]/g, " ").replace(/\s+/g, " ").trim();
-      if (cleanManager) {
-        query = query.ilike("manager_name", `%${cleanManager}%`);
+      const managerAliases = expandManagerFilterAliases(manager);
+      if (managerAliases.length === 1) {
+        query = query.ilike("manager_name", `%${managerAliases[0]}%`);
+      } else if (managerAliases.length > 1) {
+        query = query.or(
+          managerAliases.map((alias) => `manager_name.ilike.%${alias}%`).join(",")
+        );
       }
     }
 
@@ -149,14 +155,20 @@ export class ListingService {
           }
 
           const exactOvrToken = token.match(/^(\d{4})$/);
-          const orClauses = [
-            `title.ilike.%${token}%`,
-            `description.ilike.%${token}%`,
-            `manager_name.ilike.%${token}%`,
-            `dream_team_name.ilike.%${token}%`,
-          ];
-          if (!filters._skipPlayerSearchCol) {
-            orClauses.push(`player_search_text.ilike.%${token}%`);
+          const aliases = expandSearchTokenAliases(token, {
+            forPostgrestIlike: true,
+          });
+          const orClauses: string[] = [];
+          for (const alias of aliases.length > 0 ? aliases : [token]) {
+            orClauses.push(
+              `title.ilike.%${alias}%`,
+              `description.ilike.%${alias}%`,
+              `manager_name.ilike.%${alias}%`,
+              `dream_team_name.ilike.%${alias}%`
+            );
+            if (!filters._skipPlayerSearchCol) {
+              orClauses.push(`player_search_text.ilike.%${alias}%`);
+            }
           }
           if (exactOvrToken) {
             orClauses.push(`overall_team_strength.eq.${Number(exactOvrToken[1])}`);

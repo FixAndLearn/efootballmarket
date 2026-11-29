@@ -76,6 +76,8 @@ interface BrowsePageProps {
       | "epics_desc"
       | "views";
     page?: string;
+    view?: string;
+    matchmaker?: string;
   }>;
 }
 
@@ -526,6 +528,8 @@ export default async function BrowsePage({ searchParams }: BrowsePageProps) {
               nowMs={nowMs}
               currentBrowseHref={currentBrowseHref}
               facets={facets}
+              initialViewMode={resolvedSearchParams.view === "table" ? "table" : "grid"}
+              initialOpenMatchmaker={resolvedSearchParams.matchmaker === "1"}
             />
           )}
 

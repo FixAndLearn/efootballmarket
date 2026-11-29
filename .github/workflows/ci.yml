@@ -77,14 +77,26 @@ jobs:
           retention-days: 14
 
   playwright-live-audit:
-    name: Live URL Visual & Interactive Audit (${{ matrix.project }})
+    name: Live URL Visual & Interactive Audit (${{ matrix.shard }})
     needs: quality-and-security
     if: ${{ inputs.preview_url != '' }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        project: [desktop-chromium, mobile-chromium]
+        include:
+          - shard: desktop-light
+            project: desktop-chromium
+            grep: '\[light\]|Interactive upgrades'
+          - shard: desktop-dark
+            project: desktop-chromium
+            grep: '\[dark\]'
+          - shard: mobile-light
+            project: mobile-chromium
+            grep: '\[light\]'
+          - shard: mobile-dark
+            project: mobile-chromium
+            grep: '\[dark\]|Interactive upgrades'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -96,11 +108,11 @@ jobs:
       - name: Run Playwright against live URL
         env:
           PLAYWRIGHT_BASE_URL: ${{ inputs.preview_url }}
-        run: npx playwright test --project=${{ matrix.project }}
+        run: npx playwright test --project=${{ matrix.project }} --grep="${{ matrix.grep }}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: playwright-live-report-${{ matrix.project }}
+          name: playwright-live-report-${{ matrix.shard }}
           path: |
             playwright-report/
             test-results/

@@ -29,6 +29,40 @@ export interface SaveSearchAlertButtonProps {
   };
   currentBrowseHref: string;
   variant?: "inline" | "empty";
+  buttonLabel?: string;
+}
+
+function buildSavedAlertBrowseHref(row: SavedSearchItem): string {
+  const params = new URLSearchParams();
+  if (row.search_query) params.set("search", row.search_query);
+  const f = row.filters || {};
+  if (f.platform) params.set("platform", String(f.platform));
+  if (f.playstyle) params.set("playstyle", String(f.playstyle));
+  if (f.konamiStatus) params.set("konami", String(f.konamiStatus));
+  if (f.minPrice) params.set("minPrice", String(f.minPrice));
+  if (f.maxPrice) params.set("maxPrice", String(f.maxPrice));
+  if (f.minStrength) params.set("minStrength", String(f.minStrength));
+  if (f.minEpics) params.set("minEpics", String(f.minEpics));
+  if (f.minCoins) params.set("minCoins", String(f.minCoins));
+  if (f.allowsSwap) params.set("swap", "1");
+  if (f.manager) params.set("manager", String(f.manager));
+  const qs = params.toString();
+  return qs ? `/browse?${qs}` : "/browse";
+}
+
+function describeSavedAlert(row: SavedSearchItem): string {
+  const parts: string[] = [];
+  if (row.search_query) parts.push(`“${row.search_query}”`);
+  const f = row.filters || {};
+  if (f.platform) parts.push(String(f.platform).toUpperCase());
+  if (f.konamiStatus === "unlinked") parts.push("Unlinked ID");
+  else if (f.konamiStatus === "linked_changeable") parts.push("Changeable ID");
+  if (f.minStrength) parts.push(`${f.minStrength}+ OVR`);
+  if (f.minEpics) parts.push(`${f.minEpics}+ Epics`);
+  if (f.maxPrice) parts.push(`<= KES ${Number(f.maxPrice).toLocaleString("en-KE")}`);
+  if (f.allowsSwap) parts.push("Swap Open");
+  if (f.manager) parts.push(String(f.manager));
+  return parts.length > 0 ? parts.join(" · ") : "Custom squad alert";
 }
 
 function buildFilterSignature(filters: SaveSearchAlertButtonProps["filters"]): string {
@@ -61,10 +95,13 @@ export function SaveSearchAlertButton({
   filters,
   currentBrowseHref,
   variant = "inline",
+  buttonLabel,
 }: SaveSearchAlertButtonProps) {
   const [authenticated, setAuthenticated] = useState<boolean | null>(null);
   const [savedSearches, setSavedSearches] = useState<SavedSearchItem[]>([]);
   const [saving, setSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [alertsDrawerOpen, setAlertsDrawerOpen] = useState(false);
   const [guestPanelOpen, setGuestPanelOpen] = useState(false);
   const [statusMessage, setStatusMessage] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
@@ -183,6 +220,22 @@ export function SaveSearchAlertButton({
     }
   };
 
+  const handleDeleteSavedId = async (id: string) => {
+    setDeletingId(id);
+    setErrorMessage("");
+    try {
+      const res = await fetch(`/api/saved-searches?id=${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      });
+      if (!res.ok) throw new Error("Could not remove saved alert.");
+      setSavedSearches((prev) => prev.filter((item) => item.id !== id));
+    } catch (err: any) {
+      setErrorMessage(err?.message || "Could not remove alert.");
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
   const wantedHref = buildPreFilledWantedHref(filters);
 
   return (
@@ -206,9 +259,25 @@ export function SaveSearchAlertButton({
           ) : (
             <BellRing className="w-3.5 h-3.5" />
           )}
-          <span>{matchingSaved ? "Drop Alert Saved" : "Alert Me on New Drops"}</span>
+          <span>
+            {matchingSaved
+              ? "Drop Alert Saved"
+              : buttonLabel || "Alert Me on New Drops"}
+          </span>
           {matchingSaved && <Trash2 className="w-3 h-3 opacity-80" />}
         </button>
+
+        {authenticated && savedSearches.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setAlertsDrawerOpen((prev) => !prev)}
+            aria-expanded={alertsDrawerOpen}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full border border-sx-border bg-sx-canvas hover:border-sx-green text-[11px] font-bold text-sx-ink cursor-pointer"
+          >
+            <Bell className="w-3 h-3 text-sx-green-text" />
+            <span>My Alerts ({savedSearches.length})</span>
+          </button>
+        )}
 
         {variant === "inline" && statusMessage && (
           <span className="text-[11px] font-medium text-sx-green-text">{statusMessage}</span>
@@ -217,6 +286,47 @@ export function SaveSearchAlertButton({
           <span className="text-[11px] font-medium text-sx-red-text">{errorMessage}</span>
         )}
       </div>
+
+      {alertsDrawerOpen && authenticated && savedSearches.length > 0 && (
+        <div className="p-3 rounded-xl bg-sx-subtle border border-sx-border space-y-2 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-bold text-sx-ink">
+              Active Drop Alerts ({savedSearches.length})
+            </span>
+            <button
+              type="button"
+              onClick={() => setAlertsDrawerOpen(false)}
+              className="text-[11px] text-sx-muted hover:text-sx-ink cursor-pointer"
+            >
+              Hide
+            </button>
+          </div>
+          <ul className="space-y-1.5 max-h-44 overflow-y-auto">
+            {savedSearches.map((row) => (
+              <li
+                key={row.id}
+                className="flex items-center justify-between gap-2 rounded-lg bg-sx-canvas border border-sx-border px-2.5 py-1.5"
+              >
+                <Link
+                  href={buildSavedAlertBrowseHref(row)}
+                  className="font-medium text-sx-ink hover:text-sx-green-text truncate"
+                >
+                  {describeSavedAlert(row)}
+                </Link>
+                <button
+                  type="button"
+                  disabled={deletingId === row.id}
+                  onClick={() => handleDeleteSavedId(row.id)}
+                  aria-label={`Delete alert ${describeSavedAlert(row)}`}
+                  className="p-1 rounded text-sx-muted hover:text-sx-red-text shrink-0 cursor-pointer disabled:opacity-50"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {guestPanelOpen && (
         <div className="p-3.5 rounded-xl bg-sx-subtle border border-sx-border space-y-2.5 text-xs">

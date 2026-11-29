@@ -9,8 +9,10 @@ import {
   ArrowRight,
   Coins,
   Eye,
+  Flame,
   LayoutGrid,
   Lock,
+  Repeat2,
   RotateCcw,
   Scale,
   SearchX,
@@ -67,9 +69,27 @@ export interface ListingGridProps {
   nowMs?: number;
   currentBrowseHref?: string;
   facets?: BrowseFacetsSummary;
+  initialViewMode?: "grid" | "table";
+  initialOpenMatchmaker?: boolean;
 }
 
 type MatchmakerGoal = "epics" | "ovr" | "budget" | "swap";
+
+function syncUiParamInUrl(key: "view" | "matchmaker", value: string | null) {
+  if (typeof window === "undefined") return;
+  try {
+    const url = new URL(window.location.href);
+    if (value) {
+      url.searchParams.set(key, value);
+    } else {
+      url.searchParams.delete(key);
+    }
+    const qs = url.searchParams.toString();
+    window.history.replaceState(null, "", qs ? `${url.pathname}?${qs}` : url.pathname);
+  } catch {
+    // Non-fatal UI URL sync guard
+  }
+}
 
 export function ListingGrid({
   listings: initialListings,
@@ -78,6 +98,8 @@ export function ListingGrid({
   nowMs,
   currentBrowseHref = "/browse",
   facets,
+  initialViewMode = "grid",
+  initialOpenMatchmaker = false,
 }: ListingGridProps) {
   const router = useRouter();
   const { listings, newListingAlert, dismissAlert } = useRealtimeListings({
@@ -89,13 +111,26 @@ export function ListingGrid({
   const { statuses: favoriteStatuses, loading: favoriteStatusesLoading } =
     useFavoriteStatuses(listings);
 
-  const [viewMode, setViewMode] = useState<"grid" | "table">("grid");
+  const [viewMode, setViewMode] = useState<"grid" | "table">(initialViewMode);
   const [showDuplicates, setShowDuplicates] = useState(false);
   const [quickInspectListing, setQuickInspectListing] = useState<Listing | null>(null);
-  const [showMatchmaker, setShowMatchmaker] = useState(false);
+  const [showMatchmaker, setShowMatchmaker] = useState(initialOpenMatchmaker);
   const [matchDevice, setMatchDevice] = useState<"all" | Platform>("all");
   const [matchBudget, setMatchBudget] = useState<number>(3000);
   const [matchGoal, setMatchGoal] = useState<MatchmakerGoal>("epics");
+
+  const toggleViewMode = (mode: "grid" | "table") => {
+    setViewMode(mode);
+    syncUiParamInUrl("view", mode === "table" ? "table" : null);
+  };
+
+  const toggleMatchmaker = (nextOpen?: boolean) => {
+    setShowMatchmaker((prev) => {
+      const target = typeof nextOpen === "boolean" ? nextOpen : !prev;
+      syncUiParamInUrl("matchmaker", target ? "1" : null);
+      return target;
+    });
+  };
 
   const hasActiveFilters = Boolean(
     filters?.search ||
@@ -174,6 +209,14 @@ export function ListingGrid({
 
     return pool.slice(0, 2);
   }, [showMatchmaker, listings.length, duplicateGroup.primary, matchDevice, matchBudget, matchGoal]);
+
+  const swapQuickHref = useMemo(() => {
+    const [path, qs = ""] = currentBrowseHref.split("?");
+    const params = new URLSearchParams(qs);
+    params.set("swap", "1");
+    params.set("page", "1");
+    return `${path}?${params.toString()}`;
+  }, [currentBrowseHref]);
 
   const handleCompareTop3 = () => {
     const top3 = duplicateGroup.primary.slice(0, 3);
@@ -314,10 +357,20 @@ export function ListingGrid({
               </button>
             )}
 
+            {!filters?.allowsSwap && facets && facets.presetCounts.swap > 0 && (
+              <Link
+                href={swapQuickHref}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sx-canvas border border-sx-border hover:border-sx-green-border text-[11px] font-semibold text-sx-ink transition-colors"
+              >
+                <Repeat2 className="w-3 h-3 text-sx-green-text" />
+                <span>Swap Open ({facets.presetCounts.swap})</span>
+              </Link>
+            )}
+
             <button
               type="button"
               aria-expanded={showMatchmaker}
-              onClick={() => setShowMatchmaker((prev) => !prev)}
+              onClick={() => toggleMatchmaker()}
               className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition-colors cursor-pointer ${
                 showMatchmaker
                   ? "bg-sx-green border-sx-green text-white"
@@ -349,7 +402,7 @@ export function ListingGrid({
               <button
                 type="button"
                 aria-pressed={viewMode === "grid"}
-                onClick={() => setViewMode("grid")}
+                onClick={() => toggleViewMode("grid")}
                 title="Screenshot Grid View"
                 className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-bold transition-colors cursor-pointer ${
                   viewMode === "grid"
@@ -363,7 +416,7 @@ export function ListingGrid({
               <button
                 type="button"
                 aria-pressed={viewMode === "table"}
-                onClick={() => setViewMode("table")}
+                onClick={() => toggleViewMode("table")}
                 title="Compact Spec Table View"
                 className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-bold transition-colors cursor-pointer ${
                   viewMode === "table"
@@ -393,7 +446,7 @@ export function ListingGrid({
             </div>
             <button
               type="button"
-              onClick={() => setShowMatchmaker(false)}
+              onClick={() => toggleMatchmaker(false)}
               aria-label="Close matchmaker"
               className="p-1.5 rounded-md text-sx-muted hover:text-sx-ink cursor-pointer"
             >
@@ -657,9 +710,22 @@ export function ListingGrid({
                             >
                               {title}
                             </Link>
-                            <span className="block text-[11px] text-sx-muted truncate">
-                              {listing.manager_name || "Manager unlisted"}
-                              {listing.allows_swap ? " · Swap Open" : ""}
+                            <span className="inline-flex flex-wrap items-center gap-1.5 text-[11px] text-sx-muted truncate">
+                              <span>{listing.manager_name || "Manager unlisted"}</span>
+                              {listing.allows_swap && (
+                                <span
+                                  title={listing.swap_preferences || "Open to squad trade-in"}
+                                  className="text-sx-green-text font-semibold"
+                                >
+                                  &middot; Swap Open
+                                </span>
+                              )}
+                              {Number(listing.views_count || 0) >= 180 && (
+                                <span className="inline-flex items-center gap-0.5 text-sx-amber-text font-semibold">
+                                  <Flame className="w-3 h-3" />
+                                  {formatCompactNumber(Number(listing.views_count))} views
+                                </span>
+                              )}
                             </span>
                           </div>
                         </div>

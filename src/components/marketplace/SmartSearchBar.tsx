@@ -30,6 +30,7 @@ import {
 const RECENT_SEARCHES_KEY = "efm_recent_searches_v1";
 
 const POPULAR_QUERIES = [
+  { label: "Unlinked ID", href: "/browse?konami=unlinked", query: "unlinked" },
   { label: "3200+ OVR", href: "/browse?minStrength=3200", query: "3200+" },
   { label: "Under KES 3,000", href: "/browse?maxPrice=3000", query: "" },
   { label: "Gullit", href: "/browse?search=Gullit", query: "Gullit" },

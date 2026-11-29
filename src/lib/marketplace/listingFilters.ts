@@ -162,6 +162,118 @@ export interface TokenizedSearchQuery {
 }
 
 /**
+ * Real-world spelling/typo variants observed in Kenyan eFootball squad listings
+ * and Wanted Board posts (kept lowercase & normalized without apostrophes).
+ */
+const SEARCH_ALIAS_GROUPS: ReadonlyArray<ReadonlyArray<string>> = [
+  ["bergkamp", "bargkamp"],
+  ["gerrard", "gerald"],
+  ["davids", "david's"],
+  ["edgar", "edger"],
+  ["beckenbauer", "backenbauer", "beckenbaur"],
+  ["mourinho", "morinho"],
+  ["cruyff", "cryuff"],
+  ["kvaratskhelia", "kavaratskhelia", "kvara"],
+  ["basten", "baten"],
+  ["goal", "gaol"],
+  ["etoo", "eto'o", "eto"],
+  ["andriy", "andry"],
+  ["derossi", "derosi", "rossi"],
+  ["shevchenko", "sheva"],
+  ["ronaldinho", "dinho"],
+  ["schmeichel", "schmichel"],
+  ["neymar", "ney"],
+];
+
+const CANONICAL_TYPO_REPLACEMENTS: ReadonlyArray<[RegExp, string]> = [
+  [/\bbargkamp\b/gi, "bergkamp"],
+  [/\bgerald\b/gi, "gerrard"],
+  [/\bbackenbauer\b|\bbeckenbaur\b/gi, "beckenbauer"],
+  [/\bmorinho\b/gi, "mourinho"],
+  [/\bcryuff\b/gi, "cruyff"],
+  [/\bkavaratskhelia\b/gi, "kvaratskhelia"],
+  [/\bvan\s+baten\b/gi, "van basten"],
+  [/\bgaol\s+poacher\b/gi, "goal poacher"],
+  [/\bedger\s+david['’]?s\b/gi, "edgar davids"],
+  [/\bdavid['’]?s\b/gi, "davids"],
+  [/\bandry\s+shevchenko\b/gi, "shevchenko"],
+  [/\bderosi\b/gi, "de rossi"],
+];
+
+export function normalizeSearchText(input: string): string {
+  return input
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[’']/g, "'")
+    .toLowerCase();
+}
+
+function sanitizePostgrestToken(raw: string): string {
+  return raw
+    .replace(/[,()*"%\\]/g, "")
+    .replace(/'/g, "_")
+    .trim();
+}
+
+/**
+ * Expands a single search token into safe lowercase / SQL ILIKE alias variants
+ * so searching e.g. "Bergkamp", "Gerrard", "Beckenbauer", or "Kvaratskhelia"
+ * also matches real seller spellings ("Bargkamp", "Gerald", "Backenbauer").
+ */
+export function expandSearchTokenAliases(
+  rawToken: string,
+  options?: { forPostgrestIlike?: boolean }
+): string[] {
+  const norm = normalizeSearchText(rawToken).trim();
+  if (!norm) return [];
+  const compact = norm.replace(/'/g, "");
+  const out: string[] = [norm];
+
+  for (const group of SEARCH_ALIAS_GROUPS) {
+    const matched = group.some(
+      (variant) => variant === norm || variant.replace(/'/g, "") === compact
+    );
+    if (matched) {
+      for (const variant of group) {
+        out.push(variant);
+      }
+    }
+  }
+
+  const deduped: string[] = [];
+  const seen = new Set<string>();
+  for (const item of out) {
+    const formatted = options?.forPostgrestIlike
+      ? sanitizePostgrestToken(item)
+      : item;
+    if (!formatted || seen.has(formatted)) continue;
+    seen.add(formatted);
+    deduped.push(formatted);
+    if (deduped.length >= 4) break;
+  }
+  return deduped;
+}
+
+export function expandManagerFilterAliases(rawManager: string): string[] {
+  const clean = normalizeSearchText(rawManager)
+    .replace(/[,()*"%\\]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!clean) return [];
+  const tokens = clean.split(" ");
+  if (tokens.length === 1) {
+    return expandSearchTokenAliases(tokens[0], { forPostgrestIlike: true });
+  }
+  const out = new Set<string>([sanitizePostgrestToken(clean)]);
+  for (const t of tokens) {
+    for (const alias of expandSearchTokenAliases(t, { forPostgrestIlike: true })) {
+      if (alias.length >= 4) out.add(alias);
+    }
+  }
+  return Array.from(out).filter(Boolean).slice(0, 5);
+}
+
+/**
  * Strips PostgREST delimiter characters and breaks multi-word squad searches
  * (e.g. "Tevez Puskas", "Blitz Del Piero", "Messi 111") into safe tokens so
  * non-adjacent terms or punctuation differences still match accurately.
@@ -321,13 +433,12 @@ export function matchesListingFacet(
     return false;
   }
   if (filters.manager && filters.manager.trim()) {
-    const cleanMgr = filters.manager
-      .trim()
-      .replace(/[,()*"%\\]/g, " ")
-      .replace(/\s+/g, " ")
-      .trim()
-      .toLowerCase();
-    if (cleanMgr && !(entry.manager_name || "").toLowerCase().includes(cleanMgr)) {
+    const managerAliases = expandManagerFilterAliases(filters.manager);
+    const entryMgr = normalizeSearchText(entry.manager_name || "");
+    if (
+      managerAliases.length > 0 &&
+      !managerAliases.some((alias) => entryMgr.includes(alias.replace(/_/g, "'")))
+    ) {
       return false;
     }
   }
@@ -336,12 +447,18 @@ export function matchesListingFacet(
     if (minOvrPlus !== undefined) {
       if (Number(entry.overall_team_strength || 0) < minOvrPlus) return false;
     } else if (tokens.length > 0) {
-      const titleLower = (entry.title || "").toLowerCase();
-      const descLower = (entry.description || "").toLowerCase();
-      const managerLower = (entry.manager_name || "").toLowerCase();
-      const teamLower = (entry.dream_team_name || "").toLowerCase();
-      const playersLower = (entry.key_players_list || []).map((p) => String(p).toLowerCase());
+      const titleLower = normalizeSearchText(entry.title || "");
+      const descLower = normalizeSearchText(entry.description || "");
+      const managerLower = normalizeSearchText(entry.manager_name || "");
+      const teamLower = normalizeSearchText(entry.dream_team_name || "");
+      const playersLower = (entry.key_players_list || []).map((p) =>
+        normalizeSearchText(String(p))
+      );
       const ovrString = String(entry.overall_team_strength || "");
+
+      const titleCompact = titleLower.replace(/'/g, "");
+      const descCompact = descLower.replace(/'/g, "");
+      const playersCompact = playersLower.map((p) => p.replace(/'/g, ""));
 
       for (const rawToken of tokens) {
         const ovrPlusToken = rawToken.match(/^(\d{4})\+$/);
@@ -349,15 +466,22 @@ export function matchesListingFacet(
           if (Number(entry.overall_team_strength || 0) < Number(ovrPlusToken[1])) return false;
           continue;
         }
-        const t = rawToken.toLowerCase();
-        const exactOvr = /^\d{4}$/.test(t) ? ovrString === t : ovrString.includes(t);
-        const tokenMatched =
-          titleLower.includes(t) ||
-          descLower.includes(t) ||
-          managerLower.includes(t) ||
-          teamLower.includes(t) ||
-          playersLower.some((p) => p.includes(t)) ||
-          exactOvr;
+        const aliases = expandSearchTokenAliases(rawToken);
+        const tokenMatched = aliases.some((t) => {
+          const tCompact = t.replace(/'/g, "");
+          const exactOvr = /^\d{4}$/.test(t) ? ovrString === t : ovrString.includes(t);
+          return (
+            titleLower.includes(t) ||
+            titleCompact.includes(tCompact) ||
+            descLower.includes(t) ||
+            descCompact.includes(tCompact) ||
+            managerLower.includes(t) ||
+            teamLower.includes(t) ||
+            playersLower.some((p) => p.includes(t)) ||
+            playersCompact.some((p) => p.includes(tCompact)) ||
+            exactOvr
+          );
+        });
         if (!tokenMatched) return false;
       }
     }
@@ -391,6 +515,10 @@ const KNOWN_STAR_PLAYERS = [
   "Drogba",
   "Totti",
   "Bergkamp",
+  "Gerrard",
+  "Davids",
+  "Van Basten",
+  "Kvaratskhelia",
   "Scholes",
   "Cantona",
   "Shevchenko",
@@ -400,7 +528,11 @@ const KNOWN_STAR_PLAYERS = [
 ];
 
 function cleanPlayerChipLabel(raw: string): string | null {
-  let cleaned = raw
+  let canonical = raw;
+  for (const [pattern, replacement] of CANONICAL_TYPO_REPLACEMENTS) {
+    canonical = canonical.replace(pattern, replacement);
+  }
+  let cleaned = canonical
     .replace(/\b(?:double\s+booster|big\s+time|blitz\s+curler|momentum\s+dribbling|goal\s+poacher|classic\s+no\.?\s*10)\b/gi, "")
     .replace(/\b1\d{2}(?:[\\/]\d{2,3})?\b/g, "")
     .replace(/[().,:;]+/g, " ")
@@ -408,8 +540,7 @@ function cleanPlayerChipLabel(raw: string): string | null {
     .trim();
   if (!cleaned || cleaned.length < 3 || cleaned.length > 24) return null;
   if (/^\d+$/.test(cleaned)) return null;
-  // Title-case all-caps short labels cleanly
-  if (cleaned === cleaned.toUpperCase() && cleaned.length > 3) {
+  if (cleaned === cleaned.toUpperCase() || cleaned === cleaned.toLowerCase()) {
     cleaned = cleaned
       .split(" ")
       .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
@@ -436,8 +567,11 @@ function normalizeManagerCluster(raw: string): { label: string; value: string } 
   if (lower.includes("lampard")) {
     return { label: "Lampard", value: "Lampard" };
   }
-  if (lower.includes("beckenbauer") || lower.includes("backenbauer")) {
+  if (lower.includes("beckenbauer") || lower.includes("backenbauer") || lower.includes("beckenbaur")) {
     return { label: "Beckenbauer", value: "Beckenbauer" };
+  }
+  if (lower.includes("cruyff") || lower.includes("cryuff")) {
+    return { label: "Cruyff", value: "Cruyff" };
   }
   if (lower.includes("martinez")) {
     return { label: "R. Martinez", value: "Martinez" };
@@ -507,17 +641,22 @@ export function computeBrowseFacets(entries: BrowseFacetEntry[]): BrowseFacetsSu
       }
     }
 
-    const haystack = [
+    let haystack = [
       entry.title || "",
       entry.description || "",
       ...(entry.key_players_list || []),
     ].join(" ");
-    const haystackLower = haystack.toLowerCase();
+    for (const [pattern, replacement] of CANONICAL_TYPO_REPLACEMENTS) {
+      haystack = haystack.replace(pattern, replacement);
+    }
+    const haystackLower = normalizeSearchText(haystack);
+    const haystackCompact = haystackLower.replace(/'/g, "");
     const countedInEntry = new Set<string>();
 
     for (const star of KNOWN_STAR_PLAYERS) {
       const needle = star.toLowerCase();
-      if (haystackLower.includes(needle)) {
+      const needleCompact = needle.replace(/'/g, "");
+      if (haystackLower.includes(needle) || haystackCompact.includes(needleCompact)) {
         countedInEntry.add(needle);
         const prev = playerCounts.get(needle);
         playerCounts.set(needle, {
@@ -670,4 +809,40 @@ export function buildPreFilledWantedHref(filters?: {
     params.set("search", filters.search);
   }
   return `/wanted?${params.toString()}`;
+}
+
+export function countMatchingListingsForWanted(
+  listings: Listing[],
+  wanted: {
+    preferred_platform?: string;
+    min_overall_rating?: number;
+    budget_kes?: number;
+  }
+): { count: number; browseHref: string } {
+  const filters: ClientFacetFilterState = {};
+  if (wanted.preferred_platform && VALID_PLATFORMS.has(wanted.preferred_platform as Platform)) {
+    filters.platform = wanted.preferred_platform;
+  }
+  if (wanted.min_overall_rating && wanted.min_overall_rating > 0) {
+    filters.minStrength = wanted.min_overall_rating;
+  }
+  if (wanted.budget_kes && wanted.budget_kes > 0) {
+    filters.maxPrice = wanted.budget_kes;
+  }
+
+  let count = 0;
+  for (const item of listings) {
+    if (matchesListingFacet(item, filters)) count += 1;
+  }
+
+  const params = new URLSearchParams();
+  if (filters.platform) params.set("platform", filters.platform);
+  if (filters.minStrength) params.set("minStrength", String(filters.minStrength));
+  if (filters.maxPrice) params.set("maxPrice", String(filters.maxPrice));
+  const qs = params.toString();
+
+  return {
+    count,
+    browseHref: qs ? `/browse?${qs}` : "/browse",
+  };
 }

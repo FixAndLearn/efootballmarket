@@ -24,6 +24,7 @@ import {
   ChevronRight,
   Coins,
   ExternalLink,
+  Eye,
   Lock,
   Repeat2,
   ShieldCheck,
@@ -280,6 +281,12 @@ export function QuickInspectDrawer({
                   <span>Swap Open</span>
                 </span>
               )}
+              {Number(listing.views_count || 0) > 0 && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-sx-subtle border border-sx-border text-xs font-mono font-semibold text-sx-muted">
+                  <Eye className="w-3.5 h-3.5 text-sx-green-text" />
+                  <span>{Number(listing.views_count).toLocaleString("en-KE")} views</span>
+                </span>
+              )}
             </div>
           </div>
 
@@ -371,6 +378,28 @@ export function QuickInspectDrawer({
                   </Link>
                 ))}
               </div>
+            </div>
+          )}
+
+          {/* Swap Compatibility Details */}
+          {listing.allows_swap && (
+            <div className="p-3.5 rounded-xl bg-sx-green-tint/70 border border-sx-green-border space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-mono uppercase tracking-wider text-sx-green-text font-bold inline-flex items-center gap-1.5">
+                  <Repeat2 className="w-3.5 h-3.5" />
+                  <span>Swap Preferences</span>
+                </span>
+                <Link
+                  href={`/listings/${listing.id}`}
+                  className="text-[11px] font-bold text-sx-green-text hover:underline"
+                >
+                  Pitch Trade-In &rarr;
+                </Link>
+              </div>
+              <p className="text-xs text-sx-ink leading-relaxed">
+                {listing.swap_preferences?.trim() ||
+                  "Seller accepts clean Konami ID squad trade-ins or swap + M-Pesa top-up via the listing offer panel."}
+              </p>
             </div>
           )}
 
