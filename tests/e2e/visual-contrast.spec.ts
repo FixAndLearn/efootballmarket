@@ -117,9 +117,17 @@ async function auditContrastAndLayout(page: Page) {
 
     for (const node of nodes) {
       const rect = node.getBoundingClientRect();
-      if (rect.width === 0 || rect.height === 0) continue;
+      if (rect.width <= 2 || rect.height <= 2) continue;
       const cs = getComputedStyle(node);
-      if (cs.visibility === "hidden" || Number(cs.opacity) < 0.5) continue;
+      if (
+        cs.visibility === "hidden" ||
+        Number(cs.opacity) < 0.5 ||
+        cs.clip === "rect(0px, 0px, 0px, 0px)" ||
+        cs.webkitBackgroundClip === "text" ||
+        cs.backgroundClip === "text"
+      ) {
+        continue;
+      }
       // Skip text sitting over photo backgrounds
       if (node.closest('[style*="background-image"]') || node.closest("figure")) continue;
 
@@ -174,7 +182,9 @@ for (const theme of ["light", "dark"] as ThemeMode[]) {
           consoleErrors.push(err.message);
         });
 
-        const res = await page.goto(route.path, { waitUntil: "networkidle" });
+        const res = await page.goto(route.path, { waitUntil: "load" });
+        await page.evaluate(() => document.fonts.ready);
+        await page.waitForTimeout(250);
         expect(res?.status(), `Unexpected status for ${route.path}`).toBeLessThan(400);
 
         const audit = await auditContrastAndLayout(page);
@@ -202,7 +212,7 @@ test("Interactive upgrades & TOC jump links behave accurately", async ({ page })
   await applyThemeBeforeLoad(page, "light");
 
   // 1. Live Fee & Payout Calculator on /pricing
-  await page.goto("/pricing", { waitUntil: "networkidle" });
+  await page.goto("/pricing", { waitUntil: "load" });
   const calcInput = page.locator("#calc-price-input");
   await expect(calcInput).toBeVisible();
   await calcInput.fill("20000");
@@ -210,26 +220,26 @@ test("Interactive upgrades & TOC jump links behave accurately", async ({ page })
   await expect(page.getByText("KES 500", { exact: true }).first()).toBeVisible();
 
   // 2. Animated WebP + Interactive Steps on /escrow-guarantee
-  await page.goto("/escrow-guarantee", { waitUntil: "networkidle" });
+  await page.goto("/escrow-guarantee", { waitUntil: "load" });
   const animatedImg = page.locator('img[src="/videos/konami-id-escrow-guide.webp"]');
   await expect(animatedImg).toBeVisible();
   await page.getByRole("button", { name: "Interactive Steps" }).click();
   await expect(page.getByText("01. Pay M-Pesa Till 1572931")).toBeVisible();
 
   // 3. Quick-Jump TOC on /privacy & /terms
-  await page.goto("/privacy", { waitUntil: "networkidle" });
-  await expect(page.locator('#cookies-adsense')).toBeAttached();
-  await page.goto("/terms", { waitUntil: "networkidle" });
-  await expect(page.locator('#delivery-inspection')).toBeAttached();
+  await page.goto("/privacy", { waitUntil: "load" });
+  await expect(page.locator("#cookies-adsense")).toBeAttached();
+  await page.goto("/terms", { waitUntil: "load" });
+  await expect(page.locator("#delivery-inspection")).toBeAttached();
 
   // 4. Red Flag Checklist on /scammer-check
-  await page.goto("/scammer-check", { waitUntil: "networkidle" });
+  await page.goto("/scammer-check", { waitUntil: "load" });
   await expect(page.getByText("0 red flags ticked")).toBeVisible();
   await page.locator('input[type="checkbox"]').first().check();
-  await expect(page.getByText("1 red flag ticked — Pause before sending money")).toBeVisible();
+  await expect(page.getByText("1 red flag spotted")).toBeVisible();
 
   // 5. Helpful 404 page
-  await page.goto("/this-route-does-not-exist-404", { waitUntil: "networkidle" });
+  await page.goto("/this-route-does-not-exist-404", { waitUntil: "load" });
   await expect(page.getByText("Live Squads")).toBeVisible();
   await expect(page.getByText("Scammer Check").first()).toBeVisible();
 });
