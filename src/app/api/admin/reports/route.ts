@@ -2,6 +2,7 @@ import { isUserAdmin } from "@/lib/security/adminAuth";
 import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
+import { revalidatePublicHomepageCache } from "@/lib/cache/publicHomepageCache";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 
@@ -188,6 +189,7 @@ export async function PATCH(req: NextRequest) {
         return NextResponse.json({ error: "The listing could not be taken down; the report remains open." }, { status: 500 });
       }
       revalidatePath("/sitemap.xml");
+      revalidatePublicHomepageCache();
     }
 
     if (action === "suspend_seller" && report.target_type === "listing") {
@@ -222,6 +224,7 @@ export async function PATCH(req: NextRequest) {
       }
       reportResolvedAtomically = true;
       revalidatePath("/sitemap.xml");
+      revalidatePublicHomepageCache();
 
       await primaryClient.from("notifications").insert({
         recipient_id: listing.seller_id,

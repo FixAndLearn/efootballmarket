@@ -4,6 +4,7 @@ import { ListingService } from "@/services/listingService";
 import { dispatchAdminWhatsAppAlert } from "@/lib/notifications/adminAlert";
 import { isUserAdmin } from "@/lib/security/adminAuth";
 import { redactAccidentalPii, sanitizePublicUsername } from "@/lib/security/publicSanitizer";
+import { revalidatePublicHomepageCache } from "@/lib/cache/publicHomepageCache";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 
@@ -366,6 +367,10 @@ export async function POST(req: NextRequest) {
       username: fallbackUsername,
       sellerPhone: phoneNumber,
     }).catch(() => {});
+
+    if (listing.status === "published") {
+      revalidatePublicHomepageCache();
+    }
 
     return NextResponse.json({ success: true, listing, reviewNotificationCreated }, { status: 201 });
   } catch (error: any) {

@@ -16,6 +16,7 @@ import {
   sanitizeTransactionId,
 } from "@/lib/security/guards";
 import { PaymentService } from "@/services/paymentService";
+import { revalidatePublicHomepageCache } from "@/lib/cache/publicHomepageCache";
 import { NextRequest, NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
@@ -259,6 +260,7 @@ export async function GET(req: NextRequest) {
         };
         const paymentService = new PaymentService(primaryClient);
         await paymentService.markPaymentSuccessful(payment.id, settlement, liveStatus);
+        revalidatePublicHomepageCache();
 
         return NextResponse.json(
           {
@@ -495,6 +497,7 @@ export async function POST(req: NextRequest) {
           settlement,
           liveStatus
         );
+        revalidatePublicHomepageCache();
 
         return NextResponse.json(
           {

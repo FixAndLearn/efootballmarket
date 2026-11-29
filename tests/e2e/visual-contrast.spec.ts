@@ -224,6 +224,26 @@ for (const theme of ["light", "dark"] as ThemeMode[]) {
 test("Interactive upgrades & TOC jump links behave accurately", async ({ page }) => {
   await applyThemeBeforeLoad(page, "light");
 
+  // 0. Page 1 (/): Interactive Smart Query Parser + Escrow Breakdown Simulator
+  await page.goto("/", { waitUntil: "load" });
+  const heroSearch = page.getByRole("combobox", { name: "Search squads by player, OVR, or coach" });
+  await expect(heroSearch).toBeVisible();
+  await heroSearch.fill("gullit ios under 3k 3200+ swap");
+  await expect(page.getByText("Apply Smart Filters in Browse")).toBeVisible();
+  await expect(page.getByText("<= KES 3,000")).toBeVisible();
+  await expect(page.getByText("3200+ OVR", { exact: true }).first()).toBeVisible();
+  await heroSearch.press("Escape");
+
+  const step3Btn = page.getByRole("button", { name: /STEP 03/i });
+  await step3Btn.scrollIntoViewIfNeeded();
+  await step3Btn.click();
+  await expect(page.getByText("24-Hour Inspection Window")).toBeVisible();
+
+  const homeEscrowSim = page.locator("#home-escrow-sim-input");
+  await homeEscrowSim.fill("20000");
+  await expect(page.getByText("KES 15,600", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("KES 500", { exact: true }).first()).toBeVisible();
+
   // 1. Live Fee & Payout Calculator on /pricing
   await page.goto("/pricing", { waitUntil: "load" });
   const calcInput = page.locator("#calc-price-input");

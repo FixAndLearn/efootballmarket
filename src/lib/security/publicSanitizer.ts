@@ -129,10 +129,17 @@ export function sanitizePublicSellerProfile(
 /**
  * Sanitizes a listing (and nested seller profile) for safe public display,
  * RSC serialization, search-engine snippets, and JSON-LD.
+ * Internal moderation notes and foreign reservation order IDs are stripped.
  */
 export function sanitizeListingForPublic(listing: Listing): Listing {
+  const {
+    verification_notes: _omittedVerificationNotes,
+    reserved_order_id: _omittedReservedOrderId,
+    ...publicFields
+  } = listing;
+
   return {
-    ...listing,
+    ...publicFields,
     title: redactAccidentalPii(listing.title),
     description: redactAccidentalPii(listing.description),
     dream_team_name: listing.dream_team_name

@@ -2,6 +2,7 @@ import { isUserAdmin } from "@/lib/security/adminAuth";
 import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { ListingService } from "@/services/listingService";
+import { revalidatePublicHomepageCache } from "@/lib/cache/publicHomepageCache";
 import { NextRequest, NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
@@ -135,6 +136,7 @@ export async function PATCH(
     if (listingData.status !== undefined) {
       revalidatePath("/sitemap.xml");
     }
+    revalidatePublicHomepageCache();
 
     return NextResponse.json({
       success: true,
@@ -182,6 +184,7 @@ export async function DELETE(
 
     // deleteListing sets deleted_at; the sitemap filters those out.
     revalidatePath("/sitemap.xml");
+    revalidatePublicHomepageCache();
 
     return NextResponse.json({
       success: true,

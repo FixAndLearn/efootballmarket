@@ -1,6 +1,7 @@
 import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { EscrowService, SecureEscrowReleaseUnavailableError } from "@/services/escrowService";
+import { revalidatePublicHomepageCache } from "@/lib/cache/publicHomepageCache";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 
@@ -37,6 +38,7 @@ export async function POST(req: NextRequest) {
 
     const escrowService = new EscrowService(createAdminClient());
     await escrowService.confirmAndRelease(parsed.data.orderId, user.id);
+    revalidatePublicHomepageCache();
 
     return NextResponse.json({ success: true, message: "Seller proceeds were credited to the available platform balance." });
   } catch (error: any) {

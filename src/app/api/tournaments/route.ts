@@ -6,6 +6,7 @@ import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { normalizePhoneNumber } from "@/lib/utils/phone";
 import { TournamentService } from "@/services/tournamentService";
+import { revalidatePublicHomepageCache } from "@/lib/cache/publicHomepageCache";
 import { NextRequest, NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
@@ -179,6 +180,8 @@ export async function POST(req: NextRequest) {
         details: `Tournament hosted: ${createdTournament.title} (${createdTournament.max_players} players, Prize KES ${createdTournament.prize_pool_kes})`,
       }).catch((e) => console.warn("WhatsApp alert error:", e));
 
+      revalidatePublicHomepageCache();
+
       return NextResponse.json({ success: true, tournament: createdTournament });
     }
 
@@ -223,6 +226,8 @@ export async function POST(req: NextRequest) {
       amount: tourney?.entry_fee_kes || 0,
       details: `Gamer Tag: ${gamer_tag} | Friend ID: ${friend_id} | Payment: ${result.participant?.payment_method || "till"}`,
     }).catch((e) => console.warn("WhatsApp alert error:", e));
+
+    revalidatePublicHomepageCache();
 
     return NextResponse.json({
       success: true,

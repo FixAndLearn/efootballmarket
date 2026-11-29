@@ -3,6 +3,7 @@ import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { NextRequest, NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
+import { revalidatePublicHomepageCache } from "@/lib/cache/publicHomepageCache";
 import { sendSellerListingReviewEmail } from "@/lib/notifications/emailAlert";
 import { z } from "zod";
 
@@ -135,7 +136,7 @@ export async function PATCH(req: NextRequest) {
       }
 
       revalidatePath("/browse");
-      revalidatePath("/");
+      revalidatePublicHomepageCache();
       revalidatePath(`/listings/${listingId}`);
       revalidatePath("/sitemap.xml");
 
@@ -256,7 +257,7 @@ export async function PATCH(req: NextRequest) {
       });
       if (updateError) return updateError;
       revalidatePath("/browse");
-      revalidatePath("/");
+      revalidatePublicHomepageCache();
       revalidatePath(`/listings/${listingId}`);
       revalidatePath("/sitemap.xml");
 
@@ -289,7 +290,7 @@ export async function PATCH(req: NextRequest) {
       });
       if (updateError) return updateError;
       revalidatePath("/browse");
-      revalidatePath("/");
+      revalidatePublicHomepageCache();
       revalidatePath(`/listings/${listingId}`);
       revalidatePath("/sitemap.xml");
 
@@ -314,7 +315,7 @@ export async function PATCH(req: NextRequest) {
       });
       if (updateError) return updateError;
       revalidatePath("/browse");
-      revalidatePath("/");
+      revalidatePublicHomepageCache();
       revalidatePath(`/listings/${listingId}`);
       revalidatePath("/sitemap.xml");
 

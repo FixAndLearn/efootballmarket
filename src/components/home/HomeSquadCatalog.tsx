@@ -5,47 +5,190 @@ import Link from "next/link";
 import { Listing } from "@/types/database";
 import { ListingCard } from "@/components/marketplace/ListingCard";
 import { useFavoriteStatuses } from "@/hooks/useFavoriteStatuses";
+import {
+  computeHomeMarketTiers,
+  MarketTierTabId,
+} from "@/lib/home/homepageInsights";
 import { Button } from "@/components/ui/Button";
-import { ArrowRight } from "lucide-react";
+import { ArrowDownUp, ArrowRight, ChevronDown } from "lucide-react";
 
-type HomeTabId = "all" | "meta" | "android" | "ios" | "budget" | "swap";
+type HomeTabId =
+  | "all"
+  | "budget1500"
+  | "budget"
+  | "meta3200"
+  | "meta"
+  | "trusted"
+  | "epics"
+  | "android"
+  | "ios"
+  | "swap";
+
+type HomeSortId = "newest" | "price_asc" | "ovr_desc" | "epics_desc" | "coins_desc";
 
 interface HomeSquadCatalogProps {
   listings: Listing[];
   totalSquads: number;
 }
 
-export function HomeSquadCatalog({ listings, totalSquads }: HomeSquadCatalogProps) {
+const SORT_LABELS: Record<HomeSortId, string> = {
+  newest: "Newest",
+  price_asc: "Lowest KES",
+  ovr_desc: "Highest OVR",
+  epics_desc: "Most Epics",
+  coins_desc: "Most Coins",
+};
+
+function mapTierToTab(tierId: MarketTierTabId): HomeTabId {
+  if (tierId === "budget") return "budget1500";
+  if (tierId === "meta") return "meta3200";
+  if (tierId === "trusted") return "trusted";
+  if (tierId === "epics") return "epics";
+  return "swap";
+}
+
+export function HomeSquadCatalog({
+  listings,
+  totalSquads,
+}: HomeSquadCatalogProps) {
   const [activeTab, setActiveTab] = useState<HomeTabId>("all");
+  const [sortBy, setSortBy] = useState<HomeSortId>("newest");
+  const [visibleLimit, setVisibleLimit] = useState(8);
+
   const { statuses: favoriteStatuses, loading: favoriteStatusesLoading } =
     useFavoriteStatuses(listings);
 
+  const marketTiers = useMemo(
+    () => computeHomeMarketTiers(listings),
+    [listings]
+  );
+
   const tabs: { id: HomeTabId; label: string; browseHref: string }[] = [
     { id: "all", label: "Latest Squads", browseHref: "/browse" },
-    { id: "meta", label: "3150+ OVR", browseHref: "/browse?minStrength=3150" },
+    { id: "budget1500", label: "Under KES 1.5K", browseHref: "/browse?maxPrice=1500" },
+    { id: "budget", label: "Under KES 3.5K", browseHref: "/browse?maxPrice=3500" },
+    { id: "meta3200", label: "3200+ OVR", browseHref: "/browse?minStrength=3200" },
     { id: "android", label: "Android", browseHref: "/browse?platform=android" },
     { id: "ios", label: "iOS", browseHref: "/browse?platform=ios" },
-    { id: "budget", label: "Under KES 3.5K", browseHref: "/browse?maxPrice=3500" },
     { id: "swap", label: "Swap Open", browseHref: "/browse?swap=1" },
   ];
 
-  const filtered = useMemo(() => {
+  const getEpicsCount = (l: Listing) =>
+    Number(l.epic_players_count || 0) + Number(l.big_time_players_count || 0);
+
+  const filteredAll = useMemo(() => {
     const subset = listings.filter((l) => {
-      if (activeTab === "meta") return (l.overall_team_strength || 0) >= 3150;
+      const price = Number(l.price || 0);
+      const ovr = Number(l.overall_team_strength || 0);
+      if (activeTab === "budget1500") return price > 0 && price <= 1500;
+      if (activeTab === "budget") return price > 0 && price <= 3500;
+      if (activeTab === "meta3200") return ovr >= 3200;
+      if (activeTab === "meta") return ovr >= 3150;
+      if (activeTab === "trusted") {
+        return (
+          Number(l.seller?.completed_sales_count || 0) >= 1 ||
+          Boolean(l.seller?.is_verified_seller)
+        );
+      }
+      if (activeTab === "epics") return getEpicsCount(l) >= 15;
       if (activeTab === "android") return l.platform === "android";
       if (activeTab === "ios") return l.platform === "ios";
-      if (activeTab === "budget") return Number(l.price || 0) > 0 && Number(l.price) <= 3500;
       if (activeTab === "swap") return Boolean(l.allows_swap);
       return true;
     });
-    return subset.slice(0, 8);
-  }, [listings, activeTab]);
 
-  const activeTabMeta = tabs.find((t) => t.id === activeTab) || tabs[0];
+    const sorted = [...subset];
+    if (sortBy === "price_asc") {
+      sorted.sort((a, b) => Number(a.price || 0) - Number(b.price || 0));
+    } else if (sortBy === "ovr_desc") {
+      sorted.sort(
+        (a, b) =>
+          Number(b.overall_team_strength || 0) -
+          Number(a.overall_team_strength || 0)
+      );
+    } else if (sortBy === "epics_desc") {
+      sorted.sort((a, b) => getEpicsCount(b) - getEpicsCount(a));
+    } else if (sortBy === "coins_desc") {
+      sorted.sort(
+        (a, b) => Number(b.coin_balance || 0) - Number(a.coin_balance || 0)
+      );
+    }
+
+    return sorted;
+  }, [listings, activeTab, sortBy]);
+
+  const filtered = useMemo(
+    () => filteredAll.slice(0, visibleLimit),
+    [filteredAll, visibleLimit]
+  );
+
+  const activeTabMeta =
+    tabs.find((t) => t.id === activeTab) ||
+    (activeTab === "trusted"
+      ? { id: "trusted", label: "Proven Sellers", browseHref: "/browse?sortBy=strength_desc" }
+      : activeTab === "epics"
+        ? { id: "epics", label: "15+ Epic Squads", browseHref: "/browse?minEpics=15" }
+        : tabs[0]);
+
+  const handleSelectTab = (nextTab: HomeTabId) => {
+    setActiveTab(nextTab);
+    setVisibleLimit(8);
+  };
 
   return (
-    <div className="space-y-5 min-w-0 max-w-full">
-      {tabs.length > 1 && (
+    <div className="space-y-4 sm:space-y-5 min-w-0 max-w-full">
+      {/* Live Market Tiers (StockX Telemetry — 100% computed from real DB rows) */}
+      {marketTiers.length > 0 && (
+        <div
+          role="group"
+          aria-label="Live market price tiers"
+          className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3"
+        >
+          {marketTiers.map((tier) => {
+            const targetTab = mapTierToTab(tier.id);
+            const isSelected = activeTab === targetTab;
+            return (
+              <button
+                key={tier.id}
+                type="button"
+                aria-pressed={isSelected}
+                onClick={() =>
+                  handleSelectTab(isSelected ? "all" : targetTab)
+                }
+                className={`text-left p-3 sm:p-3.5 rounded-xl border transition-colors cursor-pointer ${
+                  isSelected
+                    ? "bg-sx-green-tint border-sx-green-border"
+                    : "bg-sx-subtle hover:bg-sx-stone border-sx-border hover:border-sx-border-strong"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-sx-muted truncate">
+                    {tier.title}
+                  </span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold shrink-0 ${
+                      isSelected
+                        ? "bg-sx-green text-white"
+                        : "bg-sx-canvas border border-sx-border text-sx-ink"
+                    }`}
+                  >
+                    {tier.count}
+                  </span>
+                </div>
+                <div className="text-sm sm:text-base font-extrabold font-mono text-sx-ink mt-1">
+                  {tier.headlineStat}
+                </div>
+                <div className="text-[11px] text-sx-muted mt-0.5 truncate">
+                  {tier.sublabel}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Filter Pills + Zero-Latency Client Sort */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
         <div
           role="group"
           aria-label="Filter available squads"
@@ -58,7 +201,7 @@ export function HomeSquadCatalog({ listings, totalSquads }: HomeSquadCatalogProp
                 key={tab.id}
                 type="button"
                 aria-pressed={isSelected}
-                onClick={() => setActiveTab(tab.id)}
+                onClick={() => handleSelectTab(tab.id)}
                 className={`min-h-10 px-3.5 py-2 rounded-full border text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
                   isSelected
                     ? "bg-sx-green border-sx-green text-white"
@@ -70,10 +213,42 @@ export function HomeSquadCatalog({ listings, totalSquads }: HomeSquadCatalogProp
             );
           })}
         </div>
-      )}
+
+        <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
+          <span className="text-[11.5px] text-sx-muted font-medium tabular-nums">
+            Showing {filtered.length} of {filteredAll.length}
+          </span>
+          <label className="relative inline-flex items-center">
+            <span className="sr-only">Sort squads</span>
+            <ArrowDownUp
+              className="w-3.5 h-3.5 text-sx-muted absolute left-3 pointer-events-none"
+              aria-hidden="true"
+            />
+            <select
+              aria-label="Sort squads"
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as HomeSortId)}
+              className="h-9 pl-8 pr-7 rounded-lg bg-sx-subtle border border-sx-border hover:border-sx-border-strong text-xs font-semibold text-sx-ink focus:outline-none focus:border-sx-green cursor-pointer appearance-none"
+            >
+              {(Object.keys(SORT_LABELS) as HomeSortId[]).map((id) => (
+                <option key={id} value={id}>
+                  Sort: {SORT_LABELS[id]}
+                </option>
+              ))}
+            </select>
+            <ChevronDown
+              className="w-3.5 h-3.5 text-sx-muted absolute right-2 pointer-events-none"
+              aria-hidden="true"
+            />
+          </label>
+        </div>
+      </div>
 
       <p role="status" aria-live="polite" className="sr-only">
-        Showing {filtered.length} squad{filtered.length === 1 ? "" : "s"} for {activeTabMeta?.label || "the selected filter"}.
+        Showing {filtered.length} of {filteredAll.length} squad
+        {filteredAll.length === 1 ? "" : "s"} for{" "}
+        {activeTabMeta?.label || "the selected filter"}, sorted by{" "}
+        {SORT_LABELS[sortBy]}.
       </p>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
@@ -90,23 +265,36 @@ export function HomeSquadCatalog({ listings, totalSquads }: HomeSquadCatalogProp
         ))}
       </div>
 
-      {filtered.length > 0 && (totalSquads > filtered.length || activeTab !== "all") && (
-        <div className="pt-2 flex justify-center">
-          <Link href={activeTabMeta?.browseHref || "/browse"}>
-            <Button variant="outline" size="md">
-              <span>
-                {activeTab === "all"
-                  ? `View All ${totalSquads} Squad Listings`
-                  : `Browse All ${activeTabMeta.label} Squads`}
-              </span>
-              <ArrowRight className="w-4 h-4" />
-            </Button>
-          </Link>
-        </div>
-      )}
+      {filtered.length > 0 &&
+        (filteredAll.length > filtered.length ||
+          totalSquads > filtered.length ||
+          activeTab !== "all") && (
+          <div className="pt-2 flex flex-wrap items-center justify-center gap-2.5">
+            {filteredAll.length > filtered.length && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="md"
+                onClick={() => setVisibleLimit((prev) => prev + 8)}
+              >
+                <span>
+                  Show {Math.min(8, filteredAll.length - filtered.length)} More Here
+                </span>
+              </Button>
+            )}
+            <Link href={activeTabMeta?.browseHref || "/browse"}>
+              <Button variant="outline" size="md">
+                <span>
+                  {activeTab === "all"
+                    ? `View All ${totalSquads} Squad Listings`
+                    : `Browse All ${activeTabMeta.label} Squads`}
+                </span>
+                <ArrowRight className="w-4 h-4" />
+              </Button>
+            </Link>
+          </div>
+        )}
 
-      {/* The home page filters only the newest slice. Do not imply older
-          matching listings do not exist when this local subset is empty. */}
       {filtered.length === 0 && (
         <div className="rounded-2xl border border-sx-border bg-sx-subtle p-5 sm:p-6 text-center space-y-3">
           <p className="text-sm font-bold text-sx-ink font-display">
@@ -126,7 +314,7 @@ export function HomeSquadCatalog({ listings, totalSquads }: HomeSquadCatalogProp
               variant="outline"
               size="sm"
               className="w-full sm:w-auto"
-              onClick={() => setActiveTab("all")}
+              onClick={() => handleSelectTab("all")}
             >
               Show Latest Squads
             </Button>

@@ -5,26 +5,31 @@ import {
   WhatsAppIcon,
   WhatsAppChannelBanner,
 } from "@/components/support/WhatsAppSupport";
-import Image from "next/image";
-import { createServerSupabaseClient } from "@/lib/supabase/server";
-import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
-import { ListingService } from "@/services/listingService";
-import { TournamentService } from "@/services/tournamentService";
-import { NewsService } from "@/services/newsService";
+import {
+  getCachedCommunitySnapshot,
+  getCachedHomeListings,
+  getCachedPlatformMetrics,
+  getCachedPublishedGuides,
+  getCachedRecentActivity,
+  PlatformMetricsSnapshot,
+} from "@/lib/cache/publicHomepageCache";
+import {
+  formatRelativePulseTime,
+  PublicActivityEvent,
+  selectSpotlightSquads,
+} from "@/lib/home/homepageInsights";
 import { Listing, NewsArticle, Tournament, WantedRequest } from "@/types/database";
+import { HeroSpotlightDeck } from "@/components/home/HeroSpotlightDeck";
 import { HomeSquadCatalog } from "@/components/home/HomeSquadCatalog";
+import { EscrowInteractivePreview } from "@/components/home/EscrowInteractivePreview";
+import { LiveActivityPulse } from "@/components/home/LiveActivityPulse";
 import { SmartSearchBar } from "@/components/marketplace/SmartSearchBar";
 import { RecentlyViewedRow } from "@/components/marketplace/RecentlyViewedRow";
 import { QuietAlertOptIn } from "@/components/common/QuietAlertOptIn";
 import { getCategoryLabel } from "@/lib/data/editorialGuides";
 import { Button } from "@/components/ui/Button";
 import { DetailTabLink } from "@/components/ui/DetailTabLink";
-import {
-  formatCurrency,
-  formatSmartListingTitle,
-  getPlatformLabel,
-  getShortPlatformLabel,
-} from "@/lib/utils";
+import { formatCurrency, getPlatformLabel } from "@/lib/utils";
 import {
   ArrowLeftRight,
   ArrowRight,
@@ -39,7 +44,7 @@ import {
   Trophy,
 } from "lucide-react";
 
-export const revalidate = 0;
+export const revalidate = 30;
 
 export const metadata: Metadata = {
   alternates: {
@@ -49,40 +54,17 @@ export const metadata: Metadata = {
 
 /**
  * Streamed async RSC: Live Tournaments & Buyer Squad Requests.
- * Isolated inside <Suspense> so slower secondary queries never delay the
- * above-the-fold Hero or Available Squads LCP!
+ * Backed by stateless `unstable_cache` reads so anonymous visitors never pay a
+ * cookie-bound cold SSR penalty.
  */
 async function CommunityActivitySection() {
-  const supabase = await createServerSupabaseClient();
-  const adminOrUser = hasServiceRoleKey() ? createAdminClient() : supabase;
-
   let tournaments: Tournament[] = [];
   let wantedRequests: WantedRequest[] = [];
 
   try {
-    const sbUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
-    const isRealDb = sbUrl && !sbUrl.includes("placeholder-project");
-
-    if (isRealDb) {
-      const [tourneysResult, wantedResult] = await Promise.all([
-        TournamentService.getAllTournaments().catch(() => []),
-        Promise.resolve(
-          adminOrUser
-            .from("wanted_requests")
-            .select("id, title, description, min_overall_rating, target_playstyle, preferred_platform, budget_kes, key_players_wanted, status, created_at")
-            .eq("status", "active")
-            .order("created_at", { ascending: false })
-            .limit(3)
-        )
-          .then((r) => (r.data as WantedRequest[]) || [])
-          .catch(() => [] as WantedRequest[]),
-      ]);
-
-      tournaments = (tourneysResult || [])
-        .filter((t) => t.status !== "completed")
-        .slice(0, 3);
-      wantedRequests = wantedResult || [];
-    }
+    const snapshot = await getCachedCommunitySnapshot();
+    tournaments = snapshot.tournaments || [];
+    wantedRequests = snapshot.wantedRequests || [];
   } catch {
     // graceful fallback
   }
@@ -239,13 +221,9 @@ async function CommunityActivitySection() {
  * Streamed async RSC: Editorial Guides & Platform Updates.
  */
 async function GuidesSection() {
-  const supabase = await createServerSupabaseClient();
-  const newsService = new NewsService(supabase);
-
   let articles: NewsArticle[] = [];
   try {
-    const result = await newsService.getPublishedArticles();
-    articles = (result || []).slice(0, 3);
+    articles = await getCachedPublishedGuides();
   } catch {
     articles = [];
   }
@@ -319,26 +297,18 @@ async function GuidesSection() {
 }
 
 export default async function HomePage() {
-  const supabase = await createServerSupabaseClient();
-  const listingService = new ListingService(supabase);
-  const metricsClient = hasServiceRoleKey() ? createAdminClient() : supabase;
-
   let listings: Listing[] = [];
   let totalSquads = 0;
   let listingsLoadError = false;
+  let platformMetrics: PlatformMetricsSnapshot | null = null;
+  let recentActivity: PublicActivityEvent[] = [];
 
-  // Real platform metrics — no hardcoded numbers. If the RPC is unavailable we
-  // render nothing rather than invent a statistic.
-  let platformMetrics: {
-    published_listings: number;
-    completed_trades: number;
-    registered_traders: number;
-    active_tournaments: number;
-  } | null = null;
+  const nowMs = Date.now();
 
-  const [listingsOutcome, metricsOutcome] = await Promise.allSettled([
-    listingService.getListings({ limit: 36, sortBy: "newest" }),
-    metricsClient.rpc("get_public_platform_metrics"),
+  const [listingsOutcome, metricsOutcome, activityOutcome] = await Promise.allSettled([
+    getCachedHomeListings(),
+    getCachedPlatformMetrics(),
+    getCachedRecentActivity(),
   ]);
 
   if (listingsOutcome.status === "fulfilled") {
@@ -350,33 +320,19 @@ export default async function HomePage() {
   }
 
   if (metricsOutcome.status === "fulfilled") {
-    const { data, error } = metricsOutcome.value;
-    if (!error && data && typeof data === "object") {
-      const raw = data as Record<string, unknown>;
-      const countValue = (value: unknown) => {
-        const parsed = Number(value);
-        return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : 0;
-      };
-      platformMetrics = {
-        published_listings: countValue(raw.published_listings),
-        completed_trades: countValue(raw.completed_trades),
-        registered_traders: countValue(raw.registered_traders),
-        active_tournaments: countValue(raw.active_tournaments),
-      };
-    } else if (error) {
-      console.error("HomePage platform metrics RPC error:", error.message);
-    }
+    platformMetrics = metricsOutcome.value;
   } else {
     console.error("HomePage platform metrics error:", metricsOutcome.reason);
   }
 
-  // Top squad with a screenshot for the contextual hero preview card
-  const heroSpotlightSquad =
-    listings.find(
-      (l) =>
-        (l.images?.length || 0) > 0 &&
-        Number(l.overall_team_strength || 0) >= 3100
-    ) || listings[0];
+  if (activityOutcome.status === "fulfilled" && Array.isArray(activityOutcome.value)) {
+    recentActivity = activityOutcome.value.map((ev) => ({
+      ...ev,
+      timeLabel: formatRelativePulseTime(ev.occurred_at, nowMs),
+    }));
+  }
+
+  const spotlightSquads = selectSpotlightSquads(listings, 4);
 
   const homeJsonLd = {
     "@context": "https://schema.org",
@@ -439,13 +395,13 @@ export default async function HomePage() {
                   Find Your Next eFootball Squad in Kenya.
                 </h1>
 
-                {/* Predictive Squad & Service Search Bar */}
+                {/* Predictive Multi-Token Squad & Service Search Bar */}
                 <SmartSearchBar variant="hero" />
                 <p className="text-[11px] sm:text-xs text-sx-muted leading-relaxed">
                   Squad details are seller-provided, not pre-audited. Eligible checkout orders include a 24-hour in-game inspection window.
                 </p>
 
-                {/* Quick Filter Pills: single-line rail on mobile to keep live stock closer to the fold */}
+                {/* Quick Filter Pills: single-line rail on mobile */}
                 <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar sm:flex-wrap sm:overflow-visible text-[11px] sm:text-xs pb-0.5 sm:pb-0">
                   <span className="text-sx-muted font-medium mr-0.5 shrink-0">Popular:</span>
                   {[
@@ -465,6 +421,9 @@ export default async function HomePage() {
                     </Link>
                   ))}
                 </div>
+
+                {/* Compact Interactive Spotlight Strip on Mobile */}
+                <HeroSpotlightDeck squads={spotlightSquads} variant="mobile" />
               </div>
 
               {/* Primary CTAs: side-by-side on mobile & desktop */}
@@ -506,59 +465,15 @@ export default async function HomePage() {
               </div>
             </div>
 
-            {/* Contextual Hero Media Panel */}
-            <div className="hidden lg:block lg:col-span-5 relative min-h-[360px] bg-sx-elevated border-l border-sx-border rounded-r-2xl overflow-hidden">
-              <Image
-                src="/images/sx-hero-banner.jpg"
-                alt="eFootball Mobile and PlayStation squads in Kenya"
-                fill
-                priority
-                sizes="42vw"
-                className="object-cover object-center"
-              />
-              <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/15 to-transparent pointer-events-none" />
-
-              {heroSpotlightSquad && (
-                <Link
-                  href={`/listings/${heroSpotlightSquad.id}`}
-                  className="group absolute bottom-4 left-4 right-4 p-3.5 rounded-xl bg-black/80 backdrop-blur-md border border-white/15 hover:border-emerald-400/60 transition-colors flex items-center justify-between gap-3"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-wider text-emerald-300 font-bold">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                      <span>
-                        In Stock &middot; {getShortPlatformLabel(heroSpotlightSquad.platform)} &middot;{" "}
-                        {heroSpotlightSquad.overall_team_strength} OVR
-                        {((heroSpotlightSquad.epic_players_count || 0) +
-                          (heroSpotlightSquad.big_time_players_count || 0)) > 0
-                          ? ` · ${
-                              (heroSpotlightSquad.epic_players_count || 0) +
-                              (heroSpotlightSquad.big_time_players_count || 0)
-                            } Epics`
-                          : ""}
-                      </span>
-                    </div>
-                    <p className="text-sm font-bold text-white truncate mt-0.5 font-display">
-                      {formatSmartListingTitle(heroSpotlightSquad)}
-                    </p>
-                  </div>
-                  <div className="text-right shrink-0">
-                    <span className="block text-sm font-extrabold font-mono text-white">
-                      {formatCurrency(heroSpotlightSquad.price, heroSpotlightSquad.currency)}
-                    </span>
-                    <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-emerald-300 group-hover:underline">
-                      <span>Inspect</span>
-                      <ArrowRight className="w-3 h-3" />
-                    </span>
-                  </div>
-                </Link>
-              )}
+            {/* Interactive Desktop Squad Spotlight Deck */}
+            <div className="hidden lg:block lg:col-span-5">
+              <HeroSpotlightDeck squads={spotlightSquads} variant="desktop" />
             </div>
           </div>
         </div>
       </section>
 
-      {/* 2. AVAILABLE SQUADS GRID (Inventory First, Instant Zero-Reload Category Tabs) */}
+      {/* 2. AVAILABLE SQUADS GRID (Live Market Telemetry + Instant Tabs & Sort) */}
       <section className="py-7 sm:py-10 border-t border-sx-border">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-5">
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
@@ -723,7 +638,7 @@ export default async function HomePage() {
       {/* 3B. RECENTLY INSPECTED SQUADS (Below initial fold to eliminate repeat-visit CLS) */}
       <RecentlyViewedRow title="Continue Inspecting" minItems={1} />
 
-      {/* 4. COMPACT 4-STEP ESCROW STRIP */}
+      {/* 4. INTERACTIVE ESCROW SIMULATOR + LIVE METRICS & LEDGER PULSE */}
       <section className="py-8 sm:py-9 border-t border-sx-border bg-sx-subtle">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -731,6 +646,9 @@ export default async function HomePage() {
               <h2 className="text-lg sm:text-xl font-bold text-sx-ink font-display">
                 How Buying &amp; Selling Works
               </h2>
+              <p className="text-xs text-sx-muted mt-0.5">
+                Tap any stage below to inspect Order Room protections and simulate escrow payout holds.
+              </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <DetailTabLink href="/escrow-guarantee" variant="pill">
@@ -777,41 +695,9 @@ export default async function HomePage() {
             </div>
           )}
 
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            {[
-              {
-                num: "01",
-                step: "Pay Till 1572931",
-                desc: "KES 0 extra buyer fee. Funds lock on the platform.",
-              },
-              {
-                num: "02",
-                step: "12h Seller Delivery",
-                desc: "Logins & OTP delivered inside encrypted Order Room.",
-              },
-              {
-                num: "03",
-                step: "24h Login Check",
-                desc: "Verify squad & Link Data = Not Linked, then rebind email.",
-              },
-              {
-                num: "04",
-                step: "Release or Refund",
-                desc: "Confirm to pay seller, or tap Open Dispute for review.",
-              },
-            ].map((item) => (
-              <div
-                key={item.step}
-                className="p-4 rounded-xl bg-sx-canvas border border-sx-border space-y-1"
-              >
-                <span className="text-[10px] font-mono font-bold text-sx-green-text">
-                  STEP {item.num}
-                </span>
-                <h3 className="text-sm font-bold text-sx-ink font-display">{item.step}</h3>
-                <p className="text-xs text-sx-muted leading-relaxed">{item.desc}</p>
-              </div>
-            ))}
-          </div>
+          <LiveActivityPulse events={recentActivity} />
+
+          <EscrowInteractivePreview />
         </div>
       </section>
 

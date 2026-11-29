@@ -12,7 +12,17 @@ import {
   timingSafeCompare,
   verifyImageMagicBytes,
 } from "@/lib/security/guards";
-import { redactAccidentalPii, sanitizePublicUsername } from "@/lib/security/publicSanitizer";
+import {
+  redactAccidentalPii,
+  sanitizeListingForPublic,
+  sanitizePublicUsername,
+} from "@/lib/security/publicSanitizer";
+import { parseSquadQuery } from "@/lib/search/parseSquadQuery";
+import {
+  computeHomeMarketTiers,
+  formatRelativePulseTime,
+  selectSpotlightSquads,
+} from "@/lib/home/homepageInsights";
 import { evaluatePasswordPolicy } from "@/lib/security/passwordPolicy";
 import { shouldShowFooter } from "@/lib/layout/footerVisibility";
 import { ListingService } from "@/services/listingService";
@@ -394,4 +404,141 @@ test("Site-wide visual, asset, and UX regression guards hold", () => {
     assert.equal(shouldShowFooter(hiddenRoute), false, `Expected footer hidden on ${hiddenRoute}`);
   }
 });
+
+test("Page 1 smart query parser, spotlight deduplication, market tiers, and public sanitizer hold", () => {
+  // 1. Multi-token natural search parser
+  const parsedMulti = parseSquadQuery("gullit ios under 3k 3200+ swap");
+  assert.equal(parsedMulti.platform, "ios");
+  assert.equal(parsedMulti.maxPrice, 3000);
+  assert.equal(parsedMulti.minStrength, 3200);
+  assert.equal(parsedMulti.allowsSwap, true);
+  assert.equal(parsedMulti.searchText, "gullit");
+  assert.equal(parsedMulti.hasStructuredFilters, true);
+  assert.equal(
+    parsedMulti.browseHref,
+    "/browse?search=gullit&platform=ios&maxPrice=3000&minStrength=3200&swap=1"
+  );
+
+  const parsedEpics = parseSquadQuery("android under 1500 10+ epics cheapest");
+  assert.equal(parsedEpics.platform, "android");
+  assert.equal(parsedEpics.maxPrice, 1500);
+  assert.equal(parsedEpics.minEpics, 10);
+  assert.equal(parsedEpics.sortBy, "price_asc");
+  assert.equal(parsedEpics.searchText, "");
+
+  const parsedPlain = parseSquadQuery("Maldini");
+  assert.equal(parsedPlain.hasStructuredFilters, false);
+  assert.equal(parsedPlain.searchText, "Maldini");
+
+  // 2. Public sanitizer omits internal moderation & reservation IDs
+  const sanitized = sanitizeListingForPublic({
+    id: "listing-1",
+    seller_id: "seller-1",
+    title: "3200 OVR Squad call 0712345678",
+    description: "Clean account",
+    price: 1500,
+    currency: "KES",
+    platform: "android",
+    game_version: "v4.0.0",
+    region: "Global",
+    account_level: 1,
+    overall_team_strength: 3200,
+    gp_balance: 0,
+    coin_balance: 100,
+    efootball_points: 0,
+    contract_renewal_tickets: 0,
+    booster_tokens: 0,
+    training_programs: 0,
+    player_slots: 500,
+    legend_players_count: 0,
+    epic_players_count: 10,
+    big_time_players_count: 0,
+    highlight_players_count: 0,
+    featured_players_count: 0,
+    key_players_list: [],
+    manager_name: null,
+    formation: null,
+    primary_playstyle: "quick_counter",
+    possession_rating: 70,
+    quick_counter_rating: 88,
+    long_ball_counter_rating: 70,
+    out_wide_rating: 70,
+    long_ball_rating: 70,
+    current_division: 1,
+    highest_division: 1,
+    dream_team_name: null,
+    matches_played: 0,
+    wins: 0,
+    losses: 0,
+    draws: 0,
+    goals_scored: 0,
+    goals_conceded: 0,
+    account_age_months: 12,
+    konami_id_status: "linked_changeable",
+    linked_email_status: "transferable_full_access",
+    status: "published",
+    verification_status: "rejected",
+    verification_notes: "Internal duplicate hash mismatch note",
+    reserved_order_id: "99999999-9999-4999-8999-999999999999",
+    views_count: 0,
+    favorites_count: 0,
+    is_featured: false,
+    created_at: "2026-11-29T00:00:00Z",
+    updated_at: "2026-11-29T00:00:00Z",
+    deleted_at: null,
+  });
+  assert.equal("verification_notes" in sanitized, false);
+  assert.equal("reserved_order_id" in sanitized, false);
+  assert.equal(sanitized.title.includes("0712345678"), false);
+
+  // 3. Spotlight deduplication + market tier computation
+  const dupA: any = {
+    id: "dup-1",
+    seller_id: "s-rtech",
+    title: "3183 OVR Android Squad",
+    price: 400,
+    platform: "android",
+    overall_team_strength: 3183,
+    epic_players_count: 6,
+    big_time_players_count: 0,
+    allows_swap: false,
+    images: [{ id: "i1", image_url: "/images/sx-hero-banner.jpg", is_primary: true, display_order: 0 }],
+    seller: { completed_sales_count: 0, is_verified_seller: false },
+  };
+  const dupB = { ...dupA, id: "dup-2" };
+  const provenTop = {
+    ...dupA,
+    id: "top-1",
+    seller_id: "s-okibo",
+    title: "3269 OVR 25-Epic Squad",
+    price: 5000,
+    overall_team_strength: 3269,
+    epic_players_count: 25,
+    allows_swap: true,
+    seller: { completed_sales_count: 2, is_verified_seller: false },
+  };
+  const spotlight = selectSpotlightSquads([dupA, dupB, provenTop], 4);
+  assert.equal(spotlight.length, 2);
+  assert.equal(spotlight[0].id, "top-1");
+
+  const tiers = computeHomeMarketTiers([dupA, provenTop]);
+  assert.equal(tiers.some((t) => t.id === "budget" && t.floorPriceKes === 400), true);
+  assert.equal(tiers.some((t) => t.id === "meta" && t.count === 1), true);
+  assert.equal(tiers.some((t) => t.id === "trusted" && t.count === 1), true);
+  assert.equal(tiers.some((t) => t.id === "swap" && t.floorPriceKes === 5000), true);
+
+  // 4. Deterministic pulse timestamp & recent activity SQL migration guard
+  assert.equal(
+    formatRelativePulseTime("2026-11-29T10:00:00.000Z", Date.parse("2026-11-29T12:30:00.000Z")),
+    "2h ago"
+  );
+  const pulseMigration = readRepoFile("supabase/migrations/20261129171613_add_public_recent_activity_rpc.sql");
+  assert.equal(pulseMigration.includes("get_public_recent_activity()"), true);
+  assert.equal(pulseMigration.includes("GRANT EXECUTE ON FUNCTION public.get_public_recent_activity() TO anon, authenticated"), true);
+
+  const cacheSrc = readRepoFile("src/lib/cache/publicHomepageCache.ts");
+  assert.equal(cacheSrc.includes("unstable_cache"), true);
+  assert.equal(cacheSrc.includes("PUBLIC_HOMEPAGE_TAG"), true);
+});
+
 
