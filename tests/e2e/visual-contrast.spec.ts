@@ -229,8 +229,107 @@ for (const theme of ["light", "dark"] as ThemeMode[]) {
           });
         });
 
+        let cdpDebug: Record<string, unknown> | null = null;
+        if (process.env.PLAYWRIGHT_BASE_URL && route.path === "/" && theme === "light" && testInfo.project.name === "desktop-chromium") {
+          const cdp = await page.context().newCDPSession(page);
+          await cdp.send("Debugger.enable");
+          const matchedScripts: string[] = [];
+          cdp.on("Debugger.scriptParsed", (ev) => {
+            if (ev.url.includes("4bd1b696")) {
+              matchedScripts.push(ev.scriptId);
+            }
+          });
+          await cdp.send("Debugger.setBreakpointByUrl", {
+            urlRegex: "4bd1b696-.*\\.js",
+            lineNumber: 0,
+            columnNumber: 35050,
+          });
+          await cdp.send("Debugger.setBreakpointByUrl", {
+            urlRegex: "4bd1b696-.*\\.js",
+            lineNumber: 0,
+            columnNumber: 35061,
+          });
+          cdp.on("Debugger.paused", async (pausedEv) => {
+            try {
+              const top = pausedEv.callFrames[0];
+              const caller = pausedEv.callFrames[1];
+              const readLocals = async (frame: typeof top | undefined) => {
+                if (!frame) return [];
+                const localScope = frame.scopeChain.find((s) => s.type === "local");
+                if (!localScope?.object?.objectId) return [];
+                const props = await cdp.send("Runtime.getProperties", {
+                  objectId: localScope.object.objectId,
+                  ownProperties: true,
+                });
+                const out: Record<string, unknown>[] = [];
+                for (const p of props.result.slice(0, 8)) {
+                  if (!p.value?.objectId) {
+                    out.push({ name: p.name, value: p.value?.value });
+                    continue;
+                  }
+                  const summary = await cdp.send("Runtime.callFunctionOn", {
+                    objectId: p.value.objectId,
+                    returnByValue: true,
+                    functionDeclaration: `function() {
+                      try {
+                        if (this && typeof this === "object" && "tag" in this && "return" in this) {
+                          const chain = [];
+                          let f = this;
+                          for (let i = 0; i < 18 && f; i++, f = f.return) {
+                            const t = f.type;
+                            const name = typeof t === "string" ? t : (t && (t.displayName || t.name)) || String(t);
+                            const sn = f.stateNode;
+                            const snInfo = sn && sn.nodeType === 1
+                              ? "<" + sn.tagName.toLowerCase() + (sn.id ? "#" + sn.id : "") + (typeof sn.className === "string" && sn.className ? "." + sn.className.split(/\\s+/).slice(0, 3).join(".") : "") + ">"
+                              : sn && sn.nodeType === 3 ? "#text(" + (sn.nodeValue || "").slice(0, 40) + ")" : undefined;
+                            chain.push({ tag: f.tag, type: name.slice(0, 60), key: f.key, sn: snInfo });
+                          }
+                          const propsKeys = this.memoizedProps && typeof this.memoizedProps === "object" ? Object.keys(this.memoizedProps).slice(0, 8) : [];
+                          return { fiberChain: chain, propsKeys };
+                        }
+                        if (this && this.nodeType) {
+                          return {
+                            nodeType: this.nodeType,
+                            nodeName: this.nodeName,
+                            outerHTML: this.outerHTML ? this.outerHTML.slice(0, 300) : (this.nodeValue || "").slice(0, 120),
+                            parentHTML: this.parentNode && this.parentNode.outerHTML ? this.parentNode.outerHTML.slice(0, 260) : undefined
+                          };
+                        }
+                        return { ctor: this.constructor && this.constructor.name };
+                      } catch (err) {
+                        return { evalErr: String(err) };
+                      }
+                    }`,
+                  });
+                  out.push({ name: p.name, summary: summary.result.value });
+                }
+                return out;
+              };
+              const scriptId = top?.location?.scriptId || matchedScripts[0];
+              let snippets: Record<string, string> | undefined;
+              if (scriptId) {
+                const srcRes = await cdp.send("Debugger.getScriptSource", { scriptId });
+                snippets = {
+                  rD: srcRes.scriptSource.slice(34850, 35300),
+                  oq: srcRes.scriptSource.slice(84250, 84850),
+                };
+              }
+              cdpDebug = {
+                hitColumn: top?.location?.columnNumber,
+                topLocals: await readLocals(top),
+                callerLocals: await readLocals(caller),
+                snippets,
+              };
+            } catch (dbgErr) {
+              cdpDebug = { dbgErr: String(dbgErr) };
+            } finally {
+              await cdp.send("Debugger.resume").catch(() => {});
+            }
+          });
+        }
+
         if (process.env.PLAYWRIGHT_BASE_URL) {
-          await page.waitForTimeout(350);
+          await page.waitForTimeout(900);
         }
 
         const res = await page.goto(route.path, { waitUntil: "load" });
@@ -261,7 +360,7 @@ for (const theme of ["light", "dark"] as ThemeMode[]) {
             };
           });
           const headers = res?.headers() || {};
-          hydrationDebugSummary = ` | x-vercel-cache=${headers["x-vercel-cache"] || "none"} | debug=${JSON.stringify(debugData)}`;
+          hydrationDebugSummary = ` | x-vercel-cache=${headers["x-vercel-cache"] || "none"} | cdp=${JSON.stringify(cdpDebug)} | debug=${JSON.stringify(debugData)}`;
         }
 
         const audit = await auditContrastAndLayout(page);
