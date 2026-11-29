@@ -43,13 +43,14 @@ export function FeeBreakdownCalculator() {
       {/* Input & Presets */}
       <div className="space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-          <label className="flex-1 block space-y-1">
+          <label htmlFor="calc-price-input" className="flex-1 block space-y-1">
             <span className="text-xs font-semibold text-sx-ink">Squad Price (KES)</span>
             <div className="relative">
               <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-mono font-bold text-sx-muted">
                 KES
               </span>
               <input
+                id="calc-price-input"
                 type="text"
                 inputMode="numeric"
                 value={rawInput}

@@ -216,8 +216,8 @@ test("Interactive upgrades & TOC jump links behave accurately", async ({ page })
   const calcInput = page.locator("#calc-price-input");
   await expect(calcInput).toBeVisible();
   await calcInput.fill("20000");
-  await expect(page.getByText("KES 19,500", { exact: true }).first()).toBeVisible();
-  await expect(page.getByText("KES 500", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("KES 15,600", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("Capped at KES 500")).toBeVisible();
 
   // 2. Animated WebP + Interactive Steps on /escrow-guarantee
   await page.goto("/escrow-guarantee", { waitUntil: "load" });
