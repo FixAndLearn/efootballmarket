@@ -128,27 +128,30 @@ export class TournamentService {
    * Returns empty array if none exist. Never returns fake/mock demo data.
    */
   static async getAllTournaments(): Promise<Tournament[]> {
-    let databaseTournaments: Tournament[] = [];
-    try {
-      const supabase = await getSupabase();
-      const { data, error } = await supabase
-        .from("tournaments")
-        .select(`*,
+    const [dbSettled, sharedSettled] = await Promise.allSettled([
+      (async () => {
+        const supabase = await getSupabase();
+        const { data, error } = await supabase
+          .from("tournaments")
+          .select(`*,
           matches:tournament_matches(*),
           participants:tournament_participants(${PUBLIC_TOURNAMENT_PARTICIPANT_SELECT})`)
-        .order("created_at", { ascending: false });
-      if (error) throw error;
-      databaseTournaments = (data || []).map(formatTournament);
-    } catch (err) {
-      console.warn("Supabase tournaments query notice:", err);
+          .order("created_at", { ascending: false });
+        if (error) throw error;
+        return (data || []).map(formatTournament);
+      })(),
+      (async () => (await listSharedTournamentStates()).map(formatTournament))(),
+    ]);
+
+    if (dbSettled.status === "rejected") {
+      console.warn("Supabase tournaments query notice:", dbSettled.reason);
+    }
+    if (sharedSettled.status === "rejected") {
+      console.warn("Shared tournament fallback query notice:", sharedSettled.reason);
     }
 
-    let sharedTournaments: Tournament[] = [];
-    try {
-      sharedTournaments = (await listSharedTournamentStates()).map(formatTournament);
-    } catch (err) {
-      console.warn("Shared tournament fallback query notice:", err);
-    }
+    const databaseTournaments = dbSettled.status === "fulfilled" ? dbSettled.value : [];
+    const sharedTournaments = sharedSettled.status === "fulfilled" ? sharedSettled.value : [];
 
     // Prefer the newest shared snapshot for a record when a prior fallback write
     // could not reach the normalized tables; include fallback-only records too.

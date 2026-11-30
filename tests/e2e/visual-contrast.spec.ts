@@ -506,9 +506,7 @@ test("Interactive upgrades — pricing, escrow, legal, footer & safety routes be
 });
 
 test("Interactive upgrades — compare, listing detail, checkout & order 404 flows behave accurately", async ({ page }) => {
-  if (process.env.PLAYWRIGHT_BASE_URL) {
-    test.slow();
-  }
+  test.slow();
   await applyThemeBeforeLoad(page, "light");
 
   // 7. Seller create-listing shows honest review notice (no "Goes live immediately") & compare page preset works
@@ -596,6 +594,11 @@ test("Interactive upgrades — compare, listing detail, checkout & order 404 flo
   const missingChatRes = await gotoAuditRoute(page, "/orders/00000000-0000-4000-8000-000000000000/chat");
   expect(missingChatRes?.status(), "Missing order chat should return 404").toBe(404);
   await expect(page.getByRole("heading", { name: "Page or Squad Not Found" })).toBeVisible();
+});
+
+test("Interactive upgrades — tournaments arena, host & registration flows behave accurately", async ({ page }) => {
+  test.slow();
+  await applyThemeBeforeLoad(page, "light");
 
   // 12. Page 7 (/tournaments, /tournaments/host, /tournaments/register) interactive flows & contrast
   const p7Res = await gotoAuditRoute(page, "/tournaments");
