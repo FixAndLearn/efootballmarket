@@ -54,6 +54,7 @@ export default function EditListingPage() {
   const [error, setError] = useState("");
   const [successMessage, setSuccessMessage] = useState("");
   const [platformFeePercent, setPlatformFeePercent] = useState(5);
+  const [escrowInspectionHours, setEscrowInspectionHours] = useState(24);
 
   // Streamlined Essential Listing Fields
   const [title, setTitle] = useState("");
@@ -85,6 +86,9 @@ export default function EditListingPage() {
       .then((data) => {
         if (active && data && typeof data.platformFeePercent === "number") {
           setPlatformFeePercent(data.platformFeePercent);
+        }
+        if (active && data && typeof data.escrowInspectionHours === "number") {
+          setEscrowInspectionHours(data.escrowInspectionHours);
         }
       })
       .catch(() => {});
@@ -322,7 +326,7 @@ export default function EditListingPage() {
         .map((p) => p.trim())
         .filter((p) => p.length > 0);
       const coach = managerName.trim();
-      const finalDescription = `${title.trim()} - Verified ${platform.replace(/_/g, " ")} eFootball account with ${overallStrength} OVR collective strength${epics > 0 ? `, ${epics} Epic cards` : ""}, ${coins.toLocaleString()} eFootball coins${coach ? `, managed by ${coach}` : ""}. Buyer protection and the 24-hour inspection apply only to orders placed from a published listing and paid through eFootballMarket checkout.`;
+      const finalDescription = `${title.trim()} - Verified ${platform.replace(/_/g, " ")} eFootball account with ${overallStrength} OVR collective strength${epics > 0 ? `, ${epics} Epic cards` : ""}, ${coins.toLocaleString()} eFootball coins${coach ? `, managed by ${coach}` : ""}. Buyer protection and the ${escrowInspectionHours}-hour inspection apply only to orders placed from a published listing and paid through eFootballMarket checkout.`;
 
       const payload = {
         title: title.trim(),

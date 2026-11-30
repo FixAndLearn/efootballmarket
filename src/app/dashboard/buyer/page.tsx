@@ -128,6 +128,39 @@ export default async function BuyerDashboardPage() {
     console.warn("Buyer watchlist fetch warning:", err);
   }
 
+  // Query already-rated orders so Buyer Hub displays "Rated" instead of prompting again
+  let ratedOrderIds: string[] = [];
+  const rateableOrderIds = orders
+    .filter((o) => o.status === "completed" || o.status === "recall_window")
+    .map((o) => o.id);
+  if (rateableOrderIds.length > 0) {
+    try {
+      const [{ data: reviewRows }, { data: ratingLogs }] = await Promise.all([
+        primaryClient
+          .from("reviews")
+          .select("order_id")
+          .eq("reviewer_id", user.id)
+          .in("order_id", rateableOrderIds),
+        primaryClient
+          .from("audit_logs")
+          .select("resource_id")
+          .eq("action", "ORDER_SELLER_RATING")
+          .eq("actor_id", user.id)
+          .in("resource_id", rateableOrderIds),
+      ]);
+      const idSet = new Set<string>();
+      for (const r of reviewRows || []) {
+        if (r?.order_id) idSet.add(String(r.order_id));
+      }
+      for (const l of ratingLogs || []) {
+        if (l?.resource_id) idSet.add(String(l.resource_id));
+      }
+      ratedOrderIds = Array.from(idSet);
+    } catch {
+      // Non-blocking review status lookup
+    }
+  }
+
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 pb-24 md:pb-12 w-full space-y-6">
       {/* Header */}
@@ -207,6 +240,7 @@ export default async function BuyerDashboardPage() {
         orders={orders}
         myOffers={myOffers}
         savedListings={savedListings}
+        ratedOrderIds={ratedOrderIds}
       />
 
       {/* Need Escrow Help Bar */}

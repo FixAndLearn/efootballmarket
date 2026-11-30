@@ -48,6 +48,7 @@ interface BuyerDashboardViewProps {
   orders: Order[];
   myOffers?: BuyerOfferItem[];
   savedListings?: Listing[];
+  ratedOrderIds?: string[];
 }
 
 type StatusFilter = "all" | "action_needed" | "active" | "completed" | "cancelled";
@@ -56,8 +57,10 @@ export const BuyerDashboardView: React.FC<BuyerDashboardViewProps> = ({
   orders,
   myOffers = [],
   savedListings = [],
+  ratedOrderIds = [],
 }) => {
   const router = useRouter();
+  const ratedOrderIdSet = useMemo(() => new Set(ratedOrderIds), [ratedOrderIds]);
   const [filter, setFilter] = useState<StatusFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [confirmCancelOrder, setConfirmCancelOrder] = useState<Order | null>(null);
@@ -201,6 +204,14 @@ export const BuyerDashboardView: React.FC<BuyerDashboardViewProps> = ({
           cta: "Inspect & Verify Squad",
           urgent: true,
           icon: KeyRound,
+        };
+      case "recall_window":
+        return {
+          label: "7-Day Recall Hold Active",
+          cls: "bg-sx-amber-tint text-sx-amber-text border-sx-amber-border",
+          cta: "Inspect / Report Recall",
+          urgent: true,
+          icon: ShieldCheck,
         };
       case "completed":
         return {
@@ -425,12 +436,19 @@ export const BuyerDashboardView: React.FC<BuyerDashboardViewProps> = ({
                         </Link>
                       )}
                       {(order.status === "recall_window" || order.status === "completed") && (
-                        <Link
-                          href={`/orders/${order.id}#rating`}
-                          className="h-9 px-3 rounded-lg bg-sx-amber-tint hover:bg-sx-elevated border border-sx-amber-border inline-flex items-center gap-1.5 text-xs font-bold text-sx-amber-text transition-colors"
-                        >
-                          <span>Rate Seller</span>
-                        </Link>
+                        ratedOrderIdSet.has(order.id) ? (
+                          <span className="h-9 px-3 rounded-lg bg-sx-green-tint border border-sx-green-border inline-flex items-center gap-1.5 text-xs font-bold text-sx-green-text">
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>Rated</span>
+                          </span>
+                        ) : (
+                          <Link
+                            href={`/orders/${order.id}#rating`}
+                            className="h-9 px-3 rounded-lg bg-sx-amber-tint hover:bg-sx-elevated border border-sx-amber-border inline-flex items-center gap-1.5 text-xs font-bold text-sx-amber-text transition-colors"
+                          >
+                            <span>Rate Seller</span>
+                          </Link>
+                        )
                       )}
                       <Link href={`/orders/${order.id}`}>
                         <Button

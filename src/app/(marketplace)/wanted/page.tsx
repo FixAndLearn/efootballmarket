@@ -430,7 +430,7 @@ export default function WantedBoardPage() {
                 </div>
 
                 <Link
-                  href="/seller/create-listing"
+                  href={`/seller/create-listing?platform=${encodeURIComponent(req.preferred_platform)}&ovr=${encodeURIComponent(String(req.min_overall_rating))}&price=${encodeURIComponent(String(req.budget_kes))}`}
                   className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-sx-green hover:bg-sx-green-hover text-white font-bold text-xs transition-colors"
                 >
                   <span>List a Matching Squad</span>

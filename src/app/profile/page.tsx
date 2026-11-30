@@ -32,6 +32,7 @@ function ProfileContent() {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<"details" | "email" | "security" | "invites">("details");
   const [copiedLink, setCopiedLink] = useState(false);
+  const [appOrigin, setAppOrigin] = useState("https://www.efootballmarket.co.ke");
   const [loadingUser, setLoadingUser] = useState(true);
   const [savingProfile, setSavingProfile] = useState(false);
   const [updatingEmail, setUpdatingEmail] = useState(false);
@@ -60,6 +61,9 @@ function ProfileContent() {
   const [profileSetupReminder, setProfileSetupReminder] = useState(false);
 
   useEffect(() => {
+    if (typeof window !== "undefined" && window.location?.origin) {
+      setAppOrigin(window.location.origin);
+    }
     const currentUrl = new URL(window.location.href);
     const profileSetupState = currentUrl.searchParams.get("profile_setup");
     const setupWasRequested = profileSetupState === "required" || profileSetupState === "retry";
@@ -604,19 +608,22 @@ function ProfileContent() {
               <input
                 type="text"
                 readOnly
-                value={`https://www.efootballmarket.co.ke/register?ref=${encodeURIComponent(username || "you")}`}
+                value={`${appOrigin}/register?ref=${encodeURIComponent(username || "you")}`}
                 className="flex-1 bg-sx-canvas border border-sx-border rounded-lg px-3 py-2 text-xs text-sx-ink font-mono select-all focus:outline-none"
               />
               <Button
                 type="button"
                 variant="secondary"
                 size="sm"
-                onClick={() => {
-                  navigator.clipboard.writeText(
-                    `https://www.efootballmarket.co.ke/register?ref=${encodeURIComponent(username || "you")}`
-                  );
-                  setCopiedLink(true);
-                  setTimeout(() => setCopiedLink(false), 2000);
+                onClick={async () => {
+                  const link = `${appOrigin}/register?ref=${encodeURIComponent(username || "you")}`;
+                  try {
+                    await navigator.clipboard.writeText(link);
+                    setCopiedLink(true);
+                    setTimeout(() => setCopiedLink(false), 2000);
+                  } catch {
+                    // Clipboard permission denied
+                  }
                 }}
                 className="shrink-0"
               >
@@ -628,8 +635,8 @@ function ProfileContent() {
             <button
               type="button"
               onClick={() => {
-                const text = `Join me on eFootballMarket.co.ke to browse seller-listed Konami eFootball squads. Account contents are not pre-audited; buyer protection applies only to eligible orders from published listings paid through marketplace checkout: https://www.efootballmarket.co.ke/register?ref=${encodeURIComponent(username || "you")}`;
-                window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`, "_blank");
+                const text = `Join me on eFootballMarket.co.ke to browse seller-listed Konami eFootball squads. Account contents are not pre-audited; buyer protection applies only to eligible orders from published listings paid through marketplace checkout: ${appOrigin}/register?ref=${encodeURIComponent(username || "you")}`;
+                window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`, "_blank", "noopener,noreferrer");
               }}
               className="w-full py-2.5 px-4 rounded-lg bg-[#25D366] hover:bg-[#20bd5a] text-slate-950 font-extrabold flex items-center justify-center gap-2 text-xs transition-colors"
             >

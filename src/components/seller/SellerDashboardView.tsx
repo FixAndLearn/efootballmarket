@@ -53,6 +53,7 @@ export interface SellerDashboardViewProps {
   userId?: string;
   platformFeePercent?: number;
   minWithdrawalAmount?: number;
+  inspectionHours?: number;
 }
 
 type InventoryFilter = "all" | "published" | "pending_review" | "draft" | "closed";
@@ -65,6 +66,7 @@ export function SellerDashboardView({
   userId,
   platformFeePercent = 5,
   minWithdrawalAmount = 200,
+  inspectionHours = 24,
 }: SellerDashboardViewProps) {
   const router = useRouter();
   const [isWithdrawModalOpen, setIsWithdrawModalOpen] = useState(false);
@@ -115,7 +117,7 @@ export function SellerDashboardView({
       case "seller_delivered":
       case "buyer_reviewing":
         return {
-          badge: "24h Buyer Inspection · Share OTP",
+          badge: `${inspectionHours}h Buyer Inspection · Share OTP`,
           badgeCls: "bg-sx-info-tint text-sx-info-text border-sx-info-border",
           cta: "Open Order Chat",
           urgent: false,

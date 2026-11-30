@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Check, Copy, Share2 } from "lucide-react";
 
 interface ShareStorefrontBarProps {
@@ -15,7 +15,15 @@ export function ShareStorefrontBar({
   storefrontPath,
 }: ShareStorefrontBarProps) {
   const [copied, setCopied] = useState(false);
-  const storeUrl = `https://www.efootballmarket.co.ke${storefrontPath}`;
+  const [origin, setOrigin] = useState("https://www.efootballmarket.co.ke");
+
+  useEffect(() => {
+    if (typeof window !== "undefined" && window.location?.origin) {
+      setOrigin(window.location.origin);
+    }
+  }, []);
+
+  const storeUrl = `${origin}${storefrontPath}`;
 
   const handleCopy = () => {
     navigator.clipboard.writeText(storeUrl);

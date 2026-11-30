@@ -126,7 +126,7 @@ export default async function SellerGuidelinesPage() {
             .
           </li>
           <li>
-            <strong>80% Immediate Credit + 20% 7-Day Hold:</strong> Once the buyer confirms (or 24h elapses cleanly), <strong>80%</strong> of your net payout moves to your available Seller Balance immediately. The remaining <strong>20% stays held for 7 days</strong> and releases automatically if no account recovery claim is opened.
+            <strong>80% Immediate Credit + 20% 7-Day Hold:</strong> Once the buyer confirms (or {settings.escrowInspectionHours}h elapses cleanly), <strong>80%</strong> of your net payout moves to your available Seller Balance immediately. The remaining <strong>20% stays held for 7 days</strong> and releases automatically if no account recovery claim is opened.
           </li>
           <li>
             <strong>Manual M-Pesa Withdrawal Review:</strong> Submit a withdrawal request from <strong>Payouts &amp; Earnings</strong> to send your available balance to your M-Pesa number. Requests are reviewed and processed manually by our Nairobi desk; processing times vary.

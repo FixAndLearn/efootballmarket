@@ -1611,6 +1611,51 @@ test("Pages 9-10 fallback resilience, buyer confirm modal, audit trail, and look
   assert.equal(profileSrc.includes('emailRedirectTo: `${appOrigin}/auth/callback?redirect=/profile`'), true);
 });
 
+test("Page 8 & Page 9 hardening: buyer recall/rated badges, notifications error/filter/a11y, dynamic storefront settings, and wanted prefill (Section 23)", () => {
+  const buyerPageSrc = readRepoFile("src/app/dashboard/buyer/page.tsx");
+  assert.equal(buyerPageSrc.includes("ratedOrderIds"), true);
+
+  const buyerDashSrc = readRepoFile("src/components/dashboard/BuyerDashboardView.tsx");
+  assert.equal(buyerDashSrc.includes('case "recall_window":'), true);
+  assert.equal(buyerDashSrc.includes("ratedOrderIdSet"), true);
+
+  const notificationsSrc = readRepoFile("src/app/notifications/page.tsx");
+  assert.equal(notificationsSrc.includes("actionError"), true);
+  assert.equal(notificationsSrc.includes("previousUnread"), true);
+  assert.equal(notificationsSrc.includes('typeLower.includes("withdrawal")'), true);
+  assert.equal(notificationsSrc.includes('typeLower.includes("delivery")'), true);
+  assert.equal(notificationsSrc.includes('aria-labelledby="notification-reader-title"'), true);
+  assert.equal(notificationsSrc.includes('role="button"'), true);
+
+  const storefrontSrc = readRepoFile("src/app/(marketplace)/u/[username]/page.tsx");
+  assert.equal(storefrontSrc.includes("getPlatformSettings"), true);
+  assert.equal(storefrontSrc.includes("inspectionHours={inspectionHours}"), true);
+
+  const sellerReviewsSrc = readRepoFile("src/components/marketplace/SellerReviewsSection.tsx");
+  assert.equal(sellerReviewsSrc.includes("inspectionHours = 24"), true);
+
+  const shareBarSrc = readRepoFile("src/components/marketplace/ShareStorefrontBar.tsx");
+  assert.equal(shareBarSrc.includes("window.location.origin"), true);
+
+  const wantedPageSrc = readRepoFile("src/app/(marketplace)/wanted/page.tsx");
+  assert.equal(wantedPageSrc.includes("/seller/create-listing?platform="), true);
+
+  const wantedModalSrc = readRepoFile("src/components/wanted/WantedRequestModal.tsx");
+  assert.equal(wantedModalSrc.includes('aria-label="Close squad request modal"'), true);
+  assert.equal(wantedModalSrc.includes("bg-pitch-card"), false);
+
+  const profileSrc = readRepoFile("src/app/profile/page.tsx");
+  assert.equal(profileSrc.includes('setAppOrigin(window.location.origin)'), true);
+  assert.equal(profileSrc.includes('"noopener,noreferrer"'), true);
+
+  const sellerGuidelinesSrc = readRepoFile("src/app/seller/guidelines/page.tsx");
+  assert.equal(sellerGuidelinesSrc.includes("settings.escrowInspectionHours}h elapses cleanly"), true);
+
+  const sellerDashViewSrc = readRepoFile("src/components/seller/SellerDashboardView.tsx");
+  assert.equal(sellerDashViewSrc.includes("${inspectionHours}h Buyer Inspection"), true);
+});
+
+
 
 
 

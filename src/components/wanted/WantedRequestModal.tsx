@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useEffect } from "react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Platform, Playstyle } from "@/types/database";
@@ -57,6 +57,14 @@ export function WantedRequestModal({
   onChangeReqDescription,
   submitting,
 }: WantedRequestModalProps) {
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+
   return (
     <div
       role="dialog"
@@ -69,7 +77,7 @@ export function WantedRequestModal({
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-lg bg-sx-canvas border border-sx-border rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
       >
-        <div className="p-6 border-b border-pitch-border bg-pitch-card flex items-center justify-between">
+        <div className="p-6 border-b border-sx-border bg-sx-stone flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-sx-amber-tint text-sx-amber-text flex items-center justify-center">
               <Target className="w-4 h-4" />
@@ -81,6 +89,7 @@ export function WantedRequestModal({
           </div>
           <button
             type="button"
+            aria-label="Close squad request modal"
             onClick={onClose}
             className="p-1.5 rounded-lg text-sx-muted hover:text-sx-ink hover:bg-sx-stone"
           >
@@ -134,7 +143,7 @@ export function WantedRequestModal({
                   <select
                     value={reqPlatform}
                     onChange={(e) => onChangeReqPlatform(e.target.value as Platform)}
-                    className="w-full bg-pitch-card border border-pitch-border rounded-lg px-3 py-2 text-xs text-sx-ink-soft focus:outline-none focus:border-sx-green"
+                    className="w-full bg-sx-stone border border-sx-border rounded-lg px-3 py-2 text-xs text-sx-ink focus:outline-none focus:border-sx-green"
                   >
                     <option value="android">Android</option>
                     <option value="ios">iOS (Apple)</option>
@@ -148,7 +157,7 @@ export function WantedRequestModal({
                   <select
                     value={reqPlaystyle}
                     onChange={(e) => onChangeReqPlaystyle(e.target.value as Playstyle)}
-                    className="w-full bg-pitch-card border border-pitch-border rounded-lg px-3 py-2 text-xs text-sx-ink-soft focus:outline-none focus:border-sx-green"
+                    className="w-full bg-sx-stone border border-sx-border rounded-lg px-3 py-2 text-xs text-sx-ink focus:outline-none focus:border-sx-green"
                   >
                     <option value="quick_counter">Quick Counter</option>
                     <option value="possession">Possession</option>
@@ -189,7 +198,7 @@ export function WantedRequestModal({
                   placeholder="e.g. Prefer clean email link with at least 500 spare coins. Ready to buy today."
                   value={reqDescription}
                   onChange={(e) => onChangeReqDescription(e.target.value)}
-                  className="w-full bg-pitch-card border border-pitch-border rounded-lg p-3 text-xs text-sx-ink-soft focus:outline-none focus:border-sx-green"
+                  className="w-full bg-sx-stone border border-sx-border rounded-lg p-3 text-xs text-sx-ink placeholder:text-sx-muted focus:outline-none focus:border-sx-green"
                 />
               </div>
 

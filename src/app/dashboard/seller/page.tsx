@@ -131,6 +131,7 @@ export default async function SellerDashboardPage() {
         incomingOffers={(incomingOffers as any[]) || []}
         platformFeePercent={platformSettings.platformFeePercent}
         minWithdrawalAmount={platformSettings.minWithdrawalAmount}
+        inspectionHours={platformSettings.escrowInspectionHours}
       />
     </div>
   );

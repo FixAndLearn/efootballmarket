@@ -143,6 +143,7 @@ function NotificationsContent() {
   const [unreadCount, setUnreadCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
+  const [actionError, setActionError] = useState("");
   const [activeTab, setActiveTab] = useState<"all" | "unread" | "messages" | "escrow" | "orders">("all");
   const [notificationSearch, setNotificationSearch] = useState("");
   const [actionLoading, setActionLoading] = useState(false);
@@ -233,17 +234,26 @@ function NotificationsContent() {
 
   const handleMarkAllRead = async () => {
     setActionLoading(true);
+    setActionError("");
+    const previousNotifications = notifications;
+    const previousUnread = unreadCount;
     try {
       setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
       setUnreadCount(0);
 
-      await fetch("/api/notifications", {
+      const res = await fetch("/api/notifications", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ markAll: true }),
       });
-    } catch (err) {
-      console.warn("Failed to mark all as read:", err);
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || "Could not mark notifications as read.");
+      }
+    } catch (err: any) {
+      setNotifications(previousNotifications);
+      setUnreadCount(previousUnread);
+      setActionError(err?.message || "Could not mark notifications as read.");
     } finally {
       setActionLoading(false);
     }
@@ -251,14 +261,21 @@ function NotificationsContent() {
 
   const handleClearRead = async () => {
     setActionLoading(true);
+    setActionError("");
+    const previousNotifications = notifications;
     try {
       setNotifications((prev) => prev.filter((n) => !n.is_read));
 
-      await fetch("/api/notifications?clearRead=true", {
+      const res = await fetch("/api/notifications?clearRead=true", {
         method: "DELETE",
       });
-    } catch (err) {
-      console.warn("Failed to clear read notifications:", err);
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || "Could not clear read notifications.");
+      }
+    } catch (err: any) {
+      setNotifications(previousNotifications);
+      setActionError(err?.message || "Could not clear read notifications.");
     } finally {
       setActionLoading(false);
     }
@@ -266,16 +283,29 @@ function NotificationsContent() {
 
   const handleDeleteOne = async (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
+    setActionError("");
+    const target = notifications.find((n) => n.id === id);
+    const previousNotifications = notifications;
+    const previousUnread = unreadCount;
     try {
       setNotifications((prev) => prev.filter((n) => n.id !== id));
+      if (target && !target.is_read) {
+        setUnreadCount((prev) => Math.max(0, prev - 1));
+      }
       if (readingNotification?.id === id) {
         setReadingNotification(null);
       }
-      await fetch(`/api/notifications?id=${id}`, {
+      const res = await fetch(`/api/notifications?id=${encodeURIComponent(id)}`, {
         method: "DELETE",
       });
-    } catch (err) {
-      console.warn("Failed to delete notification:", err);
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || "Could not delete notification.");
+      }
+    } catch (err: any) {
+      setNotifications(previousNotifications);
+      setUnreadCount(previousUnread);
+      setActionError(err?.message || "Could not delete notification.");
     }
   };
 
@@ -285,10 +315,25 @@ function NotificationsContent() {
     const matchesSearch = !query || [item.title, item.message, item.type]
       .some((value) => value?.toLowerCase().includes(query));
     if (!matchesSearch) return false;
+    const typeLower = (item.type || "").toLowerCase();
     if (activeTab === "unread") return !item.is_read;
-    if (activeTab === "messages") return item.type.includes("message");
-    if (activeTab === "escrow") return item.type.includes("escrow") || item.type.includes("funds");
-    if (activeTab === "orders") return item.type.includes("order") || item.type.includes("payment");
+    if (activeTab === "messages") return typeLower.includes("message");
+    if (activeTab === "escrow") {
+      return (
+        typeLower.includes("escrow") ||
+        typeLower.includes("funds") ||
+        typeLower.includes("withdrawal") ||
+        typeLower.includes("payout") ||
+        typeLower.includes("recall")
+      );
+    }
+    if (activeTab === "orders") {
+      return (
+        typeLower.includes("order") ||
+        typeLower.includes("payment") ||
+        typeLower.includes("delivery")
+      );
+    }
     return true;
   });
 
@@ -418,7 +463,7 @@ function NotificationsContent() {
           >
             <span>Unread</span>
             {unreadCount > 0 && (
-              <span className="px-1.5 py-0.5 rounded-full bg-amber-400 text-slate-950 font-bold text-[10px]">
+              <span className="px-1.5 py-0.5 rounded-full bg-sx-amber-tint text-sx-amber-text border border-sx-amber-border font-bold text-[10px]">
                 {unreadCount}
               </span>
             )}
@@ -464,6 +509,26 @@ function NotificationsContent() {
         </div>
       </div>
 
+      {actionError && (
+        <div
+          role="alert"
+          className="rounded-xl bg-sx-red-tint border border-sx-red-border px-4 py-3 flex items-center justify-between gap-3 text-xs text-sx-red-text"
+        >
+          <span className="flex items-center gap-2 font-medium">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{actionError}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setActionError("")}
+            className="p-1 rounded hover:bg-sx-stone text-sx-red-text"
+            aria-label="Dismiss notification error"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Notifications List */}
       {loading || authLoading ? (
         <div className="py-20 flex flex-col items-center justify-center space-y-3">
@@ -487,8 +552,16 @@ function NotificationsContent() {
             return (
               <div
                 key={item.id}
+                role="button"
+                tabIndex={0}
                 onClick={() => handleOpenNotification(item)}
-                className={`p-4 sm:p-5 rounded-2xl border transition duration-200 cursor-pointer flex flex-col sm:flex-row items-start justify-between gap-4 ${
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    handleOpenNotification(item);
+                  }
+                }}
+                className={`p-4 sm:p-5 rounded-2xl border transition duration-200 cursor-pointer focus:outline-none focus:ring-2 focus:ring-sx-green/30 flex flex-col sm:flex-row items-start justify-between gap-4 ${
                   !item.is_read
                     ? "bg-pitch-surface border-sx-amber-border shadow-raised hover:border-amber-400"
                     : "bg-pitch-surface border-pitch-border hover:border-sx-border-strong"
@@ -592,6 +665,7 @@ function NotificationsContent() {
         <div
           role="dialog"
           aria-modal="true"
+          aria-labelledby="notification-reader-title"
           onClick={() => setReadingNotification(null)}
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in"
         >
@@ -632,7 +706,7 @@ function NotificationsContent() {
 
             {/* Notification Title & Full Body Message */}
             <div className="space-y-3">
-              <h2 className="text-lg font-bold text-sx-ink font-display">
+              <h2 id="notification-reader-title" className="text-lg font-bold text-sx-ink font-display">
                 {readingNotification.title}
               </h2>
 

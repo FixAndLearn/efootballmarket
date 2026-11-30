@@ -25,6 +25,7 @@ import { ListingCard } from "@/components/marketplace/ListingCard";
 import { ShareStorefrontBar } from "@/components/marketplace/ShareStorefrontBar";
 import { SellerReviewsSection } from "@/components/marketplace/SellerReviewsSection";
 import { getVerifiedSellerReviews } from "@/services/reviewService";
+import { getPlatformSettings } from "@/lib/settings/platformSettings";
 import { Button } from "@/components/ui/Button";
 import { Listing, Profile } from "@/types/database";
 
@@ -234,7 +235,11 @@ export default async function SellerStorefrontPage({
     permanentRedirect(storefrontPath);
   }
 
-  const reviews = await getVerifiedSellerReviews(seller.id, 8);
+  const [reviews, platformSettings] = await Promise.all([
+    getVerifiedSellerReviews(seller.id, 8),
+    getPlatformSettings(hasServiceRoleKey() ? createAdminClient() : undefined),
+  ]);
+  const inspectionHours = platformSettings.escrowInspectionHours;
   const sales = Number(seller.completed_sales_count || 0);
   const rating = Number(seller.seller_rating || 0);
   const reviewsCount = Number(seller.total_reviews_count || 0);
@@ -311,7 +316,7 @@ export default async function SellerStorefrontPage({
             <p className="text-xs text-sx-muted flex items-center gap-1.5">
               <ShieldCheck className="w-3.5 h-3.5 text-sx-green-text shrink-0" />
               <span>
-                Payments go to eFootballMarket Buy Goods Till 1572931 (via Safaricom M-Pesa) and are held by the platform during your 24-hour login check.
+                Payments go to eFootballMarket Buy Goods Till 1572931 (via Safaricom M-Pesa) and are held by the platform during your {inspectionHours}-hour login check.
               </span>
             </p>
           </div>
@@ -389,6 +394,7 @@ export default async function SellerStorefrontPage({
         totalReviewsCount={seller.total_reviews_count}
         completedSalesCount={seller.completed_sales_count}
         reviews={reviews}
+        inspectionHours={inspectionHours}
       />
     </div>
   );
