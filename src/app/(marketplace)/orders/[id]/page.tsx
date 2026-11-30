@@ -167,22 +167,21 @@ export async function generateMetadata({
 export default async function OrderDetailPage({ params }: OrderPageProps) {
   const resolved = await Promise.resolve(params);
   const supabase = await createServerSupabaseClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (!user) {
-    redirect(`/login?redirect=/orders/${resolved.id}`);
-  }
-
-  const adminSupabase = createAdminClient();
-  const primaryClient = hasServiceRoleKey() ? adminSupabase : supabase;
-
+  const primaryClient = hasServiceRoleKey() ? createAdminClient() : supabase;
   const orderService = new OrderService(primaryClient);
-  const order = await orderService.getOrderById(resolved.id);
+
+  const [authResult, order] = await Promise.all([
+    supabase.auth.getUser(),
+    orderService.getOrderById(resolved.id),
+  ]);
 
   if (!order) {
     notFound();
+  }
+
+  const user = authResult.data.user;
+  if (!user) {
+    redirect(`/login?redirect=/orders/${resolved.id}`);
   }
 
   const { data: viewerProfile } = await primaryClient

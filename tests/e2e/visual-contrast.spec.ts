@@ -555,4 +555,8 @@ test("Interactive upgrades & TOC jump links behave accurately", async ({ page })
   const missingOrderRes = await gotoAuditRoute(page, "/orders/00000000-0000-4000-8000-000000000000");
   expect(missingOrderRes?.status(), "Missing order should return 404").toBe(404);
   await expect(page.getByRole("heading", { name: "Page or Squad Not Found" })).toBeVisible();
+
+  const missingChatRes = await gotoAuditRoute(page, "/orders/00000000-0000-4000-8000-000000000000/chat");
+  expect(missingChatRes?.status(), "Missing order chat should return 404").toBe(404);
+  await expect(page.getByRole("heading", { name: "Page or Squad Not Found" })).toBeVisible();
 });
