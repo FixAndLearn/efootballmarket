@@ -1,6 +1,16 @@
 import { Listing } from "@/types/database";
+import {
+  computeBrowseFacets,
+  type BrowseFacetEntry,
+} from "@/lib/marketplace/listingFilters";
 
-export type MarketTierTabId = "budget" | "meta" | "trusted" | "swap" | "epics";
+export type MarketTierTabId =
+  | "budget"
+  | "meta"
+  | "trusted"
+  | "swap"
+  | "epics"
+  | "unlinked";
 
 export interface HomeMarketTier {
   id: MarketTierTabId;
@@ -9,6 +19,23 @@ export interface HomeMarketTier {
   floorPriceKes: number;
   headlineStat: string;
   sublabel: string;
+  browseHref: string;
+}
+
+export interface HomeHeroStats {
+  liveCount: number;
+  unlinkedCount: number;
+  swapCount: number;
+  floorPriceKes: number;
+  medianPriceKes: number;
+  peakOvr: number;
+}
+
+export interface HomeHotTag {
+  kind: "player" | "manager";
+  label: string;
+  value: string;
+  count: number;
   browseHref: string;
 }
 
@@ -43,6 +70,7 @@ export function selectSpotlightSquads(
         Number(item.epic_players_count || 0) +
         Number(item.big_time_players_count || 0);
       const imgs = Math.min(3, item.images?.length || 0);
+      const unlinkedBonus = item.konami_id_status === "unlinked" ? 80 : 0;
       const notRejected = item.verification_status === "rejected" ? -800 : 0;
       return (
         sales * 400 +
@@ -50,6 +78,7 @@ export function selectSpotlightSquads(
         ovr +
         epics * 12 +
         imgs * 60 +
+        unlinkedBonus +
         notRejected
       );
     };
@@ -92,6 +121,44 @@ export function selectSpotlightSquads(
   }
 
   return selected;
+}
+
+/**
+ * Computes real-time hero price-discovery & safety telemetry from live rows.
+ */
+export function computeHomeHeroStats(
+  listings: Listing[],
+  totalSquads = 0
+): HomeHeroStats {
+  const prices = listings
+    .map((l) => Number(l.price || 0))
+    .filter((p) => Number.isFinite(p) && p > 0)
+    .sort((a, b) => a - b);
+
+  const floorPriceKes = prices.length > 0 ? Math.round(prices[0]) : 0;
+  let medianPriceKes = 0;
+  if (prices.length > 0) {
+    const mid = Math.floor(prices.length / 2);
+    medianPriceKes =
+      prices.length % 2 === 1
+        ? Math.round(prices[mid])
+        : Math.round((prices[mid - 1] + prices[mid]) / 2);
+  }
+
+  const peakOvr =
+    listings.length > 0
+      ? Math.max(...listings.map((l) => Number(l.overall_team_strength || 0)))
+      : 0;
+
+  return {
+    liveCount: Math.max(totalSquads, listings.length),
+    unlinkedCount: listings.filter((l) => l.konami_id_status === "unlinked")
+      .length,
+    swapCount: listings.filter((l) => Boolean(l.allows_swap)).length,
+    floorPriceKes,
+    medianPriceKes,
+    peakOvr,
+  };
 }
 
 /**
@@ -149,7 +216,10 @@ export function computeHomeMarketTiers(listings: Listing[]): HomeMarketTier[] {
       Number(l.seller?.completed_sales_count || 0) >= 1 ||
       Boolean(l.seller?.is_verified_seller)
   );
-  if (proven.length > 0) {
+  const epicHeavy = listings.filter((l) => getEpics(l) >= 15);
+  const unlinked = listings.filter((l) => l.konami_id_status === "unlinked");
+
+  if (proven.length >= 2) {
     const floor = Math.min(...proven.map((l) => Number(l.price)));
     tiers.push({
       id: "trusted",
@@ -160,21 +230,29 @@ export function computeHomeMarketTiers(listings: Listing[]): HomeMarketTier[] {
       sublabel: `${proven.length} with completed trade history`,
       browseHref: "/browse?sortBy=strength_desc",
     });
-  } else {
-    const epicHeavy = listings.filter((l) => getEpics(l) >= 15);
-    if (epicHeavy.length > 0) {
-      const floor = Math.min(...epicHeavy.map((l) => Number(l.price)));
-      const peakEpics = Math.max(...epicHeavy.map(getEpics));
-      tiers.push({
-        id: "epics",
-        title: "15+ Epic Squads",
-        count: epicHeavy.length,
-        floorPriceKes: floor,
-        headlineStat: `From KES ${Math.round(floor).toLocaleString("en-KE")}`,
-        sublabel: `${epicHeavy.length} live · peak ${peakEpics} Epics`,
-        browseHref: "/browse?minEpics=15",
-      });
-    }
+  } else if (epicHeavy.length > 0) {
+    const floor = Math.min(...epicHeavy.map((l) => Number(l.price)));
+    const peakEpics = Math.max(...epicHeavy.map(getEpics));
+    tiers.push({
+      id: "epics",
+      title: "15+ Epic Squads",
+      count: epicHeavy.length,
+      floorPriceKes: floor,
+      headlineStat: `From KES ${Math.round(floor).toLocaleString("en-KE")}`,
+      sublabel: `${epicHeavy.length} live · peak ${peakEpics} Epics`,
+      browseHref: "/browse?minEpics=15",
+    });
+  } else if (unlinked.length > 0) {
+    const floor = Math.min(...unlinked.map((l) => Number(l.price)));
+    tiers.push({
+      id: "unlinked",
+      title: "Unlinked Clean IDs",
+      count: unlinked.length,
+      floorPriceKes: floor,
+      headlineStat: `From KES ${Math.round(floor).toLocaleString("en-KE")}`,
+      sublabel: `${unlinked.length} clean Google/Apple handovers`,
+      browseHref: "/browse?konami=unlinked",
+    });
   }
 
   const swapOpen = listings.filter((l) => Boolean(l.allows_swap));
@@ -192,6 +270,68 @@ export function computeHomeMarketTiers(listings: Listing[]): HomeMarketTier[] {
   }
 
   return tiers.slice(0, 4);
+}
+
+/**
+ * Extracts real, deduplicated canonical meta player & manager chips from live
+ * homepage listings so buyers can 1-tap filter by active stars/coaches.
+ */
+export function extractHomeHotTags(
+  listings: Listing[],
+  maxTotal = 8
+): HomeHotTag[] {
+  if (!listings || listings.length === 0) return [];
+
+  const entries: BrowseFacetEntry[] = listings.map((l) => ({
+    id: l.id,
+    title: l.title || "",
+    description: l.description || "",
+    price: Number(l.price || 0),
+    platform: l.platform,
+    primary_playstyle: l.primary_playstyle,
+    overall_team_strength: Number(l.overall_team_strength || 0),
+    coin_balance: Number(l.coin_balance || 0),
+    epic_players_count: Number(l.epic_players_count || 0),
+    big_time_players_count: Number(l.big_time_players_count || 0),
+    allows_swap: Boolean(l.allows_swap),
+    konami_id_status: l.konami_id_status || "unlinked",
+    manager_name: l.manager_name || null,
+    dream_team_name: l.dream_team_name || null,
+    key_players_list: Array.isArray(l.key_players_list) ? l.key_players_list : [],
+  }));
+
+  const facets = computeBrowseFacets(entries);
+  const out: HomeHotTag[] = [];
+  const seenLabels = new Set<string>();
+
+  for (const player of facets.topPlayers.slice(0, 6)) {
+    const key = player.label.toLowerCase();
+    if (seenLabels.has(key)) continue;
+    seenLabels.add(key);
+    out.push({
+      kind: "player",
+      label: player.label,
+      value: player.value,
+      count: player.count,
+      browseHref: `/browse?search=${encodeURIComponent(player.value)}`,
+    });
+  }
+
+  for (const mgr of facets.topManagers.slice(0, 3)) {
+    if (out.length >= maxTotal) break;
+    const key = mgr.label.toLowerCase();
+    if (seenLabels.has(key)) continue;
+    seenLabels.add(key);
+    out.push({
+      kind: "manager",
+      label: mgr.label,
+      value: mgr.value,
+      count: mgr.count,
+      browseHref: `/browse?manager=${encodeURIComponent(mgr.value)}`,
+    });
+  }
+
+  return out.slice(0, maxTotal);
 }
 
 /**

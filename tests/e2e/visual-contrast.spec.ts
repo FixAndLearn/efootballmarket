@@ -306,6 +306,27 @@ test("Interactive upgrades & TOC jump links behave accurately", async ({ page })
     await expect(page.locator("#quick-inspect-title")).toHaveCount(0);
   }
 
+  // Verify homepage Most Viewed sort, In Stock Now hot player filter, and desktop spotlight switcher
+  const homeSortSelect = page.getByRole("combobox", { name: "Sort squads" });
+  if (await homeSortSelect.isVisible().catch(() => false)) {
+    await homeSortSelect.selectOption("views_desc");
+    await expect(homeSortSelect).toHaveValue("views_desc");
+  }
+
+  const hotTagGroup = page.getByRole("group", { name: "Filter by live meta players and managers" });
+  if (await hotTagGroup.isVisible().catch(() => false)) {
+    const firstHotBtn = hotTagGroup.locator("button").first();
+    await firstHotBtn.click();
+    await expect(firstHotBtn).toHaveAttribute("aria-pressed", "true");
+    await page.getByRole("button", { name: /^Clear /i }).click();
+  }
+
+  const spotlightBtn2 = page.locator('button[aria-label^="Spotlight 2:"]').first();
+  if (await spotlightBtn2.isVisible().catch(() => false)) {
+    await spotlightBtn2.click();
+    await expect(spotlightBtn2).toHaveAttribute("aria-pressed", "true");
+  }
+
   // 0b. Page 2 (/browse): Smart query parsing, new filter/sort, 3-Tap Matchmaker & Grid/Table URL sync
   const browseRes = await gotoAuditRoute(page, "/browse");
   expect(browseRes?.status(), "Unexpected status on /browse").toBeLessThan(400);

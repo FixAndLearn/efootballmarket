@@ -19,7 +19,9 @@ import {
 } from "@/lib/security/publicSanitizer";
 import { parseSquadQuery } from "@/lib/search/parseSquadQuery";
 import {
+  computeHomeHeroStats,
   computeHomeMarketTiers,
+  extractHomeHotTags,
   formatRelativePulseTime,
   selectSpotlightSquads,
 } from "@/lib/home/homepageInsights";
@@ -541,10 +543,21 @@ test("Page 1 smart query parser, spotlight deduplication, market tiers, and publ
   assert.equal(spotlight.length, 2);
   assert.equal(spotlight[0].id, "top-1");
 
-  const tiers = computeHomeMarketTiers([dupA, provenTop]);
+  const provenSecond = {
+    ...dupA,
+    id: "top-2",
+    seller_id: "s-okibo-2",
+    title: "3190 OVR Android Squad",
+    price: 900,
+    overall_team_strength: 3190,
+    epic_players_count: 8,
+    allows_swap: false,
+    seller: { completed_sales_count: 1, is_verified_seller: true },
+  };
+  const tiers = computeHomeMarketTiers([dupA, provenTop, provenSecond]);
   assert.equal(tiers.some((t) => t.id === "budget" && t.floorPriceKes === 400), true);
   assert.equal(tiers.some((t) => t.id === "meta" && t.count === 1), true);
-  assert.equal(tiers.some((t) => t.id === "trusted" && t.count === 1), true);
+  assert.equal(tiers.some((t) => t.id === "trusted" && t.count === 2), true);
   assert.equal(tiers.some((t) => t.id === "swap" && t.floorPriceKes === 5000), true);
 
   // 4. Deterministic pulse timestamp & recent activity SQL migration guard
@@ -872,6 +885,31 @@ test("Page 2 browse filter validation, tokenizer, API parity, and HTML guards ho
   const comparePageSrc = readRepoFile("src/app/(marketplace)/compare/page.tsx");
   assert.equal(comparePageSrc.includes("Cost per Epic/BT"), true);
   assert.equal(comparePageSrc.includes("Key Players (Seller)"), true);
+
+  // 10. Homepage overhaul checks: hero telemetry, hot player tags, tier fallback, and de-duplicated sections
+  const heroStats = computeHomeHeroStats([typoEntryA as any, typoEntryB as any], 10);
+  assert.equal(heroStats.liveCount, 10);
+  assert.equal(heroStats.unlinkedCount, 1);
+  assert.equal(heroStats.swapCount, 1);
+  assert.equal(heroStats.floorPriceKes, 1500);
+  assert.equal(heroStats.medianPriceKes, 1650);
+  assert.equal(heroStats.peakOvr, 3200);
+
+  const hotTags = extractHomeHotTags([typoEntryA as any, typoEntryB as any]);
+  assert.equal(hotTags.some((t) => t.kind === "player" && t.label === "Bergkamp"), true);
+  assert.equal(hotTags.some((t) => t.kind === "manager" && t.label === "Beckenbauer"), true);
+
+  const tiersWithoutMultipleProven = computeHomeMarketTiers([
+    { ...typoEntryA, price: 1100, epic_players_count: 18, big_time_players_count: 0, seller: { completed_sales_count: 1 } } as any,
+    { ...typoEntryB, price: 2200, epic_players_count: 16, big_time_players_count: 0 } as any,
+  ]);
+  assert.equal(tiersWithoutMultipleProven.some((t) => t.id === "epics"), true);
+  assert.equal(tiersWithoutMultipleProven.some((t) => t.id === "trusted"), false);
+
+  const homePageSrc = readRepoFile("src/app/page.tsx");
+  assert.equal(homePageSrc.includes("Protected On Both Sides"), false);
+  assert.equal(homePageSrc.includes("Unlinked clean IDs"), true);
+  assert.equal(homePageSrc.includes("computeHomeHeroStats"), true);
 });
 
 

@@ -160,6 +160,26 @@ export function EscrowInteractivePreview() {
               </li>
             ))}
           </ul>
+
+          {/* Compact Two-Sided Protection Summary */}
+          <div className="pt-3 border-t border-sx-border/70 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div className="p-3 rounded-xl bg-sx-subtle border border-sx-border space-y-1">
+              <span className="text-[11px] font-bold text-sx-ink block">
+                For Buyers
+              </span>
+              <p className="text-[11px] text-sx-muted leading-relaxed">
+                KES 0 extra fee · 24h to verify OVR, Epics &amp; Link Data before payout releases.
+              </p>
+            </div>
+            <div className="p-3 rounded-xl bg-sx-subtle border border-sx-border space-y-1">
+              <span className="text-[11px] font-bold text-sx-ink block">
+                For Sellers
+              </span>
+              <p className="text-[11px] text-sx-muted leading-relaxed">
+                Deliver only after Till 1572931 lock · 80% paid on confirm, 20% 7-day recall hold.
+              </p>
+            </div>
+          </div>
         </div>
 
         {/* Right: Real-Math Fee & Escrow Hold Simulator */}

@@ -42,7 +42,7 @@ export function LiveActivityPulse({ events }: LiveActivityPulseProps) {
           </span>
         </div>
         <span className="text-[11px] text-sx-muted font-mono">
-          Anonymized DB events
+          Live M-Pesa &amp; Escrow Feed
         </span>
       </div>
 
