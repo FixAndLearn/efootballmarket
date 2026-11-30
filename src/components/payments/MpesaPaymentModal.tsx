@@ -130,20 +130,6 @@ export function MpesaPaymentModal({
             }
           }
         )
-        .on(
-          "postgres_changes",
-          {
-            event: "*",
-            schema: "public",
-            table: "payments",
-            filter: `order_id=eq.${orderId}`,
-          },
-          (payload: any) => {
-            if (payload.new && payload.new.status === "completed") {
-              handleCompleteSuccess();
-            }
-          }
-        )
         .subscribe();
 
       return () => {

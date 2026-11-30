@@ -265,20 +265,6 @@ export function DirectCheckoutForm({
             }
           }
         )
-        .on(
-          "postgres_changes",
-          {
-            event: "*",
-            schema: "public",
-            table: "payments",
-            filter: `order_id=eq.${createdOrderId}`,
-          },
-          (payload: any) => {
-            if (payload.new?.status === "completed") {
-              handlePaymentConfirmed(createdOrderId);
-            }
-          }
-        )
         .subscribe();
 
       return () => {

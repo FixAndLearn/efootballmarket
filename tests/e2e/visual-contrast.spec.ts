@@ -7,6 +7,9 @@ type ThemeMode = "light" | "dark";
 const PUBLIC_ROUTES = [
   { path: "/", name: "home" },
   { path: "/browse", name: "browse" },
+  { path: "/news", name: "news" },
+  { path: "/tournaments", name: "tournaments" },
+  { path: "/wanted", name: "wanted" },
   { path: "/pricing", name: "pricing" },
   { path: "/contact", name: "contact" },
   { path: "/scammer-check", name: "scammer-check" },

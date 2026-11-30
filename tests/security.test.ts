@@ -1235,6 +1235,28 @@ test("Page 2 browse filter validation, tokenizer, API parity, and HTML guards ho
 
   const uploadVaultSrc = readRepoFile("src/app/api/upload/route.ts");
   assert.equal(uploadVaultSrc.includes('from("listing_fingerprints")'), false);
+
+  // 17. Clickjacking, dead Realtime subscription & contrast-coverage guards
+  const nextConfigSrc = readRepoFile("next.config.mjs");
+  assert.equal(nextConfigSrc.includes("X-Frame-Options"), true);
+  assert.equal(nextConfigSrc.includes("SAMEORIGIN"), true);
+
+  const directCheckoutSrc = readRepoFile("src/components/marketplace/DirectCheckoutForm.tsx");
+  assert.equal(directCheckoutSrc.includes('table: "payments"'), false);
+
+  const mpesaModalFullSrc = readRepoFile("src/components/payments/MpesaPaymentModal.tsx");
+  assert.equal(mpesaModalFullSrc.includes('table: "payments"'), false);
+
+  const visualSpecSrc = readRepoFile("tests/e2e/visual-contrast.spec.ts");
+  assert.equal(visualSpecSrc.includes('path: "/news"'), true);
+  assert.equal(visualSpecSrc.includes('path: "/tournaments"'), true);
+  assert.equal(visualSpecSrc.includes('path: "/wanted"'), true);
+
+  assert.equal(housekeepingSrc.includes('rpc("prune_runtime_state")'), true);
+  assert.equal(fs.existsSync(path.join(ROOT, "src/app/(marketplace)/marketplace/page.tsx")), false);
+  assert.equal(fs.existsSync(path.join(ROOT, "src/app/seller/page.tsx")), false);
+  assert.equal(fs.existsSync(path.join(ROOT, "src/app/seller/orders/page.tsx")), false);
+  assert.equal(fs.existsSync(path.join(ROOT, "src/app/seller/orders/[id]/page.tsx")), false);
 });
 
 
