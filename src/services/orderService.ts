@@ -1,6 +1,7 @@
 import { EscrowAccount, Listing, Order, Profile } from "@/types/database";
 import { SupabaseClient } from "@supabase/supabase-js";
 import { calculateEscrowCommission } from "@/lib/utils/commission";
+import { getPlatformSettings } from "@/lib/settings/platformSettings";
 import {
   PUBLIC_SELLER_PROFILE_SELECT,
   sanitizeListingForPublic,
@@ -43,8 +44,9 @@ export class OrderService {
     }
 
     const price = Number(listing.price);
-    // Platform escrow commission: 5% based on account value, bounded between KES 50 and KES 500
-    const platformFee = calculateEscrowCommission(price);
+    // Platform escrow commission driven by system_settings.platform_fee_percent (default 5%)
+    const platformSettings = await getPlatformSettings(this.supabase);
+    const platformFee = calculateEscrowCommission(price, platformSettings.platformFeePercent);
     const sellerNetAmount = Math.max(0, price - platformFee);
     const orderNumber = this.generateOrderNumber();
 

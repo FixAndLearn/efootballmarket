@@ -185,11 +185,8 @@ export async function middleware(request: NextRequest) {
     const isSuperAdmin = isSuperAdminEmail(user.email);
 
     if (!isSuperAdmin) {
-      const { data: profile, error: profileError } = await supabase
-        .from("profiles")
-        .select("role, is_suspended")
-        .eq("id", user.id)
-        .single();
+      const { data: rpcRow, error: profileError } = await supabase.rpc("get_my_profile");
+      const profile = Array.isArray(rpcRow) ? rpcRow[0] : rpcRow;
 
       const userRole = profile?.role;
       const hasAdminRole =

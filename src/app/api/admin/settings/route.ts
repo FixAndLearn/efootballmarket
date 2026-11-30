@@ -4,6 +4,8 @@ import { isMpesaB2CConfigured, requireAdminContext, writeAdminAuditLog } from "@
 import { hasServiceRoleKey } from "@/lib/supabase/admin";
 import { dispatchAdminAlert } from "@/lib/notifications/adminAlert";
 import { sendTransactionalEmail } from "@/lib/resend";
+import { invalidatePlatformSettingsCache } from "@/lib/settings/platformSettings";
+import { mpesaClient } from "@/lib/mpesa/client";
 
 export const dynamic = "force-dynamic";
 
@@ -44,6 +46,11 @@ export async function GET() {
         ? process.env.ADMIN_EMAIL.trim().replace(/^(.{2}).+(@.+)$/, "$1***$2")
         : null,
       cronSecretConfigured: Boolean(process.env.CRON_SECRET?.trim()),
+      incomingPaymentProvider: mpesaClient.getIncomingPaymentProvider(),
+      incomingPaymentConfigured: mpesaClient.isIncomingProviderConfigured(),
+      paywaveConfigured: mpesaClient.isPaywave(),
+      paywaveWebhookSecretConfigured: Boolean(process.env.PAYWAVE_WEBHOOK_SECRET?.trim()),
+      unifiedPayConfigured: mpesaClient.isUnifiedPay(),
       mpesaStkConfigured: Boolean(
         process.env.MPESA_CONSUMER_KEY?.trim() &&
           process.env.MPESA_CONSUMER_SECRET?.trim() &&
@@ -132,6 +139,8 @@ export async function PATCH(req: NextRequest) {
     if (error || !updated) {
       return NextResponse.json({ error: "Could not save platform setting." }, { status: 500 });
     }
+
+    invalidatePlatformSettingsCache();
 
     await writeAdminAuditLog(admin, {
       actorId: user.id,

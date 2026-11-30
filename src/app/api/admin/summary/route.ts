@@ -264,12 +264,16 @@ export async function GET() {
 
     for (const o of pendingPaymentRowsRes.data || []) {
       const listing: any = Array.isArray((o as any).listing) ? (o as any).listing[0] : (o as any).listing;
+      const ageHours = Math.round(
+        (Date.now() - new Date(o.created_at).getTime()) / (60 * 60 * 1000)
+      );
+      const isStale = ageHours >= 24;
       actionItems.push({
         id: `pay-${o.id}`,
         kind: "payment_claim",
-        title: `Pending Payment · #${o.order_number}`,
-        subtitle: `${listing?.title || "Squad order"} · KES ${Number(o.total_amount || 0).toLocaleString()}`,
-        severity: "medium",
+        title: `${isStale ? "Stale " : ""}Pending Payment · #${o.order_number}`,
+        subtitle: `${listing?.title || "Squad order"} · KES ${Number(o.total_amount || 0).toLocaleString()} (${ageHours}h old)`,
+        severity: isStale ? "high" : "medium",
         href: "/admin?tab=payments",
         createdAt: o.created_at,
       });

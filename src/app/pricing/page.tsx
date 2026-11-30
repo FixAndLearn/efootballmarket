@@ -4,6 +4,9 @@ import { BadgeCheck, Wallet, Percent, Clock, ShieldCheck, ArrowRight } from "luc
 import { StandaloneDocLayout } from "@/components/legal/StandaloneDocLayout";
 import { FeeBreakdownCalculator } from "@/components/pricing/FeeBreakdownCalculator";
 import { calculateEscrowCommission } from "@/lib/utils/commission";
+import { getPlatformSettings } from "@/lib/settings/platformSettings";
+
+export const revalidate = 60;
 
 export const metadata: Metadata = {
   title: "Price Transparency — Exactly What You Pay and What the Seller Receives",
@@ -19,9 +22,11 @@ export const metadata: Metadata = {
 
 const SAMPLE_PRICES = [1500, 3000, 5000, 10000, 20000];
 
-export default function PriceTransparencyPage() {
+export default async function PriceTransparencyPage() {
+  const settings = await getPlatformSettings();
+  const feePercent = settings.platformFeePercent;
   const rows = SAMPLE_PRICES.map((price) => {
-    const fee = calculateEscrowCommission(price);
+    const fee = calculateEscrowCommission(price, feePercent);
     const net = price - fee;
     return {
       price,
@@ -41,7 +46,7 @@ export default function PriceTransparencyPage() {
       title="Price Transparency"
       subtitle="One price. One seller fee. Everything that happens to the money, in order."
       keyFacts={[
-        { label: "Seller fee", value: "5% of order value" },
+        { label: "Seller fee", value: `${feePercent}% of order value` },
         { label: "Fee floor / cap", value: "KES 50 / KES 500" },
         { label: "Buyer fee", value: "KES 0" },
         { label: "Held after confirm", value: "20% for 7 days" },
@@ -115,7 +120,7 @@ export default function PriceTransparencyPage() {
           original asking price.
         </p>
 
-        <FeeBreakdownCalculator />
+        <FeeBreakdownCalculator feePercent={feePercent} />
       </section>
 
       <section id="money-flow" className="scroll-mt-24 space-y-3 pt-6 border-t border-sx-border">

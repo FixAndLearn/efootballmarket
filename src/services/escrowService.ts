@@ -2,6 +2,7 @@ import { decryptCredential, encryptCredential } from "@/lib/encryption/crypto";
 import { dispatchAdminWhatsAppAlert } from "@/lib/notifications/adminAlert";
 import { sendBuyerCredentialsDeliveredWhatsApp, sendSellerFundsReleasedWhatsApp } from "@/lib/whatsapp/notifications";
 import { AccountDelivery, EscrowAccount, EscrowState } from "@/types/database";
+import { getPlatformSettings } from "@/lib/settings/platformSettings";
 import { SupabaseClient } from "@supabase/supabase-js";
 
 export class SecureEscrowReleaseUnavailableError extends Error {
@@ -208,8 +209,12 @@ export class EscrowService {
       return;
     }
 
-    // 24-hour inspection window deadline
-    const inspectionDeadline = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+    // Dynamic buyer inspection window from system_settings (default 24h)
+    const platformSettings = await getPlatformSettings(this.supabase);
+    const inspectionHours = platformSettings.escrowInspectionHours;
+    const inspectionDeadline = new Date(
+      Date.now() + inspectionHours * 60 * 60 * 1000
+    ).toISOString();
 
     // Update escrow state
     const { error: escrowStateError } = await this.supabase
@@ -246,7 +251,7 @@ export class EscrowService {
           recipient_id: order.buyer_id,
           type: "order_update",
           title: "Account Credentials Delivered!",
-          message: `Seller has securely delivered the Konami ID credentials for order #${order.order_number}. Please inspect the account and confirm receipt within 24 hours.`,
+          message: `Seller has securely delivered the Konami ID credentials for order #${order.order_number}. Please inspect the account and confirm receipt within ${inspectionHours} hours.`,
           action_url: `/orders/${orderId}`,
           is_read: false,
         });

@@ -38,11 +38,21 @@ export async function requireAdminContext(options?: {
   const admin = createAdminClient();
   const primaryClient = serviceRoleReady ? admin : supabase;
 
-  const { data: profile, error: profileError } = await primaryClient
-    .from("profiles")
-    .select("role, is_suspended")
-    .eq("id", user.id)
-    .maybeSingle();
+  let profile: { role?: string | null; is_suspended?: boolean | null } | null = null;
+  let profileError: any = null;
+  if (serviceRoleReady) {
+    const res = await primaryClient
+      .from("profiles")
+      .select("role, is_suspended")
+      .eq("id", user.id)
+      .maybeSingle();
+    profile = res.data;
+    profileError = res.error;
+  } else {
+    const res = await supabase.rpc("get_my_profile");
+    profile = Array.isArray(res.data) ? res.data[0] || null : res.data;
+    profileError = res.error;
+  }
 
   if (profileError || !profile || profile.is_suspended) {
     return {

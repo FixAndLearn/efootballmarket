@@ -133,11 +133,17 @@ export function AdminSettingsTab({ onFeedback }: AdminSettingsTabProps) {
           label: `Admin Alert Email (${diagnostics.adminAlertEmailPreview || "unset"})`,
           ok: diagnostics.adminAlertEmailConfigured,
         },
-        { label: `M-Pesa STK (${diagnostics.mpesaEnv})`, ok: diagnostics.mpesaStkConfigured },
-        { label: "M-Pesa B2C Payouts", ok: diagnostics.mpesaB2CConfigured },
-        { label: "M-Pesa Webhook Secret", ok: diagnostics.mpesaWebhookSecretConfigured },
-        { label: "WhatsApp Cloud API", ok: diagnostics.whatsappCloudConfigured },
-        { label: "Cron Secret Configured", ok: diagnostics.cronSecretConfigured },
+        {
+          label: `Incoming Payments (${String(diagnostics.incomingPaymentProvider || "paywave").toUpperCase()})`,
+          ok: Boolean(diagnostics.incomingPaymentConfigured),
+        },
+        { label: "PayWave API & Email", ok: Boolean(diagnostics.paywaveConfigured) },
+        { label: "PayWave Webhook Secret", ok: Boolean(diagnostics.paywaveWebhookSecretConfigured) },
+        { label: "UnifiedPay Fallback API", ok: Boolean(diagnostics.unifiedPayConfigured) },
+        { label: `Daraja STK (${diagnostics.mpesaEnv})`, ok: Boolean(diagnostics.mpesaStkConfigured) },
+        { label: "Daraja B2C Payouts", ok: Boolean(diagnostics.mpesaB2CConfigured) },
+        { label: "WhatsApp Cloud API", ok: Boolean(diagnostics.whatsappCloudConfigured) },
+        { label: "Cron Secret Configured", ok: Boolean(diagnostics.cronSecretConfigured) },
       ]
     : [];
 

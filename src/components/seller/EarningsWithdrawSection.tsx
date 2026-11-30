@@ -10,11 +10,13 @@ import { useState } from "react";
 export interface EarningsWithdrawSectionProps {
   availableBalance: number;
   escrowBalance: number;
+  minWithdrawalAmount?: number;
 }
 
 export function EarningsWithdrawSection({
   availableBalance,
   escrowBalance,
+  minWithdrawalAmount = 200,
 }: EarningsWithdrawSectionProps) {
   const router = useRouter();
   const [isOpen, setIsOpen] = useState(false);
@@ -46,7 +48,7 @@ export function EarningsWithdrawSection({
           size="lg"
           onClick={() => setIsOpen(true)}
           className="w-full sm:w-auto font-bold"
-          disabled={availableBalance < 10 && escrowBalance <= 0}
+          disabled={availableBalance < minWithdrawalAmount && escrowBalance <= 0}
         >
           <ArrowUpRight className="w-5 h-5 mr-1.5" />
           Withdraw Funds to M-Pesa
@@ -56,6 +58,7 @@ export function EarningsWithdrawSection({
       <WithdrawModal
         availableBalance={availableBalance}
         escrowBalance={escrowBalance}
+        minWithdrawalAmount={minWithdrawalAmount}
         isOpen={isOpen}
         onClose={() => setIsOpen(false)}
         onSuccess={() => {

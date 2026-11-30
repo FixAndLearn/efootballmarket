@@ -11,6 +11,7 @@ import {
   releaseIdempotencyKey,
 } from "@/lib/security/rateLimiter";
 import { calculateEscrowCommission } from "@/lib/utils/commission";
+import { getPlatformSettings } from "@/lib/settings/platformSettings";
 import { z } from "zod";
 
 export const dynamic = "force-dynamic";
@@ -224,6 +225,12 @@ export async function POST(req: NextRequest) {
 
     claimedKey = { key: idempotencyKey, ownerToken: idempotencyClaim.ownerToken };
 
+    const platformSettings = await getPlatformSettings(adminSupabase);
+    const calculatedPlatformFee = calculateEscrowCommission(
+      finalPrice,
+      platformSettings.platformFeePercent
+    );
+
     // 4. Reuse existing recent `payment_pending` order for this buyer + listing + price, or create atomically
     let order: any = null;
     const { data: reusableOrder, error: reusableOrderError } = await adminSupabase
@@ -279,8 +286,8 @@ export async function POST(req: NextRequest) {
           buyer_id: buyerId,
           seller_id: listing.seller_id,
           total_amount: finalPrice,
-          platform_fee: calculateEscrowCommission(finalPrice),
-          seller_net_amount: Math.max(0, finalPrice - calculateEscrowCommission(finalPrice)),
+          platform_fee: calculatedPlatformFee,
+          seller_net_amount: Math.max(0, finalPrice - calculatedPlatformFee),
           currency: listing.currency || "KES",
           status: "payment_pending",
         })
@@ -351,7 +358,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Could not verify escrow setup. Please retry." }, { status: 503 });
     }
 
-    const expectedFee = calculateEscrowCommission(finalPrice);
+    const expectedFee = Number(order.platform_fee ?? calculatedPlatformFee);
     const expectedNet = Math.max(0, finalPrice - expectedFee);
     if (existingEscrow) {
       if (

@@ -6,6 +6,8 @@ import { checkRateLimit } from "@/lib/security/rateLimiter";
 import { getClientIp } from "@/lib/security/guards";
 import { normalizePhoneNumber } from "@/lib/utils/phone";
 import { getMissingProfileDetails } from "@/lib/profile/completion";
+import { dispatchAdminWhatsAppAlert } from "@/lib/notifications/adminAlert";
+import { claimIdempotencyKey, completeIdempotencyKey } from "@/lib/security/rateLimiter";
 
 export const dynamic = "force-dynamic";
 
@@ -105,6 +107,31 @@ export async function POST(req: NextRequest) {
         { onConflict: "id", ignoreDuplicates: true }
       );
       if (profileUpsertError) throw profileUpsertError;
+
+      // Alert admin desk once per newly verified account creation
+      try {
+        const alertClaim = await claimIdempotencyKey<{ success: boolean }>(
+          `reg_alert_sent:${user.id}`,
+          60_000,
+          86_400_000
+        );
+        if (alertClaim.status === "acquired") {
+          dispatchAdminWhatsAppAlert({
+            eventType: "NEW_USER_REGISTERED",
+            username: finalUsername,
+            userEmail: user.email || undefined,
+            buyerPhone: phoneNumber === "+254700000000" ? "" : phoneNumber,
+          }).catch(() => {});
+          await completeIdempotencyKey(
+            `reg_alert_sent:${user.id}`,
+            alertClaim.ownerToken,
+            { success: true },
+            86_400_000
+          );
+        }
+      } catch {
+        // Non-blocking alert
+      }
     } else {
       // Only enrich placeholder fields — never touch balances, role, or verification status
       const patch: Record<string, any> = {};

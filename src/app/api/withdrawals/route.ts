@@ -10,13 +10,14 @@ import {
   releaseIdempotencyKey,
 } from "@/lib/security/rateLimiter";
 import { getClientIp } from "@/lib/security/guards";
+import { getPlatformSettings } from "@/lib/settings/platformSettings";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 
 export const dynamic = "force-dynamic";
 
 const withdrawalSchema = z.object({
-  amount: z.number().finite().positive().min(10, "Minimum withdrawal is KES 10").max(250000, "Maximum single withdrawal is KES 250,000"),
+  amount: z.number().finite().positive().max(250000, "Maximum single withdrawal is KES 250,000"),
   phoneNumber: z.string().min(9, "Valid M-Pesa phone number required"),
 });
 
@@ -50,6 +51,13 @@ export async function POST(req: NextRequest) {
     }
 
     const amount = Math.round(parsed.data.amount * 100) / 100;
+    const settings = await getPlatformSettings(hasServiceRoleKey() ? createAdminClient() : undefined);
+    if (amount < settings.minWithdrawalAmount) {
+      return NextResponse.json(
+        { error: `Minimum withdrawal amount is KES ${settings.minWithdrawalAmount.toLocaleString()}.` },
+        { status: 400 }
+      );
+    }
     const normalizedPhone = mpesaClient.normalizePhoneNumber(parsed.data.phoneNumber);
     if (!/^254[17]\d{8}$/.test(normalizedPhone)) {
       return NextResponse.json({ error: "Please enter a valid Kenyan M-Pesa phone number." }, { status: 400 });

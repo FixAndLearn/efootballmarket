@@ -6,6 +6,7 @@ import { formatCurrency } from "@/lib/utils";
 import { formatDisplayPhone } from "@/lib/utils/phone";
 import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { getPlatformSettings } from "@/lib/settings/platformSettings";
 import { AlertCircle, ArrowLeft, Building2, CheckCircle2, Clock, Smartphone } from "lucide-react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
@@ -26,19 +27,20 @@ export default async function SellerEarningsPage() {
   const serviceRoleConfigured = hasServiceRoleKey();
   const primaryClient = serviceRoleConfigured ? adminSupabase : supabase;
 
-  // Fetch seller profile balances
-  const { data: profile } = await primaryClient
-    .from("profiles")
-    .select("available_balance, escrow_balance, completed_sales_count, phone_number")
-    .eq("id", user.id)
-    .single();
-
-  // Fetch past withdrawals
-  const { data: withdrawals } = await primaryClient
-    .from("seller_withdrawals")
-    .select("*")
-    .eq("seller_id", user.id)
-    .order("created_at", { ascending: false });
+  // Fetch seller profile balances & live withdrawal minimum
+  const [{ data: profile }, { data: withdrawals }, platformSettings] = await Promise.all([
+    primaryClient
+      .from("profiles")
+      .select("available_balance, escrow_balance, completed_sales_count, phone_number")
+      .eq("id", user.id)
+      .single(),
+    primaryClient
+      .from("seller_withdrawals")
+      .select("*")
+      .eq("seller_id", user.id)
+      .order("created_at", { ascending: false }),
+    getPlatformSettings(primaryClient),
+  ]);
 
   const availableBalance = Number(profile?.available_balance || 0);
   const escrowBalance = Number(profile?.escrow_balance || 0);
@@ -75,6 +77,7 @@ export default async function SellerEarningsPage() {
       <EarningsWithdrawSection
         availableBalance={availableBalance}
         escrowBalance={escrowBalance}
+        minWithdrawalAmount={platformSettings.minWithdrawalAmount}
       />
 
       {/* Financial Cards */}

@@ -172,6 +172,7 @@ export async function POST(req: NextRequest) {
       .replace(/[^a-zA-Z0-9_-]/g, "_")
       .slice(0, 24);
     const fileName = `squad_${Date.now()}_${uniqueId}_${sanitizedOriginalName}.${ext}`;
+    const storagePath = `${user.id}/${fileName}`;
 
     // =========================================================================
     // TIER 1: Supabase Cloud Storage (Primary for Production / Vercel)
@@ -231,7 +232,7 @@ export async function POST(req: NextRequest) {
 
         const { data: uploadData, error: uploadError } = await supabase.storage
           .from(bucketName)
-          .upload(fileName, buffer, {
+          .upload(storagePath, buffer, {
             contentType: verifiedMime,
             upsert: false,
           });
@@ -239,7 +240,7 @@ export async function POST(req: NextRequest) {
         if (!uploadError && uploadData) {
           const { data: publicUrlData } = supabase.storage
             .from(bucketName)
-            .getPublicUrl(fileName);
+            .getPublicUrl(storagePath);
 
           const fingerprintId = await recordUploadFingerprint(publicUrlData.publicUrl);
 
@@ -247,7 +248,7 @@ export async function POST(req: NextRequest) {
             {
               success: true,
               url: publicUrlData.publicUrl,
-              fileName,
+              fileName: storagePath,
               size: file.size,
               mimeType: file.type,
               storageType: "supabase_storage",

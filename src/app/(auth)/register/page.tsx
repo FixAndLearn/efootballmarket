@@ -224,20 +224,6 @@ function RegisterForm() {
         return;
       }
 
-      try {
-        fetch("/api/auth/register-alert", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            username: cleanUsername,
-            email: normalizedEmail,
-            phoneNumber: internationalPhone,
-          }),
-        }).catch(() => {});
-      } catch {
-        // Non-blocking
-      }
-
       // Case A: Supabase returned an active session immediately (email auto-confirm enabled)
       if (authData.session) {
         await syncProfileAndNavigate({

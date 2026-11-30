@@ -1388,6 +1388,70 @@ test("Admin Control Center overhaul (Phase 1-3 unification, RBAC & UI regression
   assert.equal(adminBloggerUiSrc.includes("deleteCandidate"), true);
 });
 
+test("Security, RLS, system_settings wiring, and payment hygiene audit regressions (Section 20)", () => {
+  const migrationOne = readRepoFile("supabase/migrations/20261130180000_audit_security_and_integrity_fixes.sql");
+  assert.equal(migrationOne.includes("status::text IN ('draft', 'pending_review')"), true);
+  assert.equal(migrationOne.includes("guard_tournament_funded_mutations"), true);
+  assert.equal(migrationOne.includes("REVOKE SELECT (first_name, last_name, role, is_suspended) ON TABLE public.profiles FROM authenticated"), true);
+  assert.equal(migrationOne.includes("Authenticated upload own folder listing images"), true);
+
+  const migrationTwo = readRepoFile("supabase/migrations/20261130180500_revoke_pii_table_select_grants.sql");
+  assert.equal(migrationTwo.includes("REVOKE SELECT ON TABLE public.scammer_reports FROM PUBLIC, anon, authenticated"), true);
+  assert.equal(migrationTwo.includes("REVOKE SELECT ON TABLE public.wanted_requests FROM PUBLIC, anon, authenticated"), true);
+  assert.equal(migrationTwo.includes("reporter_contact"), false);
+  assert.equal(migrationTwo.includes("buyer_phone"), false);
+
+  const messagesRoute = readRepoFile("src/app/api/messages/route.ts");
+  assert.equal(messagesRoute.includes("RASTER_DATA_IMAGE_REGEX"), true);
+  assert.equal(messagesRoute.includes('u.startsWith("data:image/")'), false);
+
+  const platformSettingsSrc = readRepoFile("src/lib/settings/platformSettings.ts");
+  assert.equal(platformSettingsSrc.includes("export async function getPlatformSettings"), true);
+  assert.equal(platformSettingsSrc.includes("export function invalidatePlatformSettingsCache"), true);
+
+  for (const wiredFile of [
+    "src/app/api/payments/direct-checkout/route.ts",
+    "src/app/api/offers/route.ts",
+    "src/app/api/withdrawals/route.ts",
+    "src/app/seller/earnings/page.tsx",
+    "src/services/escrowService.ts",
+    "src/services/orderService.ts",
+    "src/app/api/cron/housekeeping/route.ts",
+    "src/app/pricing/page.tsx",
+  ]) {
+    const src = readRepoFile(wiredFile);
+    assert.equal(src.includes("getPlatformSettings"), true, `${wiredFile} must wire live system_settings`);
+  }
+
+  const adminSettingsApi = readRepoFile("src/app/api/admin/settings/route.ts");
+  assert.equal(adminSettingsApi.includes("invalidatePlatformSettingsCache"), true);
+  assert.equal(adminSettingsApi.includes("paywaveConfigured"), true);
+  assert.equal(adminSettingsApi.includes("incomingPaymentProvider"), true);
+
+  const paymentStatusApi = readRepoFile("src/app/api/payments/status/route.ts");
+  assert.equal(paymentStatusApi.includes("(?=.*[A-Z])(?=.*\\d)[A-Z0-9]{10}"), true);
+
+  const registerAlertApi = readRepoFile("src/app/api/auth/register-alert/route.ts");
+  assert.equal(registerAlertApi.includes("supabase.auth.getUser()"), true);
+  assert.equal(registerAlertApi.includes("claimIdempotencyKey"), true);
+
+  const registerPage = readRepoFile("src/app/(auth)/register/page.tsx");
+  assert.equal(registerPage.includes("/api/auth/register-alert"), false);
+
+  const middlewareSrc = readRepoFile("src/middleware.ts");
+  assert.equal(middlewareSrc.includes("get_my_profile"), true);
+
+  const reviewServiceSrc = readRepoFile("src/services/reviewService.ts");
+  assert.equal(reviewServiceSrc.includes('select("id, username, first_name")'), false);
+
+  const uploadRouteSrc = readRepoFile("src/app/api/upload/route.ts");
+  assert.equal(uploadRouteSrc.includes("`${user.id}/${fileName}`"), true);
+
+  const passwordPolicySrc = readRepoFile("src/lib/security/passwordPolicy.ts");
+  assert.equal(passwordPolicySrc.includes("COMMON_WEAK_PASSWORDS"), true);
+});
+
+
 
 
 

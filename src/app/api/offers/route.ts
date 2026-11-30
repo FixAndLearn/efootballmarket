@@ -11,6 +11,7 @@ import {
   sendSwapEscrowOpenedEmail,
 } from "@/lib/notifications/emailAlert";
 import { calculateEscrowCommission } from "@/lib/utils/commission";
+import { getPlatformSettings } from "@/lib/settings/platformSettings";
 import { checkRateLimit } from "@/lib/security/rateLimiter";
 import { getClientIp, isValidUuid, maskPhoneNumber } from "@/lib/security/guards";
 import { isUserAdmin } from "@/lib/security/adminAuth";
@@ -564,7 +565,8 @@ export async function PATCH(req: NextRequest) {
       }
 
       const topUpAmount = Math.max(100, Math.round(Number(targetOffer.offered_price || 100)));
-      const platformFee = calculateEscrowCommission(topUpAmount);
+      const platformSettings = await getPlatformSettings(supabase);
+      const platformFee = calculateEscrowCommission(topUpAmount, platformSettings.platformFeePercent);
       const sellerNetAmount = Math.max(50, topUpAmount - platformFee);
       const swapOrderNumber = `EFM-SWAP-${Date.now().toString(36).toUpperCase()}`;
 

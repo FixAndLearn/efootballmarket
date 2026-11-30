@@ -8,14 +8,18 @@ import { Button } from "@/components/ui/Button";
 
 const PRESETS = [1500, 3000, 5000, 10000, 20000];
 
-export function FeeBreakdownCalculator() {
+export function FeeBreakdownCalculator({
+  feePercent = 5,
+}: {
+  feePercent?: number;
+}) {
   const [rawInput, setRawInput] = useState("5000");
 
   const parsed = Number(rawInput.replace(/[^\d]/g, "")) || 0;
   const clampedPrice = Math.min(1000000, Math.max(0, Math.floor(parsed)));
   const isValid = clampedPrice >= 100;
 
-  const fee = isValid ? calculateEscrowCommission(clampedPrice) : 0;
+  const fee = isValid ? calculateEscrowCommission(clampedPrice, feePercent) : 0;
   const sellerTotal = Math.max(0, clampedPrice - fee);
   const upfront80 = Math.round(sellerTotal * 0.8);
   const held20 = sellerTotal - upfront80;
@@ -97,12 +101,18 @@ export function FeeBreakdownCalculator() {
         </div>
 
         <div className="p-3.5 rounded-xl bg-sx-canvas border border-sx-border space-y-1">
-          <span className="text-[11px] font-semibold text-sx-muted block">5% Service Fee</span>
+          <span className="text-[11px] font-semibold text-sx-muted block">
+            {feePercent}% Service Fee
+          </span>
           <span className="text-lg font-extrabold font-mono text-sx-ink block">
             {isValid ? kes(fee) : "—"}
           </span>
           <span className="text-[10.5px] text-sx-muted block">
-            {clampedPrice >= 10000 ? "Capped at KES 500" : clampedPrice > 0 && clampedPrice <= 1000 ? "Min floor KES 50" : "Deducted from seller"}
+            {feePercent === 5 && clampedPrice >= 10000
+              ? "Capped at KES 500"
+              : clampedPrice > 0 && clampedPrice <= 1000 && feePercent > 0
+              ? "Min floor KES 50"
+              : "Deducted from seller"}
           </span>
         </div>
 

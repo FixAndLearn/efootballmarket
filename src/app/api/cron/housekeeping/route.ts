@@ -4,6 +4,7 @@ import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { EscrowService } from "@/services/escrowService";
 import { revalidatePublicHomepageCache } from "@/lib/cache/publicHomepageCache";
 import { notifyMatchingSavedSearches } from "@/lib/marketplace/savedSearchAlerts";
+import { getPlatformSettings } from "@/lib/settings/platformSettings";
 
 export const dynamic = "force-dynamic";
 
@@ -35,6 +36,7 @@ export async function GET(req: NextRequest) {
 
     const supabase = createAdminClient();
     const escrowService = new EscrowService(supabase);
+    const platformSettings = await getPlatformSettings(supabase);
     const now = new Date();
 
 
@@ -78,7 +80,9 @@ export async function GET(req: NextRequest) {
     //    whole query with 42703 "column does not exist" on EVERY run, the error
     //    was swallowed into results.errors, and escrow was never auto-released.
     try {
-      const twentyFourHoursAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
+      const inspectionCutoff = new Date(
+        now.getTime() - platformSettings.escrowInspectionHours * 60 * 60 * 1000
+      ).toISOString();
 
       const { data: deliveredOrders, error: deliveredErr } = await supabase
         .from("orders")
@@ -118,7 +122,7 @@ export async function GET(req: NextRequest) {
 
           const deadlinePassed = deadline
             ? deadline < now.toISOString()
-            : Boolean(deliveredAt && deliveredAt < twentyFourHoursAgo);
+            : Boolean(deliveredAt && deliveredAt < inspectionCutoff);
 
           if (!deadlinePassed) continue;
 
@@ -166,12 +170,13 @@ export async function GET(req: NextRequest) {
         console.error("[housekeeping]", `Step 2 error: ${step2Err?.message}`);
     }
 
-    // 3. Cancel abandoned `payment_pending` orders (>24h with no completed payment or manual receipt)
+    // 3. Cancel abandoned `payment_pending` orders (>24h with no completed payment or >72h with unverified manual claim)
     try {
       const staleOrderCutoff = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
+      const staleManualClaimCutoff = new Date(now.getTime() - 72 * 60 * 60 * 1000).toISOString();
       const { data: stalePendingOrders } = await supabase
         .from("orders")
-        .select("id, listing_id")
+        .select("id, listing_id, created_at")
         .eq("status", "payment_pending")
         .lt("created_at", staleOrderCutoff);
 
@@ -179,16 +184,30 @@ export async function GET(req: NextRequest) {
         for (const staleOrd of stalePendingOrders) {
           const { data: payments } = await supabase
             .from("payments")
-            .select("id, status, raw_callback")
+            .select("id, status, raw_callback, created_at")
             .eq("order_id", staleOrd.id);
 
-          const hasProtectedPayment = (payments || []).some((p: any) => {
-            if (p.status === "completed") return true;
+          const hasCompletedPayment = (payments || []).some((p: any) => p.status === "completed");
+          if (hasCompletedPayment) continue;
+
+          const hasFreshManualClaim = (payments || []).some((p: any) => {
             const cb = p.raw_callback;
-            return cb && typeof cb === "object" && Boolean(cb.buyer_submitted_receipt);
+            if (!cb || typeof cb !== "object" || !cb.buyer_submitted_receipt) return false;
+            const submittedAt = typeof cb.submitted_at === "string" ? cb.submitted_at : p.created_at;
+            return Boolean(submittedAt && submittedAt > staleManualClaimCutoff);
           });
 
-          if (!hasProtectedPayment) {
+          if (!hasFreshManualClaim) {
+            await supabase
+              .from("payments")
+              .update({
+                status: "failed",
+                result_desc: "Abandoned or unverified manual receipt claim expired after 72h",
+                updated_at: now.toISOString(),
+              })
+              .eq("order_id", staleOrd.id)
+              .eq("status", "pending");
+
             await supabase
               .from("orders")
               .update({ status: "cancelled", updated_at: now.toISOString() })

@@ -339,9 +339,9 @@ export async function POST(req: NextRequest) {
     const orderId = rawOrderId.trim();
     const cleanReceipt = String(rawReceipt).trim().toUpperCase();
 
-    if (!/^[A-Z0-9]{8,12}$/.test(cleanReceipt)) {
+    if (!/^(?=.*[A-Z])(?=.*\d)[A-Z0-9]{10}$/.test(cleanReceipt)) {
       return NextResponse.json(
-        { error: "Enter a valid 8–12 character Safaricom M-Pesa receipt code." },
+        { error: "Enter a valid 10-character Safaricom M-Pesa receipt code (letters and digits, e.g. UJI9EA6SM1)." },
         { status: 400, headers: NO_CACHE_HEADERS }
       );
     }

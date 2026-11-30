@@ -10,12 +10,13 @@ import { useState } from "react";
 export interface WithdrawModalProps {
   availableBalance: number;
   escrowBalance?: number;
+  minWithdrawalAmount?: number;
   isOpen: boolean;
   onClose: () => void;
   onSuccess: () => void;
 }
 
-export function WithdrawModal({ availableBalance, escrowBalance = 0, isOpen, onClose, onSuccess }: WithdrawModalProps) {
+export function WithdrawModal({ availableBalance, escrowBalance = 0, minWithdrawalAmount = 200, isOpen, onClose, onSuccess }: WithdrawModalProps) {
   const [amount, setAmount] = useState("");
   const [phoneNumber, setPhoneNumber] = useState("");
   const [loading, setLoading] = useState(false);
@@ -36,8 +37,8 @@ export function WithdrawModal({ availableBalance, escrowBalance = 0, isOpen, onC
       return;
     }
 
-    if (parsedAmount < 10) {
-      setError("Minimum withdrawal amount is KES 10.");
+    if (parsedAmount < minWithdrawalAmount) {
+      setError(`Minimum withdrawal amount is KES ${minWithdrawalAmount.toLocaleString()}.`);
       setLoading(false);
       return;
     }
@@ -133,12 +134,12 @@ export function WithdrawModal({ availableBalance, escrowBalance = 0, isOpen, onC
             <Input
               label="Withdrawal Amount (KES)"
               type="number"
-              min={10}
+              min={minWithdrawalAmount}
               max={availableBalance}
               placeholder="e.g. 500"
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
-              helperText={`Minimum withdrawal threshold: KES 10 (Up to ${formatCurrency(availableBalance)})`}
+              helperText={`Minimum withdrawal threshold: KES ${minWithdrawalAmount.toLocaleString()} (Up to ${formatCurrency(availableBalance)})`}
               required
             />
 

@@ -4,6 +4,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { getSupabaseCookieOptions } from "@/lib/supabase/cookieOptions";
 import { getMissingProfileDetails } from "@/lib/profile/completion";
+import { dispatchAdminWhatsAppAlert } from "@/lib/notifications/adminAlert";
+import { claimIdempotencyKey, completeIdempotencyKey } from "@/lib/security/rateLimiter";
 
 export const dynamic = "force-dynamic";
 
@@ -190,6 +192,30 @@ export async function GET(request: NextRequest) {
         );
         if (roleUpsertError) {
           throw new Error(`OAuth role bootstrap failed: ${roleUpsertError.message}`);
+        }
+
+        try {
+          const alertClaim = await claimIdempotencyKey<{ success: boolean }>(
+            `reg_alert_sent:${user.id}`,
+            60_000,
+            86_400_000
+          );
+          if (alertClaim.status === "acquired") {
+            dispatchAdminWhatsAppAlert({
+              eventType: "NEW_USER_REGISTERED",
+              username: baseUsername,
+              userEmail: user.email || undefined,
+              buyerPhone: metadata.phone_number || "",
+            }).catch(() => {});
+            await completeIdempotencyKey(
+              `reg_alert_sent:${user.id}`,
+              alertClaim.ownerToken,
+              { success: true },
+              86_400_000
+            );
+          }
+        } catch {
+          // Non-blocking alert
         }
       }
     } catch (profileError) {
