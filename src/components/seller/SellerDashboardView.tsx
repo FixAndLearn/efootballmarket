@@ -23,6 +23,7 @@ import {
 import { WithdrawModal } from "@/components/seller/WithdrawModal";
 import { WhatsAppFlyerModal } from "@/components/seller/WhatsAppFlyerModal";
 import { FastBuyLinkButton } from "@/components/marketplace/FastBuyLinkButton";
+import { ShareStatusCardButton } from "@/components/marketplace/ShareStatusCardButton";
 import { SellerListingOffersPanel } from "@/components/marketplace/SellerListingOffersPanel";
 import { SellerAvailabilityPingsPanel } from "@/components/seller/SellerAvailabilityPingsPanel";
 import { Badge } from "@/components/ui/Badge";
@@ -203,6 +204,31 @@ export function SellerDashboardView({
           </div>
         </div>
       </div>
+
+      {/* EFM Trust Check Homepage Boost Banner (only shown when seller is not yet Trust-Checked) */}
+      {!sellerProfile.is_efm_trust_verified && (
+        <div className="rounded-xl bg-sx-green-tint border border-sx-green-border p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-sx-canvas border border-sx-green-border flex items-center justify-center text-sx-green-text shrink-0">
+              <ShieldCheck className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-sm font-extrabold text-sx-ink font-display">
+                Unlock Featured Drop Spotlight + Green Verified Seller Badge
+              </h2>
+              <p className="text-xs text-sx-ink-soft mt-0.5 leading-relaxed">
+                EFM Trust-Checked sellers receive automatic priority placement in the homepage Spotlight Deck and higher buyer conversion on M-Pesa checkout.
+              </p>
+            </div>
+          </div>
+          <Link href="/seller/verification" className="shrink-0">
+            <Button variant="primary" size="sm">
+              <span>Apply for EFM Trust Check</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </Button>
+          </Link>
+        </div>
+      )}
 
       {/* 1. Active Escrow Orders FIRST so sellers never miss handovers or OTP requests */}
       {pendingOrders.length > 0 && (
@@ -421,6 +447,11 @@ export function SellerDashboardView({
                           <ImageIcon className="w-3.5 h-3.5 text-sx-muted" />
                           <span>Flyer</span>
                         </button>
+                        <ShareStatusCardButton
+                          listingId={item.id}
+                          squadLabel={item.title}
+                          variant="compact"
+                        />
                       </>
                     )}
 

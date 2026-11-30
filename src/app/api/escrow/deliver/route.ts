@@ -12,6 +12,7 @@ const deliverSchema = z.object({
   konamiPassword: z.string().min(4, "Password must be at least 4 characters"),
   backupCodes: z.string().optional(),
   transferInstructions: z.string().optional(),
+  deliverySide: z.enum(["seller", "buyer"]).optional().default("seller"),
 });
 
 export async function POST(req: NextRequest) {

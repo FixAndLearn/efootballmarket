@@ -5,7 +5,12 @@ import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { ListingOffer } from "@/types/database";
 import { normalizePhoneNumber, formatWhatsAppPhone } from "@/lib/utils/phone";
 import { dispatchAdminWhatsAppAlert } from "@/lib/notifications/adminAlert";
-import { sendSellerOfferNotificationEmail } from "@/lib/notifications/emailAlert";
+import {
+  sendBuyerOfferUpdateEmail,
+  sendSellerOfferNotificationEmail,
+  sendSwapEscrowOpenedEmail,
+} from "@/lib/notifications/emailAlert";
+import { calculateEscrowCommission } from "@/lib/utils/commission";
 import { checkRateLimit } from "@/lib/security/rateLimiter";
 import { getClientIp, isValidUuid, maskPhoneNumber } from "@/lib/security/guards";
 import { isUserAdmin } from "@/lib/security/adminAuth";
@@ -450,7 +455,7 @@ export async function PATCH(req: NextRequest) {
       !offer_id ||
       typeof offer_id !== "string" ||
       !isValidUuid(offer_id) ||
-      !["accept", "counter", "decline", "buyer_accept_counter"].includes(action)
+      !["accept", "counter", "decline", "buyer_accept_counter", "accept_swap"].includes(action)
     ) {
       return NextResponse.json({ error: "Valid Offer ID and action are required" }, { status: 400 });
     }
@@ -491,6 +496,173 @@ export async function PATCH(req: NextRequest) {
     const listingSellerId = listingObj?.seller_id;
     const listingTitle = listingObj?.title || "eFootball Squad";
     const listingPrice = Number(listingObj?.price || targetOffer.original_price || 0);
+
+    // Helper: lookup user email cleanly without failing offer transitions
+    const lookupBuyerEmail = async (uid?: string | null): Promise<string | null> => {
+      if (!uid) return null;
+      try {
+        const { data: prof } = await supabase
+          .from("profiles")
+          .select("email")
+          .eq("id", uid)
+          .maybeSingle();
+        if (prof?.email && String(prof.email).includes("@")) return String(prof.email);
+        const { data } = await supabase.auth.admin.getUserById(uid);
+        return data?.user?.email || null;
+      } catch {
+        return null;
+      }
+    };
+
+    // Seller accepts a Swap Proposal -> opens a 2-Sided Swap Escrow Room
+    if (action === "accept_swap") {
+      const isSellerOwner = targetOffer.seller_id === user.id || listingSellerId === user.id;
+      if (!isSellerOwner && !callerIsAdmin) {
+        return NextResponse.json(
+          { error: "Forbidden: Only the squad seller can accept this swap proposal." },
+          { status: 403 }
+        );
+      }
+      if (targetOffer.status !== "pending") {
+        return NextResponse.json({ error: "This swap proposal is no longer pending." }, { status: 409 });
+      }
+      if (listingObj?.status !== "published" || listingObj?.deleted_at) {
+        return NextResponse.json({ error: "This listing is no longer available for swap." }, { status: 409 });
+      }
+
+      const offerText = `${targetOffer.note || ""} ${targetOffer.message || ""}`.trim();
+      if (!offerText.startsWith("[SWAP PROPOSAL]")) {
+        return NextResponse.json({ error: "This offer is not a swap proposal." }, { status: 400 });
+      }
+
+      let swapBuyerId: string | null = targetOffer.buyer_id || null;
+      if (!swapBuyerId && targetOffer.buyer_phone) {
+        const norm = normalizePhoneNumber(String(targetOffer.buyer_phone));
+        if (norm.isValid) {
+          const { data: matchedProfiles } = await supabase
+            .from("profiles")
+            .select("id")
+            .eq("phone_number", norm.international)
+            .limit(2);
+          if (matchedProfiles?.length === 1) {
+            swapBuyerId = matchedProfiles[0].id;
+          }
+        }
+      }
+
+      if (!swapBuyerId) {
+        return NextResponse.json(
+          {
+            error:
+              "Ask the trader to sign in to their eFootballMarket account and re-submit the swap proposal so we can lock both accounts inside the 2-Sided Swap Escrow Room.",
+          },
+          { status: 409 }
+        );
+      }
+      if (swapBuyerId === listingSellerId) {
+        return NextResponse.json({ error: "Cannot open a swap room with yourself." }, { status: 400 });
+      }
+
+      const topUpAmount = Math.max(100, Math.round(Number(targetOffer.offered_price || 100)));
+      const platformFee = calculateEscrowCommission(topUpAmount);
+      const sellerNetAmount = Math.max(50, topUpAmount - platformFee);
+      const swapOrderNumber = `EFM-SWAP-${Date.now().toString(36).toUpperCase()}`;
+
+      // Optional embedded swap listing ID tag e.g. [SWAP_ID:<uuid>]
+      const swapListingMatch = offerText.match(/\[SWAP_ID:([0-9a-f-]{36})\]/i);
+      const swapBuyerListingId =
+        swapListingMatch && isValidUuid(swapListingMatch[1]) ? swapListingMatch[1] : null;
+
+      const { data: swapOrder, error: orderErr } = await supabase
+        .from("orders")
+        .insert({
+          order_number: swapOrderNumber,
+          listing_id: targetOffer.listing_id,
+          buyer_id: swapBuyerId,
+          seller_id: listingSellerId,
+          total_amount: topUpAmount,
+          platform_fee: platformFee,
+          seller_net_amount: sellerNetAmount,
+          currency: "KES",
+          status: "payment_pending",
+          order_type: "swap",
+          swap_offer_id: targetOffer.id,
+          swap_summary: offerText,
+          swap_buyer_listing_id: swapBuyerListingId,
+        })
+        .select("*")
+        .single();
+
+      if (orderErr || !swapOrder) {
+        console.error("Swap order creation failed:", orderErr?.message);
+        return NextResponse.json(
+          { error: "Could not initialize 2-Sided Swap Escrow Room." },
+          { status: 500 }
+        );
+      }
+
+      const { error: escrowErr } = await supabase.from("escrow_accounts").insert({
+        order_id: swapOrder.id,
+        buyer_id: swapBuyerId,
+        seller_id: listingSellerId,
+        gross_amount: topUpAmount,
+        fee_amount: platformFee,
+        net_amount: sellerNetAmount,
+        currency: "KES",
+        escrow_state: "pending",
+      });
+
+      if (escrowErr) {
+        console.error("Swap escrow initialization failed:", escrowErr.message);
+        return NextResponse.json(
+          { error: "Swap order created but escrow ledger failed to initialize." },
+          { status: 500 }
+        );
+      }
+
+      await supabase
+        .from("listing_offers")
+        .update({
+          status: "accepted",
+          buyer_id: swapBuyerId,
+          expires_at: new Date(now.getTime() + 24 * 3600 * 1000).toISOString(),
+          updated_at: now.toISOString(),
+        })
+        .eq("id", offer_id);
+
+      const swapRoomUrl = `/orders/${swapOrder.id}`;
+      try {
+        await supabase.from("notifications").insert({
+          recipient_id: swapBuyerId,
+          type: "order_update",
+          title: `Swap Accepted! Dual Escrow Room Open (#${swapOrderNumber})`,
+          message: `The seller accepted your swap proposal for "${listingTitle}". Lock the KES ${topUpAmount.toLocaleString()} top-up escrow to begin 2-sided credential exchange.`,
+          action_url: swapRoomUrl,
+          is_read: false,
+        });
+      } catch {
+        // non-blocking
+      }
+
+      const buyerEmail = await lookupBuyerEmail(swapBuyerId);
+      if (buyerEmail) {
+        sendSwapEscrowOpenedEmail({
+          buyerEmail,
+          buyerName: targetOffer.buyer_name || "Trader",
+          orderId: swapOrder.id,
+          orderNumber: swapOrderNumber,
+          listingTitle,
+          topUpAmount,
+        }).catch(() => {});
+      }
+
+      return NextResponse.json({
+        success: true,
+        swapOrderId: swapOrder.id,
+        swapRoomUrl,
+        message: `2-Sided Swap Escrow Room (#${swapOrderNumber}) is now open!`,
+      });
+    }
 
     // Buyer accepting a seller's counter-offer -> converts into an accepted checkout offer
     if (action === "buyer_accept_counter") {
@@ -703,7 +875,7 @@ export async function PATCH(req: NextRequest) {
       updated_at: now.toISOString(),
     };
 
-    // 3. In-App Notification to Buyer (if registered account)
+    // 3. In-App Notification + Email to Buyer
     if (targetOffer.buyer_id) {
       const notifTitle =
         action === "accept"
@@ -725,11 +897,35 @@ export async function PATCH(req: NextRequest) {
           type: "offer_response",
           title: notifTitle,
           message: notifMessage,
-          action_url: action === "accept" ? checkoutUrl : `/listings/${targetOffer.listing_id}`,
+          action_url:
+            action === "accept"
+              ? checkoutUrl
+              : action === "counter"
+              ? `/pay/${targetOffer.listing_id}?offerId=${encodeURIComponent(targetOffer.id)}`
+              : `/listings/${targetOffer.listing_id}`,
           is_read: false,
         });
       } catch (e) {
         console.warn("Buyer in-app notification error:", e);
+      }
+
+      if (action === "accept" || action === "counter") {
+        const buyerEmail = await lookupBuyerEmail(targetOffer.buyer_id);
+        if (buyerEmail) {
+          sendBuyerOfferUpdateEmail({
+            buyerEmail,
+            buyerName: targetOffer.buyer_name || "Buyer",
+            listingId: targetOffer.listing_id,
+            listingTitle,
+            offerId: targetOffer.id,
+            status: action,
+            amountKes:
+              action === "accept"
+                ? Number(targetOffer.offered_price)
+                : Number(finalCounter || targetOffer.offered_price),
+            sellerNote: sellerNoteText || null,
+          }).catch(() => {});
+        }
       }
     }
 

@@ -480,4 +480,24 @@ test("Interactive upgrades & TOC jump links behave accurately", async ({ page })
     await expect(page.getByText("Cost per Epic/BT")).toBeVisible();
     await expect(page.getByText("Key Players (Seller)")).toBeVisible();
   }
+
+  // 8. Verify live Fair-Value Comps API & WhatsApp Status Card generator
+  const compsRes = await page.request.get(
+    "/api/listings/comps?ovr=3200&epics=10&coins=500&platform=android&konami=unlinked&price=2500"
+  );
+  expect(compsRes.status()).toBe(200);
+  const compsJson = await compsRes.json();
+  expect(typeof compsJson.fairPriceKes).toBe("number");
+  expect(compsJson.fairPriceKes).toBeGreaterThanOrEqual(500);
+
+  const listApiRes = await page.request.get("/api/listings?limit=1");
+  if (listApiRes.ok()) {
+    const listJson = await listApiRes.json();
+    const firstId = listJson?.listings?.[0]?.id;
+    if (firstId) {
+      const cardRes = await page.request.get(`/api/listings/${firstId}/card?format=square`);
+      expect(cardRes.status()).toBe(200);
+      expect(cardRes.headers()["content-type"]).toContain("image/png");
+    }
+  }
 });

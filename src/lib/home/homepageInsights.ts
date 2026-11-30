@@ -65,6 +65,7 @@ export function selectSpotlightSquads(
     const score = (item: Listing) => {
       const sales = Number(item.seller?.completed_sales_count || 0);
       const verified = item.seller?.is_verified_seller ? 1 : 0;
+      const efmTrustChecked = item.seller?.is_efm_trust_verified ? 1 : 0;
       const ovr = Number(item.overall_team_strength || 0);
       const epics =
         Number(item.epic_players_count || 0) +
@@ -74,6 +75,7 @@ export function selectSpotlightSquads(
       const notRejected = item.verification_status === "rejected" ? -800 : 0;
       return (
         sales * 400 +
+        efmTrustChecked * 500 +
         verified * 350 +
         ovr +
         epics * 12 +

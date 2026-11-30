@@ -27,9 +27,8 @@ import {
 } from "@/lib/home/homepageInsights";
 import { evaluatePasswordPolicy } from "@/lib/security/passwordPolicy";
 import { normalizeAppPathname, shouldShowFooter } from "@/lib/layout/footerVisibility";
-import {
+import { computeBrowseFacets,
   buildPreFilledWantedHref,
-  computeBrowseFacets,
   computeMarketSnapshot,
   countMatchingListingsForWanted,
   expandManagerFilterAliases,
@@ -41,6 +40,9 @@ import {
   tokenizeSearchQuery,
   type BrowseFacetEntry,
 } from "@/lib/marketplace/listingFilters";
+import { parseEfootballSquadText } from "@/lib/marketplace/screenshotAnalyzer";
+import { computeListingFairValue } from "@/lib/marketplace/fairValue";
+import { hashDistance } from "@/lib/security/listingVerification";
 import { savedSearchMatchesListing } from "@/lib/marketplace/savedSearchAlerts";
 import { ListingService } from "@/services/listingService";
 
@@ -910,6 +912,82 @@ test("Page 2 browse filter validation, tokenizer, API parity, and HTML guards ho
   assert.equal(homePageSrc.includes("Protected On Both Sides"), false);
   assert.equal(homePageSrc.includes("Unlinked clean IDs"), true);
   assert.equal(homePageSrc.includes("computeHomeHeroStats"), true);
+
+  // 11. Five Pro Features invariants: OCR Smart-Paste parser, Fair Value Comps, dHash distance,
+  //     Spotlight Trust Boost, Duplicate Screenshot Block, Drop Alerts, and Dual-Sided Swap Escrow
+  const pasted = parseEfootballSquadText(
+    "Selling my 3218 OVR Android squad! 14 Epic & Big Time cards, Gullit, Vieira, Messi, Maldini. Manager Xabi Alonso 88. 650 coins. Clean Unlinked Konami ID. Price 3,500 KES"
+  );
+  assert.equal(pasted.overallTeamStrength, 3218);
+  assert.equal(pasted.epicPlayersCount, 14);
+  assert.equal(pasted.coinBalance, 650);
+  assert.equal(pasted.platform, "android");
+  assert.equal(pasted.konamiIdStatus, "unlinked");
+  assert.equal(pasted.managerName, "Xabi Alonso 88");
+  assert.equal(pasted.priceKes, 3500);
+  assert.equal(pasted.keyPlayers.includes("Gullit"), true);
+  assert.equal(pasted.keyPlayers.includes("Vieira"), true);
+
+  assert.equal(hashDistance("01010101", "01010101"), 0);
+  assert.equal(hashDistance("01010101", "01010100"), 1);
+
+  const comps = computeListingFairValue(
+    {
+      overall_team_strength: 3210,
+      epic_players_count: 12,
+      coin_balance: 500,
+      platform: "android",
+      konami_id_status: "unlinked",
+      price: 1500,
+    },
+    [
+      { price: 2400, overall_team_strength: 3200, epic_players_count: 11, platform: "android" },
+      { price: 2600, overall_team_strength: 3220, epic_players_count: 13, platform: "android" },
+      { price: 2800, overall_team_strength: 3215, epic_players_count: 12, platform: "android" },
+      { price: 2200, overall_team_strength: 3190, epic_players_count: 10, platform: "ios" },
+    ]
+  );
+  assert.equal(comps.sampleSize, 4);
+  assert.equal(comps.verdict, "steal");
+  assert.ok(comps.fairPriceKes >= 2200 && comps.fairPriceKes <= 2800);
+
+  const trustBoosted = selectSpotlightSquads([
+    {
+      id: "unverified-a",
+      price: 2000,
+      overall_team_strength: 3200,
+      epic_players_count: 10,
+      views_count: 20,
+      seller: { is_efm_trust_verified: false },
+      images: [{ image_url: "https://example.com/a.jpg" }],
+    } as any,
+    {
+      id: "verified-b",
+      price: 2000,
+      overall_team_strength: 3190,
+      epic_players_count: 10,
+      views_count: 5,
+      seller: { is_efm_trust_verified: true },
+      images: [{ image_url: "https://example.com/b.jpg" }],
+    } as any,
+  ]);
+  assert.equal(trustBoosted[0]?.id, "verified-b");
+
+  const uploadSrc = readRepoFile("src/app/api/upload/route.ts");
+  assert.equal(uploadSrc.includes("DUPLICATE_SCREENSHOT"), true);
+  assert.equal(uploadSrc.includes("listing_image_fingerprints"), true);
+
+  const escrowServiceSrc = readRepoFile("src/services/escrowService.ts");
+  assert.equal(escrowServiceSrc.includes("confirmSwapSide"), true);
+  assert.equal(escrowServiceSrc.includes("swap_buyer_confirmed_at"), true);
+  assert.equal(escrowServiceSrc.includes("deliverySide"), true);
+
+  const controllerSrc = readRepoFile("src/components/escrow/OrderEscrowController.tsx");
+  assert.equal(controllerSrc.includes("2-Sided Swap Escrow Room"), true);
+  assert.equal(controllerSrc.includes("/api/escrow/swap-confirm"), true);
+
+  const dropAlertsSrc = readRepoFile("src/app/api/drop-alerts/route.ts");
+  assert.equal(dropAlertsSrc.includes("guest_drop_alerts"), true);
 });
 
 

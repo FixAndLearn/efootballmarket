@@ -11,6 +11,13 @@ import { watermarkSquadImage } from "@/lib/utils/watermark";
 import { calculateEscrowCommission } from "@/lib/utils/commission";
 import { getShortPlatformLabel, getShortPlaystyleLabel } from "@/lib/utils";
 import {
+  computeCanvasImageFingerprint,
+  parseEfootballSquadText,
+  scanScreenshotWithBrowserOcr,
+} from "@/lib/marketplace/screenshotAnalyzer";
+import { FairValueMeter } from "@/components/marketplace/FairValueMeter";
+import { ShareStatusCardButton } from "@/components/marketplace/ShareStatusCardButton";
+import {
   POPULAR_META_MANAGERS,
   POPULAR_META_PLAYERS,
   POPULAR_SWAP_PRESETS,
@@ -122,6 +129,74 @@ export default function CreateListingPage() {
   const [uploadingImages, setUploadingImages] = useState(false);
   const [uploadError, setUploadError] = useState("");
   const [isDragOver, setIsDragOver] = useState(false);
+  const [ocrScanning, setOcrScanning] = useState(false);
+  const [ocrAutoFilledFields, setOcrAutoFilledFields] = useState<string[]>([]);
+  const [linkDataAutoVerified, setLinkDataAutoVerified] = useState(false);
+  const [pastePanelOpen, setPastePanelOpen] = useState(false);
+  const [pasteText, setPasteText] = useState("");
+
+  const applyExtractedSquadFacts = (
+    facts: ReturnType<typeof parseEfootballSquadText>,
+    overwriteTyped = false
+  ) => {
+    const filled: string[] = [];
+
+    if (facts.overallTeamStrength && (overwriteTyped || !overallStrength)) {
+      setOverallStrength(String(facts.overallTeamStrength));
+      filled.push(`${facts.overallTeamStrength} OVR`);
+    }
+    if (facts.epicPlayersCount && (overwriteTyped || !epicCount)) {
+      setEpicCount(String(facts.epicPlayersCount));
+      filled.push(`${facts.epicPlayersCount} Epics`);
+    }
+    if (facts.coinBalance && (overwriteTyped || !coinBalance)) {
+      setCoinBalance(String(facts.coinBalance));
+      filled.push(`${facts.coinBalance.toLocaleString()} Coins`);
+    }
+    if (facts.priceKes && (overwriteTyped || !price)) {
+      setPrice(String(facts.priceKes));
+      filled.push(`KES ${facts.priceKes.toLocaleString()}`);
+    }
+    if (facts.platform && overwriteTyped) {
+      setPlatform(facts.platform);
+      filled.push(getShortPlatformLabel(facts.platform));
+    }
+    if (facts.playstyle) {
+      setPlaystyle(facts.playstyle);
+      const playstyleLabel = getShortPlaystyleLabel(facts.playstyle);
+      if (playstyleLabel) filled.push(playstyleLabel);
+    }
+    if (facts.formation) {
+      setFormation(facts.formation);
+      filled.push(facts.formation);
+    }
+    if (facts.managerName && (overwriteTyped || !managerName)) {
+      setManagerName(facts.managerName);
+      filled.push(facts.managerName);
+    }
+    if (facts.konamiIdStatus) {
+      setKonamiStatus(facts.konamiIdStatus);
+      if (facts.linkVerifiedNotLinked) {
+        setLinkDataAutoVerified(true);
+        filled.push("Link Data = Not Linked");
+      }
+    }
+    if (facts.keyPlayers.length > 0) {
+      const existing = keyPlayersInput
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const merged = Array.from(new Set([...existing, ...facts.keyPlayers]));
+      if (merged.length > existing.length) {
+        setKeyPlayersInput(merged.join(", "));
+        filled.push(`${facts.keyPlayers.slice(0, 3).join(", ")}`);
+      }
+    }
+
+    if (filled.length > 0) {
+      setOcrAutoFilledFields((prev) => Array.from(new Set([...prev, ...filled])));
+    }
+  };
 
   const numericPrice = Number(price) || 0;
   const platformFee = numericPrice >= 100 ? calculateEscrowCommission(numericPrice) : 0;
@@ -199,12 +274,31 @@ export default function CreateListingPage() {
       const validTypes = ["image/jpeg", "image/png", "image/webp", "image/jpg"];
       const newUploaded: UploadedImage[] = [];
 
-      for (const file of filesToUpload) {
+      for (let i = 0; i < filesToUpload.length; i++) {
+        const file = filesToUpload[i];
         if (!validTypes.includes(file.type.toLowerCase())) {
           throw new Error(`"${file.name}" is unsupported. Upload PNG, JPG, or WebP.`);
         }
         if (file.size > 10 * 1024 * 1024) {
           throw new Error(`"${file.name}" exceeds the 10MB limit.`);
+        }
+
+        // Compute pre-watermark perceptual dHash + run non-blocking OCR on first screenshots
+        const fp = await computeCanvasImageFingerprint(file).catch(() => null);
+        let detectedOvr: number | undefined;
+        if (images.length + i < 3) {
+          setOcrScanning(true);
+          try {
+            const facts = await scanScreenshotWithBrowserOcr(file);
+            if (facts) {
+              detectedOvr = facts.overallTeamStrength;
+              applyExtractedSquadFacts(facts, false);
+            }
+          } catch {
+            // non-blocking OCR fallback
+          } finally {
+            setOcrScanning(false);
+          }
         }
 
         let processedFile = file;
@@ -219,6 +313,10 @@ export default function CreateListingPage() {
 
         const formData = new FormData();
         formData.append("file", processedFile);
+        if (fp?.dhashBits) formData.append("dhashBits", fp.dhashBits);
+        if (fp?.width) formData.append("width", String(fp.width));
+        if (fp?.height) formData.append("height", String(fp.height));
+        if (detectedOvr) formData.append("ocrOvr", String(detectedOvr));
 
         const res = await fetch("/api/upload", {
           method: "POST",
@@ -456,8 +554,13 @@ export default function CreateListingPage() {
             </Link>
           </div>
 
-          <div className="flex flex-col sm:flex-row justify-center gap-3">
-            <Link href="/notifications" className="inline-flex min-h-11 items-center justify-center rounded-xl bg-sx-green px-5 text-sm font-bold text-white hover:bg-sx-green-hover">
+          <div className="flex flex-col sm:flex-row justify-center gap-3 flex-wrap">
+            <ShareStatusCardButton
+              listingId={submissionResult.id}
+              squadLabel={buildSuggestedHeadline()}
+              variant="primary"
+            />
+            <Link href="/notifications" className="inline-flex min-h-11 items-center justify-center rounded-xl border border-sx-border-strong bg-sx-canvas px-5 text-sm font-bold text-sx-ink hover:bg-sx-stone">
               Open Notifications
             </Link>
             <Link href="/dashboard/seller" className="inline-flex min-h-11 items-center justify-center rounded-xl border border-sx-border-strong bg-sx-canvas px-5 text-sm font-bold text-sx-ink hover:bg-sx-stone">
@@ -619,6 +722,71 @@ export default function CreateListingPage() {
           {uploadError && (
             <p className="text-xs text-sx-red-text font-medium">{uploadError}</p>
           )}
+
+          {(ocrScanning || ocrAutoFilledFields.length > 0 || linkDataAutoVerified) && (
+            <div className="rounded-lg bg-sx-green-tint border border-sx-green-border px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-sx-green-text font-semibold">
+                {ocrScanning ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    <span>Scanning screenshot for OVR, Playstyle, Link status &amp; Players...</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      Auto-detected &amp; verified unique photo:{" "}
+                      <strong className="text-sx-ink">{ocrAutoFilledFields.join(" · ")}</strong>
+                    </span>
+                  </>
+                )}
+              </div>
+              {linkDataAutoVerified && (
+                <span className="px-2 py-0.5 rounded-full bg-sx-green text-white text-[10px] font-bold">
+                  Link Data = Not Linked ✓
+                </span>
+              )}
+            </div>
+          )}
+
+          <div className="rounded-lg bg-sx-canvas border border-sx-border p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-sx-ink flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-sx-green-text" />
+                <span>Already wrote a WhatsApp or TikTok squad caption?</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setPastePanelOpen((prev) => !prev)}
+                className="text-xs font-bold text-sx-green-text hover:underline cursor-pointer"
+              >
+                {pastePanelOpen ? "Hide" : "Smart-Paste Caption →"}
+              </button>
+            </div>
+            {pastePanelOpen && (
+              <div className="space-y-2 pt-1">
+                <textarea
+                  rows={2}
+                  value={pasteText}
+                  onChange={(e) => setPasteText(e.target.value)}
+                  placeholder="e.g. 3225 OVR Quick Counter Android, 18 Epics (Gullit, Vieira, Maldini), 950 coins, Xabi Alonso, Not Linked, KES 3,500"
+                  className="w-full rounded-md bg-sx-subtle border border-sx-border-strong p-2.5 text-xs text-sx-ink placeholder:text-sx-muted focus:outline-none focus:border-sx-green"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const facts = parseEfootballSquadText(pasteText);
+                    applyExtractedSquadFacts(facts, true);
+                    setPastePanelOpen(false);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sx-green hover:bg-sx-green-hover text-white text-xs font-bold cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Extract Specs &amp; Fill Form</span>
+                </button>
+              </div>
+            )}
+          </div>
 
           {images.length > 0 && (
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 pt-1">
@@ -902,14 +1070,25 @@ export default function CreateListingPage() {
           </div>
         </section>
 
-        {/* Step 3: Seller-set pricing + Swap Option */}
+        {/* Step 3: Fair Value Meter, Ask Price & Swap Option */}
         <section className="rounded-xl bg-sx-subtle border border-sx-border p-5 sm:p-6 space-y-4">
           <h2 className="text-base font-bold text-sx-ink font-display">
-            3. Ask Price, Swap Option &amp; M-Pesa Payout
+            3. Fair Value Meter, Ask Price &amp; M-Pesa Payout
           </h2>
           <p className="text-xs text-sx-muted leading-relaxed">
-            Set your own asking price. We do not calculate or recommend a market price; you can review current listings for comparison. Your final payout estimate below reflects the platform fee only.
+            Live Kenyan market comps update as you fill in OVR, Epics, Coins, and Konami Link status — pick a 1-tap Fast-Sale or Fair Market price below or set your own ask.
           </p>
+
+          <FairValueMeter
+            ovr={Number(overallStrength) || 3100}
+            epics={Number(epicCount) || 0}
+            coins={Number(coinBalance) || 0}
+            platform={platform}
+            konamiStatus={konamiStatus}
+            askingPrice={numericPrice}
+            onSelectPrice={(val) => setPrice(String(val))}
+            mode="seller"
+          />
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
             <Input

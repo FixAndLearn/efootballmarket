@@ -14,7 +14,7 @@ import { Button } from "@/components/ui/Button";
 import { formatCurrency } from "@/lib/utils";
 import { createClient } from "@/lib/supabase/client";
 import { EscrowState, Order, OrderStatus } from "@/types/database";
-import { AlertCircle, AlertTriangle, CheckCircle2, Clock, FileText, KeyRound, Lock, MessageSquare, Send, ShieldAlert, ShieldCheck, Smartphone } from "lucide-react";
+import { AlertCircle, AlertTriangle, CheckCircle2, Clock, FileText, KeyRound, Lock, MessageSquare, Repeat2, Send, ShieldAlert, ShieldCheck, Smartphone } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useEffect } from "react";
@@ -28,12 +28,20 @@ export function OrderEscrowController({ order, currentUserId }: OrderEscrowContr
   const router = useRouter();
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
   const [isRevealModalOpen, setIsRevealModalOpen] = useState(false);
+  const [revealSide, setRevealSide] = useState<"seller" | "buyer">("seller");
   const [isDisputeModalOpen, setIsDisputeModalOpen] = useState(false);
   const [isRecallModalOpen, setIsRecallModalOpen] = useState(false);
   const [isReceiptModalOpen, setIsReceiptModalOpen] = useState(false);
 
   const isBuyer = currentUserId === order.buyer_id;
   const isSeller = currentUserId === order.seller_id;
+  const isSwapOrder = order.order_type === "swap";
+  const sellerDelivered = Boolean(order.escrow?.delivered_at);
+  const buyerDelivered = Boolean(order.escrow?.swap_buyer_delivered_at);
+  const sellerConfirmed = Boolean(order.escrow?.swap_seller_confirmed_at);
+  const buyerConfirmed = Boolean(order.escrow?.swap_buyer_confirmed_at);
+  const [swapConfirming, setSwapConfirming] = useState(false);
+  const [swapError, setSwapError] = useState("");
 
   const [currentStatus, setCurrentStatus] = useState<OrderStatus | string>(order.status);
   const [currentEscrowState, setCurrentEscrowState] = useState<EscrowState>(
@@ -181,8 +189,94 @@ export function OrderEscrowController({ order, currentUserId }: OrderEscrowContr
     }
   };
 
+  const handleConfirmSwapSide = async () => {
+    setSwapConfirming(true);
+    setSwapError("");
+    try {
+      const res = await fetch("/api/escrow/swap-confirm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ orderId: order.id }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Could not confirm swap side.");
+      refreshPage();
+    } catch (err: any) {
+      setSwapError(err.message || "Could not confirm swap side.");
+    } finally {
+      setSwapConfirming(false);
+    }
+  };
+
+  const openRevealForSide = (side: "seller" | "buyer") => {
+    setRevealSide(side);
+    setIsRevealModalOpen(true);
+  };
+
   return (
     <div className="space-y-6">
+      {/* 2-Sided Swap Escrow Room Overview Banner */}
+      {isSwapOrder && (
+        <div className="rounded-2xl bg-sx-green-tint border border-sx-green-border p-4 sm:p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <div className="w-8 h-8 rounded-lg bg-sx-canvas border border-sx-green-border flex items-center justify-center text-sx-green-text">
+                <Repeat2 className="w-4 h-4" />
+              </div>
+              <div>
+                <h2 className="text-sm sm:text-base font-extrabold text-sx-ink font-display">
+                  2-Sided Swap Escrow Room
+                </h2>
+                <p className="text-[11px] text-sx-muted">
+                  Both traders encrypt Konami IDs into the vault before confirming receipt. Neither squad settles alone.
+                </p>
+              </div>
+            </div>
+            <span className="px-2.5 py-1 rounded-full bg-sx-canvas border border-sx-green-border text-[11px] font-bold text-sx-green-text">
+              {(sellerConfirmed ? 1 : 0) + (buyerConfirmed ? 1 : 0)} / 2 Confirmed
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+            <div className="p-3 rounded-xl bg-sx-canvas border border-sx-border">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-sx-muted block">
+                Seller&apos;s Squad
+              </span>
+              <span className="font-bold text-sx-ink line-clamp-1 mt-0.5 block">
+                {order.listing?.title || "Primary Squad"}
+              </span>
+              <span className={`text-[11px] font-semibold mt-1 block ${sellerDelivered ? "text-sx-green-text" : "text-sx-amber-text"}`}>
+                {sellerDelivered ? "✓ Credentials Encrypted" : "Waiting Seller Delivery"}
+              </span>
+            </div>
+
+            <div className="p-3 rounded-xl bg-sx-canvas border border-sx-border">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-sx-muted block">
+                Buyer&apos;s Trade-In Squad
+              </span>
+              <span className="font-bold text-sx-ink line-clamp-1 mt-0.5 block">
+                {order.swap_buyer_listing?.title || order.swap_summary || "Trade-In Konami Squad"}
+              </span>
+              <span className={`text-[11px] font-semibold mt-1 block ${buyerDelivered ? "text-sx-green-text" : "text-sx-amber-text"}`}>
+                {buyerDelivered ? "✓ Trade-In Encrypted" : "Waiting Buyer Delivery"}
+              </span>
+            </div>
+
+            <div className="p-3 rounded-xl bg-sx-canvas border border-sx-border">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-sx-muted block">
+                M-Pesa Top-Up Escrow
+              </span>
+              <span className="font-mono font-extrabold text-sx-green-text text-sm mt-0.5 block">
+                {formatCurrency(order.total_amount, order.currency)}
+              </span>
+              <span className="text-[11px] text-sx-muted mt-1 block">
+                Releases only when both sides confirm
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Escrow Progress Stepper */}
       <div className="bg-pitch-surface border border-pitch-border rounded-2xl p-4 sm:p-6 shadow-xl space-y-4 overflow-hidden">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -306,8 +400,140 @@ export function OrderEscrowController({ order, currentUserId }: OrderEscrowContr
         </div>
       )}
 
+      {/* Stage 2 & 3 for Dual-Sided Swap Escrow */}
+      {isSwapOrder && (currentStatus === "escrow_locked" || currentStatus === "seller_delivered") && (
+        <div className="space-y-5">
+          {/* Step A: My Side Delivery */}
+          {(isSeller ? !sellerDelivered : isBuyer ? !buyerDelivered : false) ? (
+            <CredentialsDeliveryForm
+              orderId={order.id}
+              deliverySide={isSeller ? "seller" : "buyer"}
+              heading={
+                isSeller
+                  ? "Step 1: Deliver Your Squad Konami Credentials"
+                  : "Step 1: Deliver Your Trade-In Squad Konami Credentials"
+              }
+              onDelivered={refreshPage}
+            />
+          ) : (
+            <div className="bg-pitch-surface border border-sx-green-border rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-sx-green-text flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>Your Side Credentials Encrypted in Vault</span>
+                </h3>
+                <p className="text-xs text-sx-muted mt-0.5">
+                  Your counterparty can now inspect and verify your Konami ID handover.
+                </p>
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => openRevealForSide(isSeller ? "seller" : "buyer")}
+              >
+                <KeyRound className="w-4 h-4 mr-1.5" />
+                <span>View What I Delivered</span>
+              </Button>
+            </div>
+          )}
+
+          {/* Step B: Counterparty Inspection & Mutual Swap Confirmation */}
+          <div className="bg-pitch-surface border border-pitch-border rounded-2xl p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h3 className="text-base font-bold text-sx-ink">
+                  Step 2: Inspect Counterparty Squad &amp; Confirm Mutual Handover
+                </h3>
+                <p className="text-xs text-sx-muted mt-0.5">
+                  Verify squad players, change email + password + 2FA, and confirm zero Google Play / Apple Game Center links before clicking confirm.
+                </p>
+              </div>
+              <Link href={`/orders/${order.id}/chat`} className="shrink-0">
+                <Button variant="primary" size="sm">
+                  <MessageSquare className="w-3.5 h-3.5" />
+                  <span>Open OTP Chat</span>
+                </Button>
+              </Link>
+            </div>
+
+            {(isBuyer ? sellerDelivered : buyerDelivered) ? (
+              <div className="space-y-4">
+                <div className="p-4 rounded-xl bg-pitch-card border border-pitch-border flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h4 className="text-sm font-bold text-sx-ink">
+                      {isBuyer ? "Seller's Squad Credentials Ready" : "Buyer's Trade-In Credentials Ready"}
+                    </h4>
+                    <p className="text-xs text-sx-muted mt-0.5">
+                      Open the encrypted vault to log into eFootball and verify ownership.
+                    </p>
+                  </div>
+                  <Button
+                    variant="gold"
+                    size="sm"
+                    onClick={() => openRevealForSide(isBuyer ? "seller" : "buyer")}
+                  >
+                    <KeyRound className="w-4 h-4 mr-1.5" />
+                    <span>Reveal Counterparty Credentials</span>
+                  </Button>
+                </div>
+
+                {swapError && (
+                  <div className="p-3 rounded-lg bg-sx-red-tint border border-sx-red-border text-sx-red-text text-xs flex items-center gap-2">
+                    <ShieldAlert className="w-4 h-4 shrink-0" />
+                    <span>{swapError}</span>
+                  </div>
+                )}
+
+                {(isSeller ? sellerConfirmed : buyerConfirmed) ? (
+                  <div className="p-4 rounded-xl bg-sx-green-tint border border-sx-green-border text-xs text-sx-green-text font-semibold flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    <span>
+                      You confirmed receipt! Waiting for your counterparty&apos;s confirmation to finalize the swap and release the KES {Number(order.total_amount).toLocaleString()} top-up.
+                    </span>
+                  </div>
+                ) : (
+                  <div className="flex flex-col sm:flex-row items-center gap-3">
+                    <Button
+                      variant="gold"
+                      size="lg"
+                      className="w-full sm:flex-1 font-bold"
+                      onClick={handleConfirmSwapSide}
+                      isLoading={swapConfirming}
+                      disabled={!(sellerDelivered && buyerDelivered)}
+                    >
+                      <ShieldCheck className="w-4 h-4 mr-2" />
+                      <span>
+                        {sellerDelivered && buyerDelivered
+                          ? "Confirm Squad Received & Bound (My Side)"
+                          : "Waiting for Both Sides to Deliver First"}
+                      </span>
+                    </Button>
+                    <Button
+                      variant="danger"
+                      size="md"
+                      className="w-full sm:w-auto"
+                      onClick={() => setIsDisputeModalOpen(true)}
+                    >
+                      <ShieldAlert className="w-4 h-4 mr-2" />
+                      <span>Dispute Swap</span>
+                    </Button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="p-4 rounded-xl bg-sx-amber-tint border border-sx-amber-border text-xs text-sx-amber-text flex items-center gap-2.5">
+                <Clock className="w-4 h-4 shrink-0 animate-pulse" />
+                <span>
+                  Waiting for your counterparty to submit encrypted Konami credentials above before inspection begins.
+                </span>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Stage 2: Escrow Locked (Seller delivering credentials via form or chat) */}
-      {currentStatus === "escrow_locked" && (
+      {!isSwapOrder && currentStatus === "escrow_locked" && (
         <div>
           {isSeller ? (
             <CredentialsDeliveryForm orderId={order.id} onDelivered={refreshPage} />
@@ -445,7 +671,7 @@ export function OrderEscrowController({ order, currentUserId }: OrderEscrowContr
       )}
 
       {/* Stage 3: Seller Delivered (Buyer Reviewing & 2-Way Code Transfer Window) */}
-      {currentStatus === "seller_delivered" && (
+      {!isSwapOrder && currentStatus === "seller_delivered" && (
         <div className="bg-pitch-surface border border-pitch-border rounded-2xl p-6 space-y-5">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
@@ -747,7 +973,15 @@ export function OrderEscrowController({ order, currentUserId }: OrderEscrowContr
       <CredentialsRevealModal
         orderId={order.id}
         isOpen={isRevealModalOpen}
-        isSeller={isSeller}
+        isSeller={isSwapOrder ? revealSide === (isSeller ? "seller" : "buyer") : isSeller}
+        deliverySide={isSwapOrder ? revealSide : "seller"}
+        titleOverride={
+          isSwapOrder
+            ? revealSide === "buyer"
+              ? "Buyer's Trade-In Konami Credentials"
+              : "Seller's Squad Konami Credentials"
+            : undefined
+        }
         onClose={() => setIsRevealModalOpen(false)}
         onConfirmedRelease={() => {
           setIsRevealModalOpen(false);

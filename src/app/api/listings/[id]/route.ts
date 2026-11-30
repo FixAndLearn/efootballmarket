@@ -124,14 +124,16 @@ export async function PATCH(
     const listingId = (await params).id;
 
     let previousStatus: string | null = null;
-    if (isAdmin && listingData.status === "published") {
-      const { data: beforeRow } = await primaryClient
-        .from("listings")
-        .select("status")
-        .eq("id", listingId)
-        .maybeSingle();
-      previousStatus = beforeRow?.status ?? null;
-    }
+    let previousPrice: number | null = null;
+    const { data: beforeRow } = await primaryClient
+      .from("listings")
+      .select("status, price")
+      .eq("id", listingId)
+      .maybeSingle();
+    previousStatus = beforeRow?.status ?? null;
+    previousPrice = beforeRow?.price !== undefined && beforeRow?.price !== null
+      ? Number(beforeRow.price)
+      : null;
 
     const updated = await service.updateListing(
       listingId,
@@ -141,14 +143,32 @@ export async function PATCH(
       isAdmin
     );
 
-    if (
+    const becamePublished =
       isAdmin &&
       updated.status === "published" &&
       previousStatus !== null &&
-      previousStatus !== "published"
-    ) {
-      await notifyMatchingSavedSearches(adminSupabase, updated).catch((notifyErr) =>
+      previousStatus !== "published";
+
+    const droppedSignificantly =
+      updated.status === "published" &&
+      previousStatus === "published" &&
+      previousPrice !== null &&
+      previousPrice > 0 &&
+      Number(updated.price) < previousPrice &&
+      (previousPrice - Number(updated.price)) / previousPrice >= 0.1;
+
+    if (becamePublished) {
+      await notifyMatchingSavedSearches(adminSupabase, updated, {
+        reason: "new_listing",
+      }).catch((notifyErr) =>
         console.warn("Saved search alert notification failed:", notifyErr)
+      );
+    } else if (droppedSignificantly && previousPrice !== null) {
+      await notifyMatchingSavedSearches(adminSupabase, updated, {
+        reason: "price_drop",
+        oldPrice: previousPrice,
+      }).catch((notifyErr) =>
+        console.warn("Price drop alert notification failed:", notifyErr)
       );
     }
 

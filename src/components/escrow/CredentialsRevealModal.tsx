@@ -2,12 +2,14 @@
 
 import { Button } from "@/components/ui/Button";
 import { Check, Copy, Eye, KeyRound, MessageSquare, ShieldAlert, ShieldCheck, X } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 export interface CredentialsRevealModalProps {
   orderId: string;
   isOpen: boolean;
   isSeller?: boolean;
+  deliverySide?: "seller" | "buyer";
+  titleOverride?: string;
   onClose: () => void;
   onConfirmedRelease?: () => void;
   onOpenDispute: () => void;
@@ -17,6 +19,8 @@ export function CredentialsRevealModal({
   orderId,
   isOpen,
   isSeller = false,
+  deliverySide = "seller",
+  titleOverride,
   onClose,
   onConfirmedRelease,
   onOpenDispute,
@@ -31,6 +35,11 @@ export function CredentialsRevealModal({
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [error, setError] = useState("");
 
+  useEffect(() => {
+    setCredentials(null);
+    setError("");
+  }, [deliverySide, orderId, isOpen]);
+
   const fetchCredentials = async () => {
     setLoading(true);
     setError("");
@@ -38,7 +47,7 @@ export function CredentialsRevealModal({
       const res = await fetch("/api/escrow/reveal", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ orderId }),
+        body: JSON.stringify({ orderId, deliverySide }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to reveal credentials");
@@ -75,7 +84,7 @@ export function CredentialsRevealModal({
           </div>
           <div>
             <h3 className="text-base font-bold text-sx-ink">
-              {isSeller ? "Delivered Opening Credentials" : "Initial Konami ID Opening Credentials"}
+              {titleOverride || (isSeller ? "Delivered Opening Credentials" : "Initial Konami ID Opening Credentials")}
             </h3>
             <p className="text-xs text-sx-muted">
               {isSeller ? "AES-256-GCM Vault Record" : "Step 1 of 4: Initial Login Information"}

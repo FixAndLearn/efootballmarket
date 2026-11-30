@@ -107,17 +107,24 @@ export function extractStrengthFromText(text: string): number | null {
 }
 
 /**
- * Optional OCR. `tesseract.js` is not in package.json; if it is absent we fall
- * back to manual review instead of failing the import and breaking the build.
+ * Optional OCR. Skip spawning heavy node workers inside serverless Vercel lambdas
+ * (the browser performs live Tesseract OCR pre-upload, and sharp perceptual hashes
+ * enforce screenshot uniqueness on the server).
  */
 async function tryOcr(buffer: Buffer): Promise<string | null> {
+  if (process.env.VERCEL === "1" || process.env.DISABLE_SERVER_OCR === "1") {
+    return null;
+  }
   try {
     const dynamicRequire = eval("require") as NodeRequire;
     const tesseract = dynamicRequire("tesseract.js");
-    const {
-      data: { text },
-    } = await tesseract.recognize(buffer, "eng");
-    return typeof text === "string" ? text : null;
+    const timeoutPromise = new Promise<null>((resolve) =>
+      setTimeout(() => resolve(null), 3000)
+    );
+    const recognizePromise = tesseract
+      .recognize(buffer, "eng")
+      .then((res: any) => (typeof res?.data?.text === "string" ? res.data.text : null));
+    return await Promise.race([recognizePromise, timeoutPromise]);
   } catch {
     return null;
   }

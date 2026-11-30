@@ -351,7 +351,12 @@ export function SaveSearchAlertButton({
               </Link>
             </div>
           </div>
-          <QuietAlertOptIn topic="new_squads" compact />
+          <QuietAlertOptIn
+            topic={filters.search || filters.platform || filters.minStrength || filters.minEpics || filters.maxPrice ? "custom_filter" : "new_squads"}
+            searchQuery={filters.search}
+            filters={filters}
+            compact
+          />
         </div>
       )}
     </div>

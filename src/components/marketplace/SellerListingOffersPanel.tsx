@@ -5,6 +5,7 @@ import { createClient } from "@/lib/supabase/client";
 import { ListingOffer } from "@/types/database";
 import { formatCurrency, formatSmartListingTitle } from "@/lib/utils";
 import { Button } from "@/components/ui/Button";
+import Link from "next/link";
 import {
   Handshake,
   CheckCircle2,
@@ -19,6 +20,7 @@ import {
   Edit3,
   ChevronDown,
   ChevronUp,
+  Repeat2,
 } from "lucide-react";
 
 interface SellerListingOffersPanelProps {
@@ -35,8 +37,14 @@ export function SellerListingOffersPanel({
   const [offers, setOffers] = useState<ListingOffer[]>(initialOffers || []);
   const [loading, setLoading] = useState(!initialOffers);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<{ [offerId: string]: string }>({});
   const [actionResult, setActionResult] = useState<{
-    [offerId: string]: { checkoutUrl?: string; buyerWhatsAppUrl?: string; message: string };
+    [offerId: string]: {
+      checkoutUrl?: string;
+      swapRoomUrl?: string;
+      buyerWhatsAppUrl?: string;
+      message: string;
+    };
   }>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
@@ -112,11 +120,12 @@ export function SellerListingOffersPanel({
 
   const handleAction = async (
     offerId: string,
-    action: "accept" | "counter" | "decline",
+    action: "accept" | "counter" | "decline" | "accept_swap",
     counterPrice?: number,
     note?: string
   ) => {
     setActionLoading(offerId);
+    setActionError((prev) => ({ ...prev, [offerId]: "" }));
     try {
       const res = await fetch("/api/offers", {
         method: "PATCH",
@@ -134,6 +143,7 @@ export function SellerListingOffersPanel({
           ...prev,
           [offerId]: {
             checkoutUrl: data.checkoutUrl,
+            swapRoomUrl: data.swapRoomUrl,
             buyerWhatsAppUrl: data.buyerWhatsAppUrl,
             message: data.message || `Offer ${action}ed successfully`,
           },
@@ -141,9 +151,17 @@ export function SellerListingOffersPanel({
         setActiveCounterOfferId(null);
         setActiveDeclineOfferId(null);
         fetchOffers();
+      } else {
+        setActionError((prev) => ({
+          ...prev,
+          [offerId]: data.error || "Could not update offer.",
+        }));
       }
-    } catch (err) {
-      console.error("Action error:", err);
+    } catch (err: any) {
+      setActionError((prev) => ({
+        ...prev,
+        [offerId]: err?.message || "Could not update offer.",
+      }));
     } finally {
       setActionLoading(null);
     }
@@ -251,12 +269,28 @@ export function SellerListingOffersPanel({
               </div>
 
               {/* Action Result / Link sharing */}
+              {actionError[offer.id] && (
+                <p className="text-xs text-sx-red-text font-semibold">
+                  {actionError[offer.id]}
+                </p>
+              )}
+
               {result && (
                 <div className="p-3 rounded-xl bg-sx-green-tint border border-sx-green-border space-y-2 text-xs animate-in fade-in">
                   <span className="font-bold text-sx-green-text block">
                     {result.message}
                   </span>
                   <div className="flex items-center gap-2 flex-wrap">
+                    {result.swapRoomUrl && (
+                      <Link
+                        href={result.swapRoomUrl}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sx-green hover:bg-sx-green-hover text-white font-bold text-[11px]"
+                      >
+                        <Repeat2 className="w-3.5 h-3.5" />
+                        <span>Open 2-Sided Swap Escrow Room &rarr;</span>
+                      </Link>
+                    )}
+
                     {result.checkoutUrl && (
                       <button
                         type="button"
@@ -288,21 +322,37 @@ export function SellerListingOffersPanel({
                 <div className="space-y-3 pt-1">
                   {!isCountering && !isDeclining && (
                     <div className="flex items-center gap-2 flex-wrap">
-                      {/* Accept Button */}
-                      <Button
-                        variant="gold"
-                        size="sm"
-                        className="flex-1 font-bold text-xs py-2"
-                        disabled={actionLoading === offer.id}
-                        onClick={() => handleAction(offer.id, "accept")}
-                      >
-                        {actionLoading === offer.id ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        ) : (
-                          <CheckCircle2 className="w-3.5 h-3.5 mr-1" />
-                        )}
-                        <span>Accept (KES {offer.offered_price.toLocaleString()})</span>
-                      </Button>
+                      {String(offer.note || "").startsWith("[SWAP PROPOSAL]") ? (
+                        <Button
+                          variant="gold"
+                          size="sm"
+                          className="flex-1 font-bold text-xs py-2"
+                          disabled={actionLoading === offer.id}
+                          onClick={() => handleAction(offer.id, "accept_swap")}
+                        >
+                          {actionLoading === offer.id ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Repeat2 className="w-3.5 h-3.5 mr-1" />
+                          )}
+                          <span>Accept Swap (+ KES {offer.offered_price.toLocaleString()}) &amp; Open Escrow Room</span>
+                        </Button>
+                      ) : (
+                        <Button
+                          variant="gold"
+                          size="sm"
+                          className="flex-1 font-bold text-xs py-2"
+                          disabled={actionLoading === offer.id}
+                          onClick={() => handleAction(offer.id, "accept")}
+                        >
+                          {actionLoading === offer.id ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <CheckCircle2 className="w-3.5 h-3.5 mr-1" />
+                          )}
+                          <span>Accept (KES {offer.offered_price.toLocaleString()})</span>
+                        </Button>
+                      )}
 
                       {/* Counter Button */}
                       <Button

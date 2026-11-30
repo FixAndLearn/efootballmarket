@@ -437,3 +437,162 @@ export async function sendSellerListingReviewEmail(params: {
     idempotencyKey: params.idempotencyKey,
   });
 }
+
+function escapeEmailHtml(value: string): string {
+  return String(value || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+/**
+ * Alerts a buyer (signed-in saved search or guest drop alert) when a matching
+ * squad goes live or drops by >=10% in price.
+ */
+export async function sendDropAlertMatchEmail(params: {
+  toEmail: string;
+  reason: "new_listing" | "price_drop" | "favorite_price_drop";
+  listingId: string;
+  listingTitle: string;
+  ovr: number;
+  epics: number;
+  coins: number;
+  platform: string;
+  priceKes: number;
+  oldPriceKes?: number;
+  unsubscribeUrl?: string;
+  idempotencyKey: string;
+}) {
+  const isPriceDrop = params.reason !== "new_listing" && Number(params.oldPriceKes || 0) > params.priceKes;
+  const dropPct = isPriceDrop
+    ? Math.round(((Number(params.oldPriceKes) - params.priceKes) / Number(params.oldPriceKes)) * 100)
+    : 0;
+
+  const subject = isPriceDrop
+    ? `Price Drop (-${dropPct}%): ${params.listingTitle} now KES ${params.priceKes.toLocaleString()}`
+    : `Squad Drop Alert: ${params.listingTitle} (${params.ovr} OVR) · KES ${params.priceKes.toLocaleString()}`;
+
+  const inspectUrl = `https://www.efootballmarket.co.ke/listings/${encodeURIComponent(params.listingId)}`;
+  const checkoutUrl = `https://www.efootballmarket.co.ke/pay/${encodeURIComponent(params.listingId)}`;
+
+  const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;padding:24px 12px;background:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border:1px solid #e2e8f0;border-radius:14px;overflow:hidden">
+        <tr><td style="padding:18px 22px;background:#047857;color:#ffffff;font-weight:800;font-size:13px">eFootballMarket · ${isPriceDrop ? "Price Drop Alert" : "Live Squad Alert"}</td></tr>
+        <tr><td style="padding:24px 22px">
+          <h1 style="margin:0 0 8px;font-size:20px;line-height:1.3">${escapeEmailHtml(params.listingTitle)}</h1>
+          <p style="margin:0 0 16px;color:#475569;font-size:14px;line-height:1.55">
+            ${isPriceDrop ? `A squad matching your alert just dropped ${dropPct}% from KES ${Number(params.oldPriceKes).toLocaleString()} to <strong>KES ${params.priceKes.toLocaleString()}</strong>.` : `A new squad matching your saved alert just went live with Till 1572931 escrow protection.`}
+          </p>
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px">
+            <tr><td style="padding:10px 14px;color:#64748b;font-size:12px;font-weight:700">Team Strength</td><td style="padding:10px 14px;color:#0f172a;font-size:13px;font-weight:800">${params.ovr} OVR · ${escapeEmailHtml(params.platform.toUpperCase())}</td></tr>
+            <tr><td style="padding:10px 14px;border-top:1px solid #e2e8f0;color:#64748b;font-size:12px;font-weight:700">Epics &amp; Coins</td><td style="padding:10px 14px;border-top:1px solid #e2e8f0;color:#0f172a;font-size:13px">${params.epics} Epics · ${params.coins.toLocaleString()} Coins</td></tr>
+            <tr><td style="padding:10px 14px;border-top:1px solid #e2e8f0;color:#64748b;font-size:12px;font-weight:700">Escrow Price</td><td style="padding:10px 14px;border-top:1px solid #e2e8f0;color:#047857;font-size:15px;font-weight:800">KES ${params.priceKes.toLocaleString()} (KES 0 buyer fee)</td></tr>
+          </table>
+          <p style="margin:20px 0 12px;text-align:center">
+            <a href="${inspectUrl}" style="display:inline-block;padding:12px 20px;border-radius:9px;background:#047857;color:#ffffff;text-decoration:none;font-size:13px;font-weight:800;margin-right:8px">Inspect Squad</a>
+            <a href="${checkoutUrl}" style="display:inline-block;padding:12px 20px;border-radius:9px;background:#0f172a;color:#ffffff;text-decoration:none;font-size:13px;font-weight:800">M-Pesa Checkout</a>
+          </p>
+          ${params.unsubscribeUrl ? `<p style="margin:18px 0 0;font-size:11px;color:#94a3b8;text-align:center"><a href="${escapeEmailHtml(params.unsubscribeUrl)}" style="color:#64748b">Unsubscribe from this alert</a></p>` : ""}
+        </td></tr>
+      </table>
+    </td></tr></table>
+  </body></html>`;
+
+  return sendTransactionalEmail({
+    to: params.toEmail,
+    subject,
+    html,
+    text: `${subject}\n${params.ovr} OVR · ${params.epics} Epics · ${params.coins.toLocaleString()} Coins\nInspect: ${inspectUrl}\nCheckout: ${checkoutUrl}`,
+    idempotencyKey: params.idempotencyKey,
+  });
+}
+
+/**
+ * Notifies a buyer via email when a seller accepts or counters their offer.
+ */
+export async function sendBuyerOfferUpdateEmail(params: {
+  buyerEmail: string;
+  buyerName: string;
+  listingId: string;
+  listingTitle: string;
+  offerId: string;
+  status: "accepted" | "countered";
+  amountKes: number;
+  sellerNote?: string | null;
+}) {
+  const isAccepted = params.status === "accepted";
+  const checkoutUrl = `https://www.efootballmarket.co.ke/pay/${encodeURIComponent(params.listingId)}?offerId=${encodeURIComponent(params.offerId)}`;
+  const subject = isAccepted
+    ? `Offer Accepted (KES ${params.amountKes.toLocaleString()}): Complete Checkout for ${params.listingTitle}`
+    : `Counter-Offer (KES ${params.amountKes.toLocaleString()}) on ${params.listingTitle}`;
+
+  const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;padding:24px 12px;background:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border:1px solid #e2e8f0;border-radius:14px;overflow:hidden">
+        <tr><td style="padding:18px 22px;background:${isAccepted ? "#047857" : "#b45309"};color:#ffffff;font-weight:800;font-size:13px">eFootballMarket · Offer Update</td></tr>
+        <tr><td style="padding:24px 22px">
+          <h1 style="margin:0 0 8px;font-size:20px;line-height:1.3">${isAccepted ? "Your offer was accepted!" : "Seller proposed a counter price"}</h1>
+          <p style="margin:0 0 16px;color:#475569;font-size:14px;line-height:1.55">
+            Hi ${escapeEmailHtml(params.buyerName || "Trader")}, ${isAccepted ? `your offer of <strong>KES ${params.amountKes.toLocaleString()}</strong> for <strong>${escapeEmailHtml(params.listingTitle)}</strong> was accepted (valid for 12 hours).` : `the seller countered at <strong>KES ${params.amountKes.toLocaleString()}</strong> for <strong>${escapeEmailHtml(params.listingTitle)}</strong>.`}
+          </p>
+          ${params.sellerNote ? `<div style="margin:14px 0;padding:12px 14px;background:#f8fafc;border-left:4px solid #047857;border-radius:8px;font-size:13px;color:#334155">Seller note: "${escapeEmailHtml(params.sellerNote)}"</div>` : ""}
+          <p style="margin:20px 0;text-align:center">
+            <a href="${checkoutUrl}" style="display:inline-block;padding:13px 24px;border-radius:9px;background:#047857;color:#ffffff;text-decoration:none;font-size:14px;font-weight:800">
+              ${isAccepted ? `Pay KES ${params.amountKes.toLocaleString()} via M-Pesa` : `Accept KES ${params.amountKes.toLocaleString()} & Pay`}
+            </a>
+          </p>
+        </td></tr>
+      </table>
+    </td></tr></table>
+  </body></html>`;
+
+  return sendTransactionalEmail({
+    to: params.buyerEmail,
+    subject,
+    html,
+    text: `${subject}\nProceed to Till 1572931 checkout: ${checkoutUrl}`,
+    idempotencyKey: `buyer-offer-${params.offerId}-${params.status}-${params.amountKes}`,
+  });
+}
+
+/**
+ * Alerts the buyer when a seller accepts a squad swap proposal and opens the 2-sided escrow room.
+ */
+export async function sendSwapEscrowOpenedEmail(params: {
+  buyerEmail: string;
+  buyerName: string;
+  orderId: string;
+  orderNumber: string;
+  listingTitle: string;
+  topUpAmount: number;
+}) {
+  const roomUrl = `https://www.efootballmarket.co.ke/orders/${encodeURIComponent(params.orderId)}`;
+  const subject = `Swap Escrow Room Open (#${params.orderNumber}): ${params.listingTitle}`;
+  const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;padding:24px 12px;background:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border:1px solid #e2e8f0;border-radius:14px;overflow:hidden">
+        <tr><td style="padding:18px 22px;background:#047857;color:#ffffff;font-weight:800;font-size:13px">eFootballMarket · 2-Sided Swap Escrow</td></tr>
+        <tr><td style="padding:24px 22px">
+          <h1 style="margin:0 0 8px;font-size:20px;line-height:1.3">Your swap proposal was accepted!</h1>
+          <p style="margin:0 0 16px;color:#475569;font-size:14px;line-height:1.55">
+            Hi ${escapeEmailHtml(params.buyerName || "Trader")}, the seller opened Swap Escrow Order <strong>#${escapeEmailHtml(params.orderNumber)}</strong> for <strong>${escapeEmailHtml(params.listingTitle)}</strong>. Complete the M-Pesa escrow lock (KES ${params.topUpAmount.toLocaleString()}) so both parties can exchange Konami credentials inside the encrypted Dual Vault.
+          </p>
+          <p style="margin:20px 0;text-align:center">
+            <a href="${roomUrl}" style="display:inline-block;padding:13px 24px;border-radius:9px;background:#047857;color:#ffffff;text-decoration:none;font-size:14px;font-weight:800">Open Swap Escrow Room</a>
+          </p>
+        </td></tr>
+      </table>
+    </td></tr></table>
+  </body></html>`;
+
+  return sendTransactionalEmail({
+    to: params.buyerEmail,
+    subject,
+    html,
+    text: `${subject}\nOpen your 2-Sided Swap Escrow Room: ${roomUrl}`,
+    idempotencyKey: `swap-room-${params.orderId}`,
+  });
+}

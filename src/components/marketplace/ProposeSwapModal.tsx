@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { useAuth } from "@/hooks/useAuth";
+import { createClient } from "@/lib/supabase/client";
 import { formatSmartListingTitle } from "@/lib/utils";
 import { Listing } from "@/types/database";
 import {
@@ -19,7 +20,7 @@ interface ProposeSwapModalProps {
 }
 
 export function ProposeSwapModal({ listing }: ProposeSwapModalProps) {
-  const { displayName, profile } = useAuth();
+  const { user, displayName, profile } = useAuth();
   const [open, setOpen] = useState(false);
 
   const [buyerName, setBuyerName] = useState(displayName || "");
@@ -27,6 +28,17 @@ export function ProposeSwapModal({ listing }: ProposeSwapModalProps) {
   const [yourOvr, setYourOvr] = useState("");
   const [yourPlatform, setYourPlatform] = useState(listing.platform || "android");
   const [yourEpicsAndPlayers, setYourEpicsAndPlayers] = useState("");
+  const [myPublishedSquads, setMyPublishedSquads] = useState<
+    Array<{
+      id: string;
+      title: string;
+      overall_team_strength: number;
+      platform: string;
+      epic_players_count?: number;
+      key_players_list?: string[];
+    }>
+  >([]);
+  const [selectedSwapListingId, setSelectedSwapListingId] = useState("");
   const [cashTopUp, setCashTopUp] = useState(
     String(Math.max(500, Math.round((Number(listing.price || 2000) * 0.35) / 100) * 100))
   );
@@ -49,6 +61,41 @@ export function ProposeSwapModal({ listing }: ProposeSwapModalProps) {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open]);
+
+  useEffect(() => {
+    if (!open || !user?.id) return;
+    let active = true;
+    const supabase = createClient();
+    supabase
+      .from("listings")
+      .select("id,title,overall_team_strength,platform,epic_players_count,key_players_list")
+      .eq("seller_id", user.id)
+      .eq("status", "published")
+      .neq("id", listing.id)
+      .order("created_at", { ascending: false })
+      .limit(10)
+      .then(({ data }: { data: any }) => {
+        if (active && Array.isArray(data)) {
+          setMyPublishedSquads(data);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [open, user?.id, listing.id]);
+
+  const handleSelectMySquad = (squadId: string) => {
+    setSelectedSwapListingId(squadId);
+    const found = myPublishedSquads.find((s) => s.id === squadId);
+    if (!found) return;
+    if (found.overall_team_strength) setYourOvr(String(found.overall_team_strength));
+    if (found.platform) setYourPlatform(found.platform as any);
+    if (Array.isArray(found.key_players_list) && found.key_players_list.length > 0) {
+      setYourEpicsAndPlayers(
+        `${found.epic_players_count || 0} Epics (${found.key_players_list.slice(0, 4).join(", ")})`
+      );
+    }
+  };
 
   const displayTitle = formatSmartListingTitle(listing);
 
@@ -82,12 +129,15 @@ export function ProposeSwapModal({ listing }: ProposeSwapModalProps) {
 
     setSubmitting(true);
     try {
-      const swapSummary = `[SWAP PROPOSAL] Offering ${ovrNum} OVR (${yourPlatform.replace(
-        /_/g,
-        " "
-      )}) squad${
-        yourEpicsAndPlayers.trim() ? ` [${yourEpicsAndPlayers.trim()}]` : ""
-      } + KES ${topUpNum.toLocaleString()} cash top-up proposal. Google Play / Apple Game Center unlinked.`;
+      const swapTag = selectedSwapListingId ? ` [SWAP_ID:${selectedSwapListingId}]` : "";
+      const head = `[SWAP PROPOSAL] Offering ${ovrNum} OVR (${yourPlatform.replace(/_/g, " ")}) squad`;
+      const tail = ` + KES ${topUpNum.toLocaleString()} top-up.${swapTag}`;
+      const maxPlayersLen = Math.max(0, 295 - head.length - tail.length - 4);
+      const playersSnippet =
+        yourEpicsAndPlayers.trim() && maxPlayersLen > 8
+          ? ` [${yourEpicsAndPlayers.trim().slice(0, maxPlayersLen)}]`
+          : "";
+      const swapSummary = `${head}${playersSnippet}${tail}`.slice(0, 300);
 
       const res = await fetch("/api/offers", {
         method: "POST",
@@ -176,7 +226,7 @@ export function ProposeSwapModal({ listing }: ProposeSwapModalProps) {
                     Swap Proposal Sent to Seller!
                   </h4>
                   <p className="text-xs sm:text-sm text-sx-muted leading-relaxed max-w-sm mx-auto">
-                    The seller has been notified via SMS &amp; Seller Hub. This proposal does not create an order or hold funds. Buyer protection applies only if you proceed through the listing&apos;s marketplace checkout; direct account swaps and payments in DMs are not covered.
+                    The seller has been notified via Notifications Center &amp; email. Once accepted, eFootballMarket opens a <strong>2-Sided Swap Escrow Room</strong> where both traders encrypt their Konami ID credentials and lock the cash top-up under Till 1572931 protection.
                   </p>
                   <div className="pt-2">
                     <Button variant="primary" size="md" onClick={() => setOpen(false)}>
@@ -199,6 +249,29 @@ export function ProposeSwapModal({ listing }: ProposeSwapModalProps) {
                     <div className="p-3 rounded-xl bg-sx-red-tint border border-sx-red-border text-xs text-sx-red-text flex items-start gap-2">
                       <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                       <span>{error}</span>
+                    </div>
+                  )}
+
+                  {myPublishedSquads.length > 0 && (
+                    <div>
+                      <label className="block text-xs font-semibold text-sx-ink mb-1.5">
+                        Link Your Published Squad (2-Sided Swap Escrow)
+                      </label>
+                      <select
+                        value={selectedSwapListingId}
+                        onChange={(e) => handleSelectMySquad(e.target.value)}
+                        className="w-full h-10 bg-sx-canvas border border-sx-border-strong rounded-md px-3 text-sm text-sx-ink focus:outline-none focus:border-sx-green"
+                      >
+                        <option value="">Custom / Unlisted trade-in squad</option>
+                        {myPublishedSquads.map((sq) => (
+                          <option key={sq.id} value={sq.id}>
+                            {sq.overall_team_strength} OVR · {sq.title.slice(0, 48)}
+                          </option>
+                        ))}
+                      </select>
+                      <p className="text-[11px] text-sx-muted mt-1">
+                        Linking a published squad automatically locks it when the Swap Escrow Room opens.
+                      </p>
                     </div>
                   )}
 

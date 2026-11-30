@@ -98,7 +98,11 @@ export class OrderService {
       new Set(rawOrders.map((o) => o.id).filter(Boolean))
     );
     const listingIds = Array.from(
-      new Set(rawOrders.map((o) => o.listing_id).filter(Boolean))
+      new Set(
+        rawOrders
+          .flatMap((o) => [o.listing_id, o.swap_buyer_listing_id])
+          .filter(Boolean)
+      )
     );
     const profileIds = Array.from(
       new Set(
@@ -149,6 +153,9 @@ export class OrderService {
     return rawOrders.map((o) => ({
       ...(o as Order),
       listing: listingMap.get(o.listing_id) || o.listing || undefined,
+      swap_buyer_listing: o.swap_buyer_listing_id
+        ? listingMap.get(o.swap_buyer_listing_id) || undefined
+        : undefined,
       buyer: profileMap.get(o.buyer_id) || o.buyer || undefined,
       seller: profileMap.get(o.seller_id) || o.seller || undefined,
       escrow:

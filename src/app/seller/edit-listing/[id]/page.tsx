@@ -29,6 +29,9 @@ import {
   POPULAR_SWAP_PRESETS,
   suggestCanonicalListingText,
 } from "@/lib/marketplace/listingFilters";
+import { computeCanvasImageFingerprint } from "@/lib/marketplace/screenshotAnalyzer";
+import { FairValueMeter } from "@/components/marketplace/FairValueMeter";
+import { ShareStatusCardButton } from "@/components/marketplace/ShareStatusCardButton";
 import { Repeat2, Sparkles } from "lucide-react";
 
 interface UploadedImage {
@@ -64,6 +67,7 @@ export default function EditListingPage() {
   const [swapPreferences, setSwapPreferences] = useState("");
   const [status, setStatus] = useState("published");
   const [originalStatus, setOriginalStatus] = useState("published");
+  const [originalPrice, setOriginalPrice] = useState(0);
 
   // Real Squad Images State (Up to 5 HD screenshots)
   const [images, setImages] = useState<UploadedImage[]>([]);
@@ -97,6 +101,7 @@ export default function EditListingPage() {
 
         setTitle(l.title || "");
         setPrice(String(l.price || ""));
+        setOriginalPrice(Number(l.price || 0));
         setPlatform(l.platform || "android");
         setOverallStrength(String(l.overall_team_strength || ""));
         setEpicCount(String(l.epic_players_count ?? 0));
@@ -159,6 +164,20 @@ export default function EditListingPage() {
           throw new Error(`"${file.name}" exceeds 10MB limit.`);
         }
 
+        let dhashBits: string | undefined;
+        let imgWidth: number | undefined;
+        let imgHeight: number | undefined;
+        try {
+          const fp = await computeCanvasImageFingerprint(file);
+          if (fp) {
+            dhashBits = fp.dhashBits;
+            imgWidth = fp.width;
+            imgHeight = fp.height;
+          }
+        } catch {
+          // Canvas hashing fallback handled server-side
+        }
+
         // Apply high-fidelity watermark to protect screenshots while preserving HD quality (quality 0.98)
         let processedFile = file;
         try {
@@ -172,6 +191,9 @@ export default function EditListingPage() {
 
         const formData = new FormData();
         formData.append("file", processedFile);
+        if (dhashBits) formData.append("dhashBits", dhashBits);
+        if (imgWidth) formData.append("width", String(imgWidth));
+        if (imgHeight) formData.append("height", String(imgHeight));
 
         const res = await fetch("/api/upload", {
           method: "POST",
@@ -447,7 +469,10 @@ export default function EditListingPage() {
           <ArrowLeft className="w-4 h-4" />
           <span>Back to Listing</span>
         </Link>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          {originalStatus === "published" && (
+            <ShareStatusCardButton listingId={id} squadLabel={title} variant="compact" />
+          )}
           <Link href={`/listings/${id}`}>
             <Button variant="secondary" size="sm">
               <Eye className="w-3.5 h-3.5 mr-1" />
@@ -540,6 +565,25 @@ export default function EditListingPage() {
               <p className="text-[11px] text-sx-muted">
                 Set your own asking price; these details do not determine a platform valuation.
               </p>
+
+              {originalPrice > 0 &&
+                Number(price) > 0 &&
+                Number(price) <= Math.round(originalPrice * 0.9) && (
+                  <div className="p-2.5 rounded-lg bg-sx-amber-tint border border-sx-amber-border text-[11px] text-sx-amber-text font-semibold">
+                    -{Math.round(((originalPrice - Number(price)) / originalPrice) * 100)}% Price Drop Alert! Saving triggers instant email &amp; notification alerts to watchers + a red Price Drop badge on the market floor.
+                  </div>
+                )}
+
+              <FairValueMeter
+                askingPrice={Number(price) || 0}
+                ovr={Number(overallStrength) || 0}
+                epics={Number(epicCount) || 0}
+                coins={Number(coinBalance) || 0}
+                platform={platform}
+                konamiStatus={konamiStatus}
+                previousPrice={originalPrice || null}
+                onSelectPrice={(suggested: number) => setPrice(String(suggested))}
+              />
 
               {Number(price) > 0 && (
                 <div className="mt-2 p-2.5 rounded-xl bg-sx-green-tint border border-sx-green-border text-[11px] space-y-1">

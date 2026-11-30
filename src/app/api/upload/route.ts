@@ -3,10 +3,16 @@ import { writeFile, mkdir } from "fs/promises";
 import { existsSync } from "fs";
 import path from "path";
 import crypto from "crypto";
-import { createAdminClient } from "@/lib/supabase/admin";
+import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { checkRateLimit } from "@/lib/security/rateLimiter";
 import { getClientIp, verifyImageMagicBytes } from "@/lib/security/guards";
+import {
+  exactHash,
+  hashDistance,
+  NEAR_DUPLICATE_DISTANCE,
+  perceptualHash,
+} from "@/lib/security/listingVerification";
 
 export const dynamic = "force-dynamic";
 
@@ -90,6 +96,119 @@ export async function POST(req: NextRequest) {
     const ext = magic.detectedExt;
     const verifiedMime = magic.detectedMime;
 
+    const dhashBitsRaw = formData.get("dhashBits");
+    const dhashBits =
+      typeof dhashBitsRaw === "string" && /^[01]{64}$/.test(dhashBitsRaw)
+        ? dhashBitsRaw
+        : null;
+    const widthVal = Number(formData.get("width")) || null;
+    const heightVal = Number(formData.get("height")) || null;
+    const ocrOvrVal = Number(formData.get("ocrOvr")) || null;
+
+    // =========================================================================
+    // STOLEN / DUPLICATE SCREENSHOT GUARD (SHA-256 + 64-bit Perceptual Hash)
+    // =========================================================================
+    const sha256Hash = exactHash(buffer);
+    let serverPhash: string | null = null;
+    try {
+      serverPhash = await perceptualHash(buffer);
+    } catch {
+      serverPhash = null;
+    }
+
+    const adminAvailable = hasServiceRoleKey();
+    if (adminAvailable) {
+      try {
+        const adminDb = createAdminClient();
+
+        // 1. Check listing_image_fingerprints (upload vault)
+        const { data: recentPrints } = await adminDb
+          .from("listing_image_fingerprints")
+          .select(
+            "id, seller_id, listing_id, sha256_hash, phash_bits, dhash_bits, listing:listings(status)"
+          )
+          .order("created_at", { ascending: false })
+          .limit(500);
+
+        for (const row of recentPrints || []) {
+          const listingRel = Array.isArray((row as any).listing)
+            ? (row as any).listing[0]
+            : (row as any).listing;
+          const isSold = listingRel?.status === "sold";
+          const isOtherSeller = row.seller_id !== user.id;
+
+          if (!isOtherSeller && !isSold) continue;
+
+          const exactMatch = row.sha256_hash === sha256Hash;
+          const serverNear =
+            serverPhash &&
+            row.phash_bits &&
+            hashDistance(serverPhash, row.phash_bits) <= NEAR_DUPLICATE_DISTANCE;
+          const clientNear =
+            dhashBits &&
+            row.dhash_bits &&
+            hashDistance(dhashBits, row.dhash_bits) <= 5;
+
+          if (exactMatch || serverNear || clientNear) {
+            return NextResponse.json(
+              {
+                error: isSold
+                  ? "Stolen or Recycled Screenshot Blocked: This screenshot matches a squad that has already been sold on eFootballMarket."
+                  : "Duplicate Screenshot Blocked: Another seller already uploaded this exact or near-identical squad screenshot. Upload fresh in-game screenshots of your own squad.",
+                code: "DUPLICATE_SCREENSHOT",
+              },
+              { status: 409 }
+            );
+          }
+        }
+
+        // 2. Also compare against legacy listing_fingerprints (11 existing squads)
+        const { data: legacyRows } = await adminDb
+          .from("listing_fingerprints")
+          .select("seller_id, image_hashes, listing:listings(status)")
+          .not("image_hashes", "is", null)
+          .limit(400);
+
+        for (const legacy of legacyRows || []) {
+          const listingRel = Array.isArray((legacy as any).listing)
+            ? (legacy as any).listing[0]
+            : (legacy as any).listing;
+          const isSold = listingRel?.status === "sold";
+          if (legacy.seller_id === user.id && !isSold) continue;
+
+          for (const tagged of (legacy.image_hashes as string[]) || []) {
+            if (tagged === `exact:${sha256Hash}`) {
+              return NextResponse.json(
+                {
+                  error:
+                    "Duplicate Screenshot Blocked: This screenshot already exists on another eFootballMarket listing.",
+                  code: "DUPLICATE_SCREENSHOT",
+                },
+                { status: 409 }
+              );
+            }
+            const bits = tagged.startsWith("phash:")
+              ? tagged.slice(6)
+              : /^[01]{64}$/.test(tagged)
+                ? tagged
+                : null;
+            if (bits && serverPhash && hashDistance(bits, serverPhash) <= NEAR_DUPLICATE_DISTANCE) {
+              return NextResponse.json(
+                {
+                  error:
+                    "Duplicate Screenshot Blocked: This screenshot closely matches an existing squad listing.",
+                  code: "DUPLICATE_SCREENSHOT",
+                },
+                { status: 409 }
+              );
+            }
+          }
+        }
+      } catch (guardErr) {
+        console.warn("Upload fingerprint guard check note:", guardErr);
+      }
+    }
+
     const uniqueId = crypto.randomBytes(8).toString("hex");
     const sanitizedOriginalName = file.name
       .replace(/\.[^/.]+$/, "")
@@ -107,6 +226,30 @@ export async function POST(req: NextRequest) {
       !supabaseUrl.includes("mock-efootball-market") &&
       serviceKey &&
       !serviceKey.includes("placeholder");
+
+    const recordUploadFingerprint = async (publicUrl: string) => {
+      if (!adminAvailable) return null;
+      try {
+        const adminDb = createAdminClient();
+        const { data: fp } = await adminDb
+          .from("listing_image_fingerprints")
+          .insert({
+            seller_id: user.id,
+            image_url: publicUrl,
+            sha256_hash: sha256Hash,
+            phash_bits: serverPhash,
+            dhash_bits: dhashBits,
+            width: widthVal,
+            height: heightVal,
+            ocr_detected_ovr: ocrOvrVal,
+          })
+          .select("id")
+          .single();
+        return fp?.id || null;
+      } catch {
+        return null;
+      }
+    };
 
     if (isConfiguredSupabase) {
       try {
@@ -141,6 +284,8 @@ export async function POST(req: NextRequest) {
             .from(bucketName)
             .getPublicUrl(fileName);
 
+          const fingerprintId = await recordUploadFingerprint(publicUrlData.publicUrl);
+
           return NextResponse.json(
             {
               success: true,
@@ -149,6 +294,8 @@ export async function POST(req: NextRequest) {
               size: file.size,
               mimeType: file.type,
               storageType: "supabase_storage",
+              fingerprintVerified: true,
+              fingerprintId,
             },
             { status: 201 }
           );
@@ -178,6 +325,7 @@ export async function POST(req: NextRequest) {
 
         const filePath = path.join(uploadsDir, fileName);
         await writeFile(filePath, buffer);
+        const fingerprintId = await recordUploadFingerprint(`/uploads/${fileName}`);
 
         return NextResponse.json(
           {
@@ -187,6 +335,8 @@ export async function POST(req: NextRequest) {
             size: file.size,
             mimeType: file.type,
             storageType: "local_disk",
+            fingerprintVerified: true,
+            fingerprintId,
           },
           { status: 201 }
         );

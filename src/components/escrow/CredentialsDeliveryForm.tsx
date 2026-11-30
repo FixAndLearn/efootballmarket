@@ -8,9 +8,16 @@ import { useState } from "react";
 export interface CredentialsDeliveryFormProps {
   orderId: string;
   onDelivered: () => void;
+  deliverySide?: "seller" | "buyer";
+  heading?: string;
 }
 
-export function CredentialsDeliveryForm({ orderId, onDelivered }: CredentialsDeliveryFormProps) {
+export function CredentialsDeliveryForm({
+  orderId,
+  onDelivered,
+  deliverySide = "seller",
+  heading,
+}: CredentialsDeliveryFormProps) {
   const [konamiEmail, setKonamiEmail] = useState("");
   const [konamiPassword, setKonamiPassword] = useState("");
   const [backupCodes, setBackupCodes] = useState("");
@@ -39,6 +46,7 @@ export function CredentialsDeliveryForm({ orderId, onDelivered }: CredentialsDel
           konamiPassword: konamiPassword.trim(),
           backupCodes: backupCodes.trim() || undefined,
           transferInstructions: instructions.trim() || undefined,
+          deliverySide,
         }),
       });
 
@@ -65,7 +73,9 @@ export function CredentialsDeliveryForm({ orderId, onDelivered }: CredentialsDel
           <Lock className="w-5 h-5" />
         </div>
         <div>
-          <h3 className="text-base font-bold text-sx-ink">Deliver Account Credentials</h3>
+          <h3 className="text-base font-bold text-sx-ink">
+            {heading || (deliverySide === "buyer" ? "Deliver Your Trade-In Swap Credentials" : "Deliver Account Credentials")}
+          </h3>
           <p className="text-xs text-sx-muted">
             Credentials are encrypted with AES-256-GCM before entering the database.
           </p>

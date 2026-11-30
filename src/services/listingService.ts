@@ -349,6 +349,16 @@ export class ListingService {
 
       if (imgError) {
         console.error("Failed to associate listing images:", imgError);
+      } else {
+        try {
+          await this.supabase
+            .from("listing_image_fingerprints")
+            .update({ listing_id: newListing.id })
+            .eq("seller_id", newListing.seller_id)
+            .in("image_url", imageUrls);
+        } catch {
+          // non-blocking
+        }
       }
     }
 
@@ -424,6 +434,9 @@ export class ListingService {
         verified_strength: screenshotStrength,
         verification_notes: screenshotNotes,
         verified_at: screenshotStatus === "verified" ? new Date().toISOString() : null,
+        screenshot_verified:
+          screenshotStatus === "verified" ||
+          (screenshotStatus === "pending" && (imageUrls || []).length > 0),
       }).eq("id", newListing.id);
     } catch (verificationErr) {
       console.warn("Screenshot verification deferred to manual review:", verificationErr);

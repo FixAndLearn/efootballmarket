@@ -53,6 +53,8 @@ export function DirectCheckoutForm({
   const [copiedField, setCopiedField] = useState<"" | "link" | "till" | "amount">("");
 
   const [activeOffer, setActiveOffer] = useState<ListingOffer | null>(null);
+  const [counterOfferPending, setCounterOfferPending] = useState<ListingOffer | null>(null);
+  const [acceptingCounter, setAcceptingCounter] = useState(false);
   const [offerLoadComplete, setOfferLoadComplete] = useState(!offerId);
   const [invalidOfferMessage, setInvalidOfferMessage] = useState("");
 
@@ -90,6 +92,7 @@ export function DirectCheckoutForm({
     let isMounted = true;
     setOfferLoadComplete(false);
     setInvalidOfferMessage("");
+    setCounterOfferPending(null);
     fetch(`/api/offers?offerId=${encodeURIComponent(offerId)}`)
       .then(async (res) => ({ ok: res.ok, data: await res.json() }))
       .then(({ ok, data }) => {
@@ -98,8 +101,8 @@ export function DirectCheckoutForm({
         const expiresAt = offer?.expires_at ? Date.parse(offer.expires_at) : NaN;
         if (!ok || !offer) {
           setInvalidOfferMessage("This offer could not be verified. Return to the listing and contact the seller before paying.");
-        } else if (offer.status === "countered") {
-          setInvalidOfferMessage("The seller proposed a counter-offer. It is not accepted for checkout yet; return to the listing to submit or confirm an offer.");
+        } else if (offer.status === "countered" && Number(offer.counter_price) >= 100 && Number.isFinite(expiresAt) && expiresAt > Date.now()) {
+          setCounterOfferPending(offer);
         } else if (offer.status !== "accepted" || !Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
           setInvalidOfferMessage("This offer is not accepted or has expired. Return to the listing before paying.");
         } else {
@@ -366,6 +369,76 @@ export function DirectCheckoutForm({
   const whatsappSupportHref = `https://wa.me/254105472373?text=${encodeURIComponent(
     `Hello eFootballMarket Support, I need assistance checking out "${displayTitle}" (KES ${payablePrice.toLocaleString()}) via Till 1572931.`
   )}`;
+
+  const handleAcceptCounterAndLock = async () => {
+    if (!counterOfferPending) return;
+    if (!currentUserId) {
+      router.push(`/login?redirect=${encodeURIComponent(`/pay/${listing.id}?offerId=${encodeURIComponent(counterOfferPending.id)}`)}`);
+      return;
+    }
+    setAcceptingCounter(true);
+    setError("");
+    try {
+      const res = await fetch("/api/offers", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          offer_id: counterOfferPending.id,
+          action: "buyer_accept_counter",
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || "Could not lock counter-offer.");
+      }
+      setActiveOffer(data.offer);
+      setCounterOfferPending(null);
+    } catch (err: any) {
+      setError(err?.message || "Failed to accept counter-offer.");
+    } finally {
+      setAcceptingCounter(false);
+    }
+  };
+
+  if (counterOfferPending) {
+    return (
+      <div className="w-full max-w-xl mx-auto rounded-2xl border border-sx-amber-border bg-sx-amber-tint p-6 space-y-4">
+        <div className="flex items-start gap-3 text-sx-amber-text">
+          <Tag className="w-5 h-5 shrink-0 mt-0.5" />
+          <div className="space-y-1">
+            <h2 className="text-base font-extrabold text-sx-ink font-display">
+              Seller Counter-Offer: {formatCurrency(Number(counterOfferPending.counter_price), listing.currency)}
+            </h2>
+            <p className="text-xs text-sx-ink-soft leading-relaxed">
+              Original ask was {formatCurrency(listing.price, listing.currency)}. Lock this counter-offer in 1 tap to unlock M-Pesa Till 1572931 checkout at{" "}
+              <strong className="font-mono text-sx-ink">
+                {formatCurrency(Number(counterOfferPending.counter_price), listing.currency)}
+              </strong>.
+            </p>
+          </div>
+        </div>
+        {error && (
+          <p className="text-xs text-sx-red-text font-semibold">{error}</p>
+        )}
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Button
+            type="button"
+            variant="primary"
+            size="md"
+            isLoading={acceptingCounter}
+            onClick={handleAcceptCounterAndLock}
+          >
+            {currentUserId
+              ? `Accept KES ${Number(counterOfferPending.counter_price).toLocaleString()} & Continue to Pay`
+              : "Sign In to Accept Counter & Pay"}
+          </Button>
+          <Link href={`/listings/${listing.id}`} className="text-xs font-bold text-sx-muted hover:text-sx-ink underline">
+            Return to Listing
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   if (offerId && offerLoadComplete && invalidOfferMessage) {
     return (

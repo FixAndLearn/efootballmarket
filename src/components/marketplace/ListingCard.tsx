@@ -114,6 +114,11 @@ export function ListingCard({
   const activeImage = candidateImage && !failedImages[candidateImage] ? candidateImage : undefined;
 
   const isAvailable = listing.status === "published";
+  const previousPrice = Number(listing.previous_price || 0);
+  const priceDropPercent =
+    isAvailable && previousPrice > Number(listing.price) && Number(listing.price) > 0
+      ? Math.round(((previousPrice - Number(listing.price)) / previousPrice) * 100)
+      : 0;
 
   const epics =
     (listing.epic_players_count || 0) + (listing.big_time_players_count || 0);
@@ -360,6 +365,15 @@ export function ListingCard({
               </span>
             )}
 
+            {listing.screenshot_verified && (
+              <span
+                title="Screenshot passed unique perceptual-fingerprint screening against stolen or recycled squad photos."
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sx-canvas border border-sx-green-border text-sx-green-text text-[10.5px] font-semibold"
+              >
+                <ShieldCheck className="w-2.5 h-2.5 shrink-0" />
+                <span>Original Photos</span>
+              </span>
+            )}
             {isHighDemand && (
               <span
                 title={`${viewsCount.toLocaleString("en-KE")} buyer views recorded on this squad`}
@@ -383,10 +397,15 @@ export function ListingCard({
         {/* One Clear Price + Single Clear Seller Badge */}
         <div className="space-y-2.5 pt-2.5 border-t border-sx-border">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-baseline gap-2 min-w-0">
+            <div className="flex items-baseline gap-2 min-w-0 flex-wrap">
               <span className="text-lg sm:text-[19px] font-extrabold text-sx-ink font-display tracking-tight leading-none font-mono">
                 {formatCurrency(listing.price, listing.currency)}
               </span>
+              {priceDropPercent >= 5 && (
+                <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-sx-green text-white text-[10px] font-bold">
+                  -{priceDropPercent}% Drop
+                </span>
+              )}
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
