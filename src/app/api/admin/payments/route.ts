@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { createAdminClient } from "@/lib/supabase/admin";
-import { verifyAdminOrSecret } from "@/lib/security/guards";
+import { requireAdminContext, writeAdminAuditLog } from "@/lib/security/adminApi";
 
 export const dynamic = "force-dynamic";
 
@@ -13,37 +12,46 @@ const adminPaymentActionSchema = z.discriminatedUnion("action", [
   }),
 ]);
 
-export async function GET(req: NextRequest) {
+export async function GET() {
   try {
-    const auth = await verifyAdminOrSecret(req);
-    if (!auth.authorized) {
-      return NextResponse.json({ error: "Forbidden: Admin privileges required" }, { status: 403 });
-    }
+    const ctx = await requireAdminContext({ requireServiceRole: true });
+    if ("error" in ctx) return ctx.error;
+    const { admin: adminSupabase } = ctx;
 
-    const adminSupabase = createAdminClient();
+    const [ordersResult, pendingPaymentsResult, recentPaymentsResult, receiptsResult] = await Promise.all([
+      adminSupabase
+        .from("orders")
+        .select(
+          "id, order_number, status, total_amount, currency, created_at, buyer_id, seller_id, listing:listings(id, title), buyer:profiles!buyer_id(username, phone_number), seller:profiles!seller_id(username, phone_number)"
+        )
+        .eq("status", "payment_pending")
+        .order("created_at", { ascending: false })
+        .limit(50),
+      adminSupabase
+        .from("payments")
+        .select("*")
+        .eq("status", "pending")
+        .order("created_at", { ascending: false })
+        .limit(60),
+      adminSupabase
+        .from("payments")
+        .select(
+          "id, order_id, buyer_id, amount, currency, phone_number, mpesa_receipt_number, checkout_request_id, status, result_desc, created_at, updated_at, order:orders(id, order_number, status), buyer:profiles!payments_buyer_id_fkey(username)"
+        )
+        .order("created_at", { ascending: false })
+        .limit(100),
+      adminSupabase
+        .from("mpesa_settlement_receipts")
+        .select("*")
+        .order("verified_at", { ascending: false })
+        .limit(100),
+    ]);
 
-    const [ordersResult, paymentsResult] = await Promise.all([
-        adminSupabase
-          .from("orders")
-          .select(
-            "id, order_number, status, total_amount, currency, created_at, buyer_id, seller_id, listing:listings(id, title), buyer:profiles!buyer_id(username, phone_number), seller:profiles!seller_id(username, phone_number)"
-          )
-          .eq("status", "payment_pending")
-          .order("created_at", { ascending: false })
-          .limit(40),
-        adminSupabase
-          .from("payments")
-          .select("*")
-          .eq("status", "pending")
-          .order("created_at", { ascending: false })
-          .limit(60),
-      ]);
-
-    if (ordersResult.error || paymentsResult.error) {
-      throw ordersResult.error || paymentsResult.error;
+    if (ordersResult.error || pendingPaymentsResult.error) {
+      throw ordersResult.error || pendingPaymentsResult.error;
     }
     const pendingOrders = ordersResult.data;
-    const pendingPayments = paymentsResult.data;
+    const pendingPayments = pendingPaymentsResult.data;
 
     const paymentByOrder = new Map<string, any>();
     for (const p of pendingPayments || []) {
@@ -69,15 +77,38 @@ export async function GET(req: NextRequest) {
         };
       })
       .sort((a: any, b: any) => {
-        // Prioritize orders where buyer explicitly submitted an SMS receipt claim
         if (a.submittedReceipt && !b.submittedReceipt) return -1;
         if (!a.submittedReceipt && b.submittedReceipt) return 1;
         return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
       });
 
-    return NextResponse.json({
-      pendingOrders: enrichedPendingOrders,
-    });
+    const recentPayments = (recentPaymentsResult.data || []).map((p: any) => ({
+      ...p,
+      order: Array.isArray(p.order) ? p.order[0] : p.order,
+      buyer: Array.isArray(p.buyer) ? p.buyer[0] : p.buyer,
+    }));
+
+    const settlementReceipts = receiptsResult.data || [];
+
+    const totalSettledKes = settlementReceipts.reduce(
+      (sum: number, r: any) => sum + Number(r.amount || 0),
+      0
+    );
+
+    return NextResponse.json(
+      {
+        pendingOrders: enrichedPendingOrders,
+        recentPayments,
+        settlementReceipts,
+        summary: {
+          pendingOrdersCount: enrichedPendingOrders.length,
+          submittedClaimsCount: enrichedPendingOrders.filter((o: any) => Boolean(o.submittedReceipt)).length,
+          settlementReceiptsCount: settlementReceipts.length,
+          totalSettledKes,
+        },
+      },
+      { headers: { "Cache-Control": "no-store" } }
+    );
   } catch (err: any) {
     return NextResponse.json(
       { error: err.message || "Failed to load pending marketplace payment queue" },
@@ -88,10 +119,9 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const auth = await verifyAdminOrSecret(req);
-    if (!auth.authorized) {
-      return NextResponse.json({ error: "Forbidden: Admin privileges required" }, { status: 403 });
-    }
+    const ctx = await requireAdminContext({ requireServiceRole: true });
+    if ("error" in ctx) return ctx.error;
+    const { user, admin: adminSupabase } = ctx;
 
     const json = await req.json();
     if ((json as any)?.action === "approve_manual_payment") {
@@ -112,11 +142,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const adminSupabase = createAdminClient();
     const payload = parsed.data;
-
-    // Reject unverified receipt claims. Admins cannot settle an M-Pesa receipt
-    // by typing a code or bypass provider confirmation.
 
     if (payload.action === "reject_manual_payment") {
       const { orderId, reason } = payload;
@@ -148,6 +174,16 @@ export async function POST(req: NextRequest) {
           { status: 409 }
         );
       }
+
+      await writeAdminAuditLog(adminSupabase, {
+        actorId: user.id,
+        actorEmail: user.email,
+        action: "PAYMENT_CLAIM_REJECTED",
+        resourceType: "orders",
+        resourceId: order.id,
+        changes: { order_number: order.order_number, reason: reason || null },
+        req,
+      });
 
       const { error: notificationError } = await adminSupabase.from("notifications").insert({
         recipient_id: order.buyer_id,

@@ -22,6 +22,7 @@ import {
   Sparkles,
   Trash2,
   Upload,
+  X,
 } from "lucide-react";
 
 interface AdminBloggerStudioProps {
@@ -61,6 +62,8 @@ export function AdminBloggerStudio({
   const [uploadingCover, setUploadingCover] = useState(false);
   const [uploadingInline, setUploadingInline] = useState(false);
   const [libraryFilter, setLibraryFilter] = useState<string>("all");
+  const [deleteCandidate, setDeleteCandidate] = useState<NewsArticle | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const coverInputRef = useRef<HTMLInputElement | null>(null);
@@ -280,18 +283,26 @@ export function AdminBloggerStudio({
       });
       return;
     }
-    if (!confirm(`Delete "${article.title}" permanently?`)) return;
+    setDeleteCandidate(article);
+  };
+
+  const confirmDelete = async () => {
+    if (!deleteCandidate) return;
+    setDeleting(true);
     try {
-      const res = await fetch(`/api/news?id=${article.id}`, {
+      const res = await fetch(`/api/news?id=${deleteCandidate.id}`, {
         method: "DELETE",
       });
       if (res.ok) {
-        if (editingId === article.id) resetForm();
+        if (editingId === deleteCandidate.id) resetForm();
         onFeedback({ type: "success", message: "Blog post deleted." });
+        setDeleteCandidate(null);
         onRefresh();
       }
     } catch (err: any) {
       onFeedback({ type: "error", message: err.message });
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -792,6 +803,30 @@ export function AdminBloggerStudio({
           </div>
         </div>
       </div>
+
+      {deleteCandidate && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-2xl border border-sx-border bg-sx-card p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-sx-ink">Delete Blog Post</h3>
+              <button type="button" onClick={() => setDeleteCandidate(null)} className="text-sx-muted hover:text-sx-ink">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-sx-ink-soft">
+              Delete <strong>&quot;{deleteCandidate.title}&quot;</strong> permanently? This removes the article from <code className="font-mono">/news</code> and <code className="font-mono">/blog</code>.
+            </p>
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="outline" size="sm" onClick={() => setDeleteCandidate(null)}>
+                Cancel
+              </Button>
+              <Button type="button" variant="danger" size="sm" isLoading={deleting} onClick={() => void confirmDelete()}>
+                Confirm Delete
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

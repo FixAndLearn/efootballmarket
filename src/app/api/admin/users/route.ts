@@ -1,6 +1,6 @@
-import { isSuperAdminEmail, isUserAdmin } from "@/lib/security/adminAuth";
-import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
-import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { isSuperAdminEmail } from "@/lib/security/adminAuth";
+import { listAllAuthEmails, requireAdminContext, writeAdminAuditLog } from "@/lib/security/adminApi";
+import { hasServiceRoleKey } from "@/lib/supabase/admin";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 
@@ -8,30 +8,86 @@ export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
   try {
-    const supabase = await createServerSupabaseClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
+    const ctx = await requireAdminContext();
+    if ("error" in ctx) return ctx.error;
+    const { user, admin: adminSupabase, primaryClient, isSuperAdmin } = ctx;
 
-    if (!user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    const inspectUserId = req.nextUrl.searchParams.get("userId");
+    if (inspectUserId) {
+      const uuidCheck = z.string().uuid().safeParse(inspectUserId);
+      if (!uuidCheck.success) {
+        return NextResponse.json({ error: "Invalid userId" }, { status: 400 });
+      }
+
+      const [
+        profileRes,
+        listingsRes,
+        ordersRes,
+        withdrawalsRes,
+        claimsRes,
+        verifRes,
+        auditRes,
+      ] = await Promise.all([
+        primaryClient.from("profiles").select("*").eq("id", inspectUserId).maybeSingle(),
+        primaryClient
+          .from("listings")
+          .select("id, title, price, currency, platform, status, deleted_at, created_at")
+          .eq("seller_id", inspectUserId)
+          .order("created_at", { ascending: false })
+          .limit(20),
+        primaryClient
+          .from("orders")
+          .select("id, order_number, buyer_id, seller_id, total_amount, status, created_at")
+          .or(`buyer_id.eq.${inspectUserId},seller_id.eq.${inspectUserId}`)
+          .order("created_at", { ascending: false })
+          .limit(20),
+        primaryClient
+          .from("seller_withdrawals")
+          .select("id, amount, phone_number, status, b2c_transaction_id, failure_reason, created_at")
+          .eq("seller_id", inspectUserId)
+          .order("created_at", { ascending: false })
+          .limit(20),
+        primaryClient
+          .from("account_recall_claims")
+          .select("id, order_id, claimed_amount, status, created_at")
+          .eq("claimant_id", inspectUserId)
+          .order("created_at", { ascending: false })
+          .limit(10),
+        primaryClient
+          .from("seller_verification_requests")
+          .select("id, game_display_name, game_platform, status, admin_note, created_at")
+          .eq("seller_id", inspectUserId)
+          .order("created_at", { ascending: false })
+          .limit(5),
+        primaryClient
+          .from("audit_logs")
+          .select("id, action, resource_type, resource_id, admin_email, changes, created_at")
+          .eq("resource_id", inspectUserId)
+          .order("created_at", { ascending: false })
+          .limit(20),
+      ]);
+
+      let email = profileRes.data?.email || "";
+      if (!email && hasServiceRoleKey()) {
+        try {
+          const { data } = await adminSupabase.auth.admin.getUserById(inspectUserId);
+          email = data.user?.email || "";
+        } catch {
+          // non-blocking
+        }
+      }
+
+      return NextResponse.json({
+        profile: profileRes.data ? { ...profileRes.data, email } : null,
+        listings: listingsRes.data || [],
+        orders: ordersRes.data || [],
+        withdrawals: withdrawalsRes.data || [],
+        recallClaims: claimsRes.data || [],
+        verifications: verifRes.data || [],
+        auditLogs: auditRes.data || [],
+      });
     }
 
-    const adminSupabase = createAdminClient();
-    const primaryClient = hasServiceRoleKey() ? adminSupabase : supabase;
-
-    // Check caller privileges
-    const { data: callerProfile, error: callerProfileError } = await primaryClient
-      .from("profiles")
-      .select("role, is_suspended")
-      .eq("id", user.id)
-      .single();
-
-    if (callerProfileError || !callerProfile || !isUserAdmin(user.email, callerProfile.role, callerProfile.is_suspended)) {
-      return NextResponse.json({ error: "Forbidden: Admin access required." }, { status: 403 });
-    }
-
-    // Fetch all profiles
     const { data: profiles, error } = await primaryClient
       .from("profiles")
       .select("*")
@@ -39,31 +95,26 @@ export async function GET(req: NextRequest) {
 
     if (error) throw error;
 
-    // Fetch auth emails if admin client is available
-    let usersWithEmail = profiles || [];
-    try {
-      const { data: authData } = await adminSupabase.auth.admin.listUsers();
-      if (authData?.users) {
-        const emailMap = new Map(authData.users.map((u) => [u.id, u.email]));
-        usersWithEmail = usersWithEmail.map((p) => {
-          const email = emailMap.get(p.id) || "";
-          const isSuper = isSuperAdminEmail(email);
-          return {
-            ...p,
-            email,
-            is_super_admin: isSuper,
-            role: isSuper ? "super_admin" : p.role || "user",
-          };
-        });
-      }
-    } catch {
-      // Non-blocking fallback
-    }
+    const emailMap = await listAllAuthEmails(adminSupabase);
 
-    return NextResponse.json({
-      users: usersWithEmail,
-      isSuperAdmin: isSuperAdminEmail(user.email),
+    const usersWithEmail = (profiles || []).map((p: any) => {
+      const email = emailMap.get(p.id) || p.email || "";
+      const isSuper = isSuperAdminEmail(email);
+      return {
+        ...p,
+        email,
+        is_super_admin: isSuper,
+        role: isSuper ? "super_admin" : p.role || "user",
+      };
     });
+
+    return NextResponse.json(
+      {
+        users: usersWithEmail,
+        isSuperAdmin,
+      },
+      { headers: { "Cache-Control": "no-store" } }
+    );
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
@@ -76,58 +127,30 @@ const actionSchema = z.object({
     "dismiss_admin",
     "ban_user",
     "unban_user",
-    // ID verification was previously unreachable: is_verified_seller is read
-    // all over the UI but no route could ever set it, so the "ID-Verified"
-    // tier could not be earned by anyone.
     "verify_seller",
     "unverify_seller",
   ]),
-  reason: z.string().optional(),
+  reason: z.string().trim().max(500).optional(),
 });
 
 export async function PATCH(req: NextRequest) {
   try {
-    const supabase = await createServerSupabaseClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
-    const adminSupabase = createAdminClient();
-    const primaryClient = hasServiceRoleKey() ? adminSupabase : supabase;
-
-    const { data: callerProfile, error: callerProfileError } = await primaryClient
-      .from("profiles")
-      .select("role, is_suspended")
-      .eq("id", user.id)
-      .single();
-
-    const isCallerSuperAdmin = isSuperAdminEmail(user.email);
-    const isCallerAdmin = Boolean(
-      !callerProfileError &&
-        callerProfile &&
-        isUserAdmin(user.email, callerProfile.role, callerProfile.is_suspended)
-    );
-
-    if (!isCallerAdmin) {
-      return NextResponse.json({ error: "Forbidden: Admin privileges required." }, { status: 403 });
-    }
+    const ctx = await requireAdminContext();
+    if ("error" in ctx) return ctx.error;
+    const { user, admin: adminSupabase, primaryClient, isSuperAdmin: isCallerSuperAdmin } = ctx;
 
     const json = await req.json();
     const parsed = actionSchema.safeParse(json);
 
     if (!parsed.success) {
-      return NextResponse.json({ error: "Invalid action payload", details: parsed.error.format() }, { status: 400 });
+      return NextResponse.json(
+        { error: "Invalid action payload", details: parsed.error.format() },
+        { status: 400 }
+      );
     }
 
     const { targetUserId, action, reason } = parsed.data;
 
-    // The protected-account check must fail closed. If the auth lookup fails,
-    // do not continue with a role or suspension mutation that could target the
-    // primary Super Admin while their email is temporarily unavailable.
     let targetEmail = "";
     try {
       const { data: targetAuth, error: targetAuthError } =
@@ -142,7 +165,6 @@ export async function PATCH(req: NextRequest) {
       );
     }
 
-    // IMMUTABLE PROTECTION: Primary Super Admin cannot be dismissed or banned!
     if (isSuperAdminEmail(targetEmail)) {
       return NextResponse.json(
         { error: "Action rejected: Primary Super Admin privileges cannot be altered." },
@@ -150,8 +172,6 @@ export async function PATCH(req: NextRequest) {
       );
     }
 
-    // Do not report success when a privileged database mutation was rejected or
-    // the target profile does not exist. Notifications below remain best-effort.
     const updateTargetProfile = async (updates: any) => {
       const { data, error } = await primaryClient
         .from("profiles")
@@ -167,7 +187,6 @@ export async function PATCH(req: NextRequest) {
       return null;
     };
 
-    // Only Super Admin can grant or dismiss admin privileges!
     if ((action === "grant_admin" || action === "dismiss_admin") && !isCallerSuperAdmin) {
       return NextResponse.json(
         { error: "Forbidden: Only the Primary Super Admin can manage admin privileges." },
@@ -181,7 +200,6 @@ export async function PATCH(req: NextRequest) {
         return NextResponse.json({ error: updateFailure.error }, { status: updateFailure.status });
       }
 
-      // Sync user_roles so RLS is_admin_user() stays aligned with profiles.role.
       const { error: roleErr } = await primaryClient
         .from("user_roles")
         .upsert(
@@ -190,19 +208,16 @@ export async function PATCH(req: NextRequest) {
         );
       if (roleErr) throw roleErr;
 
-      try {
-        await primaryClient.from("audit_logs").insert({
-          actor_id: user.id,
-          action: "ADMIN_ROLE_GRANTED",
-          resource_type: "profiles",
-          resource_id: targetUserId,
-          changes: { role: "admin", actor_email: user.email || null },
-        });
-      } catch (logErr: any) {
-        console.error("grant_admin audit write failed:", logErr?.message);
-      }
+      await writeAdminAuditLog(primaryClient, {
+        actorId: user.id,
+        actorEmail: user.email,
+        action: "ADMIN_ROLE_GRANTED",
+        resourceType: "profiles",
+        resourceId: targetUserId,
+        changes: { role: "admin" },
+        req,
+      });
 
-      // Notify user
       await primaryClient.from("notifications").insert({
         recipient_id: targetUserId,
         type: "admin_role_granted",
@@ -236,17 +251,15 @@ export async function PATCH(req: NextRequest) {
         );
       if (buyerRoleErr) throw buyerRoleErr;
 
-      try {
-        await primaryClient.from("audit_logs").insert({
-          actor_id: user.id,
-          action: "ADMIN_ROLE_REVOKED",
-          resource_type: "profiles",
-          resource_id: targetUserId,
-          changes: { role: "user", actor_email: user.email || null },
-        });
-      } catch (logErr: any) {
-        console.error("dismiss_admin audit write failed:", logErr?.message);
-      }
+      await writeAdminAuditLog(primaryClient, {
+        actorId: user.id,
+        actorEmail: user.email,
+        action: "ADMIN_ROLE_REVOKED",
+        resourceType: "profiles",
+        resourceId: targetUserId,
+        changes: { role: "user" },
+        req,
+      });
 
       await primaryClient.from("notifications").insert({
         recipient_id: targetUserId,
@@ -280,17 +293,15 @@ export async function PATCH(req: NextRequest) {
         );
       }
 
-      try {
-        await primaryClient.from("audit_logs").insert({
-          actor_id: user.id,
-          action: "USER_SUSPENDED",
-          resource_type: "profiles",
-          resource_id: targetUserId,
-          changes: { is_suspended: true, reason: reason || null, actor_email: user.email || null },
-        });
-      } catch (logErr: any) {
-        console.error("ban_user audit write failed:", logErr?.message);
-      }
+      await writeAdminAuditLog(primaryClient, {
+        actorId: user.id,
+        actorEmail: user.email,
+        action: "USER_SUSPENDED",
+        resourceType: "profiles",
+        resourceId: targetUserId,
+        changes: { is_suspended: true, reason: reason || null },
+        req,
+      });
 
       await primaryClient.from("notifications").insert({
         recipient_id: targetUserId,
@@ -310,17 +321,15 @@ export async function PATCH(req: NextRequest) {
         return NextResponse.json({ error: updateFailure.error }, { status: updateFailure.status });
       }
 
-      try {
-        await primaryClient.from("audit_logs").insert({
-          actor_id: user.id,
-          action: "USER_REINSTATED",
-          resource_type: "profiles",
-          resource_id: targetUserId,
-          changes: { is_suspended: false, actor_email: user.email || null },
-        });
-      } catch (logErr: any) {
-        console.error("unban_user audit write failed:", logErr?.message);
-      }
+      await writeAdminAuditLog(primaryClient, {
+        actorId: user.id,
+        actorEmail: user.email,
+        action: "USER_REINSTATED",
+        resourceType: "profiles",
+        resourceId: targetUserId,
+        changes: { is_suspended: false },
+        req,
+      });
 
       await primaryClient.from("notifications").insert({
         recipient_id: targetUserId,
@@ -342,24 +351,15 @@ export async function PATCH(req: NextRequest) {
         return NextResponse.json({ error: updateFailure.error }, { status: updateFailure.status });
       }
 
-      // Record the decision in `audit_logs` (sole audit mechanism used for
-      // admin seller-verification approvals/revocations across the codebase).
-      try {
-        await primaryClient.from("audit_logs").insert({
-          actor_id: user.id,
-          action: verified ? "SELLER_ID_VERIFIED" : "SELLER_ID_VERIFICATION_REVOKED",
-          resource_type: "profiles",
-          resource_id: targetUserId,
-          changes: {
-            is_verified_seller: verified,
-            reason: reason || null,
-            actor_email: user.email || null,
-          },
-        });
-      } catch (logErr: any) {
-        // Never block the decision on the audit row, but surface it.
-        console.error("seller verification audit write failed:", logErr?.message);
-      }
+      await writeAdminAuditLog(primaryClient, {
+        actorId: user.id,
+        actorEmail: user.email,
+        action: verified ? "SELLER_ID_VERIFIED" : "SELLER_ID_VERIFICATION_REVOKED",
+        resourceType: "profiles",
+        resourceId: targetUserId,
+        changes: { is_verified_seller: verified, reason: reason || null },
+        req,
+      });
 
       await primaryClient.from("notifications").insert({
         recipient_id: targetUserId,

@@ -1,6 +1,5 @@
-import { isUserAdmin } from "@/lib/security/adminAuth";
-import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
-import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { requireAdminContext, writeAdminAuditLog } from "@/lib/security/adminApi";
+import { hasServiceRoleKey } from "@/lib/supabase/admin";
 import { NextRequest, NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { revalidatePublicHomepageCache } from "@/lib/cache/publicHomepageCache";
@@ -12,27 +11,9 @@ export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
   try {
-    const supabase = await createServerSupabaseClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
-    const adminSupabase = createAdminClient();
-    const primaryClient = hasServiceRoleKey() ? adminSupabase : supabase;
-
-    const { data: callerProfile, error: callerProfileError } = await primaryClient
-      .from("profiles")
-      .select("role, is_suspended")
-      .eq("id", user.id)
-      .single();
-
-    if (callerProfileError || !callerProfile || !isUserAdmin(user.email, callerProfile.role, callerProfile.is_suspended)) {
-      return NextResponse.json({ error: "Forbidden: Admin access required." }, { status: 403 });
-    }
+    const ctx = await requireAdminContext();
+    if ("error" in ctx) return ctx.error;
+    const { primaryClient } = ctx;
 
     const { data: listings, error } = await primaryClient
       .from("listings")
@@ -41,7 +22,7 @@ export async function GET(req: NextRequest) {
 
     if (error) throw error;
 
-    return NextResponse.json({ listings: listings || [] });
+    return NextResponse.json({ listings: listings || [] }, { headers: { "Cache-Control": "no-store" } });
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
@@ -63,27 +44,9 @@ const listingActionSchema = z.object({
 
 export async function PATCH(req: NextRequest) {
   try {
-    const supabase = await createServerSupabaseClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
-    const adminSupabase = createAdminClient();
-    const primaryClient = hasServiceRoleKey() ? adminSupabase : supabase;
-
-    const { data: callerProfile, error: callerProfileError } = await primaryClient
-      .from("profiles")
-      .select("role, is_suspended")
-      .eq("id", user.id)
-      .single();
-
-    if (callerProfileError || !callerProfile || !isUserAdmin(user.email, callerProfile.role, callerProfile.is_suspended)) {
-      return NextResponse.json({ error: "Forbidden: Admin access required." }, { status: 403 });
-    }
+    const ctx = await requireAdminContext();
+    if ("error" in ctx) return ctx.error;
+    const { user, admin: adminSupabase, primaryClient } = ctx;
 
     const json = await req.json();
     const parsed = listingActionSchema.safeParse(json);
@@ -218,6 +181,16 @@ export async function PATCH(req: NextRequest) {
         }
       }
 
+      await writeAdminAuditLog(primaryClient, {
+        actorId: user.id,
+        actorEmail: user.email,
+        action: decision === "approved" ? "LISTING_APPROVED" : "LISTING_REJECTED",
+        resourceType: "listings",
+        resourceId: listingId,
+        changes: { title: listing.title, decision, reason: reasonText || null },
+        req,
+      });
+
       return NextResponse.json({
         success: true,
         status: nextStatus,
@@ -291,6 +264,16 @@ export async function PATCH(req: NextRequest) {
         is_read: false,
       });
 
+      await writeAdminAuditLog(primaryClient, {
+        actorId: user.id,
+        actorEmail: user.email,
+        action: "LISTING_TAKEN_DOWN",
+        resourceType: "listings",
+        resourceId: listingId,
+        changes: { title: listing.title, reason: reason || null },
+        req,
+      });
+
       return NextResponse.json({ success: true, message: "Listing brought down and seller alerted." });
     }
 
@@ -336,6 +319,16 @@ export async function PATCH(req: NextRequest) {
         is_read: false,
       });
 
+      await writeAdminAuditLog(primaryClient, {
+        actorId: user.id,
+        actorEmail: user.email,
+        action: "LISTING_REINSTATED",
+        resourceType: "listings",
+        resourceId: listingId,
+        changes: { title: listing.title },
+        req,
+      });
+
       return NextResponse.json({ success: true, message: "Listing reinstated to active catalog." });
     }
 
@@ -351,6 +344,16 @@ export async function PATCH(req: NextRequest) {
       revalidatePublicHomepageCache();
       revalidatePath(`/listings/${listingId}`);
       revalidatePath("/sitemap.xml");
+
+      await writeAdminAuditLog(primaryClient, {
+        actorId: user.id,
+        actorEmail: user.email,
+        action: "LISTING_SOFT_DELETED",
+        resourceType: "listings",
+        resourceId: listingId,
+        changes: { title: listing.title },
+        req,
+      });
 
       return NextResponse.json({ success: true, message: "Listing deleted." });
     }

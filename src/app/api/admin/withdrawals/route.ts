@@ -1,30 +1,23 @@
-import { verifyAdminOrSecret } from "@/lib/security/guards";
-import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
-import { createServerSupabaseClient } from "@/lib/supabase/server";
+import {
+  isMpesaB2CConfigured,
+  listAllAuthEmails,
+  requireAdminContext,
+  writeAdminAuditLog,
+} from "@/lib/security/adminApi";
 import { sendSellerWithdrawalStatusWhatsApp } from "@/lib/whatsapp/notifications";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 
 export const dynamic = "force-dynamic";
 
-export async function GET(req: NextRequest) {
+export async function GET() {
   try {
-    const auth = await verifyAdminOrSecret(req);
-    if (!auth.authorized) {
-      return NextResponse.json({ error: "Forbidden: Admin access required." }, { status: 403 });
-    }
+    const ctx = await requireAdminContext();
+    if ("error" in ctx) return ctx.error;
+    const { admin: adminSupabase, primaryClient } = ctx;
 
-    const supabase = await createServerSupabaseClient();
-    const adminSupabase = createAdminClient();
-    const serviceRoleConfigured = hasServiceRoleKey();
-    const primaryClient = serviceRoleConfigured ? adminSupabase : supabase;
-
-    // Resilient multi-tier query:
-    // NOTE: profiles table does NOT have an 'email' column (email lives in auth.users).
-    // We select valid columns only: id, username, first_name, last_name, phone_number, available_balance
     let fetchedWithdrawals: any[] = [];
 
-    // Attempt 1: Joined query with valid profile columns
     const { data: joinedData, error: joinError } = await primaryClient
       .from("seller_withdrawals")
       .select("*, seller:profiles!seller_withdrawals_seller_id_fkey(id, username, first_name, last_name, phone_number, available_balance)")
@@ -34,30 +27,23 @@ export async function GET(req: NextRequest) {
       fetchedWithdrawals = joinedData;
     } else {
       console.warn("Joined withdrawals query warning:", joinError?.message);
-
-      // Attempt 2: Fallback direct query on seller_withdrawals to ensure data is never lost
       const { data: directData, error: directError } = await primaryClient
         .from("seller_withdrawals")
         .select("*")
         .order("created_at", { ascending: false });
 
       if (directError) {
-        // Attempt 3: Try adminSupabase in case of RLS differences
         const { data: adminData, error: adminErr } = await adminSupabase
           .from("seller_withdrawals")
           .select("*")
           .order("created_at", { ascending: false });
 
-        if (adminErr) {
-          console.error("Admin withdrawals fetch failed:", adminErr);
-          throw adminErr;
-        }
+        if (adminErr) throw adminErr;
         fetchedWithdrawals = adminData || [];
       } else {
         fetchedWithdrawals = directData || [];
       }
 
-      // Hydrate profiles manually
       if (fetchedWithdrawals.length > 0) {
         const sellerIds = Array.from(new Set(fetchedWithdrawals.map((w) => w.seller_id)));
         try {
@@ -72,32 +58,32 @@ export async function GET(req: NextRequest) {
             seller: profileMap.get(w.seller_id) || null,
           }));
         } catch {
-          // Non-blocking profile mapping
+          // Non-blocking
         }
       }
     }
 
-    // Enrich with auth email addresses from auth.users (if service role / admin client permits)
-    try {
-      const { data: authData } = await adminSupabase.auth.admin.listUsers();
-      if (authData?.users) {
-        const emailMap = new Map(authData.users.map((u) => [u.id, u.email]));
-        fetchedWithdrawals = fetchedWithdrawals.map((w) => {
-          const sellerEmail = emailMap.get(w.seller_id) || "";
-          return {
-            ...w,
-            seller: {
-              ...(w.seller || {}),
-              email: sellerEmail || w.seller?.email || "",
-            },
-          };
-        });
-      }
-    } catch {
-      // Non-blocking email enrichment
+    const emailMap = await listAllAuthEmails(adminSupabase);
+    if (emailMap.size > 0) {
+      fetchedWithdrawals = fetchedWithdrawals.map((w) => {
+        const sellerEmail = emailMap.get(w.seller_id) || "";
+        return {
+          ...w,
+          seller: {
+            ...(w.seller || {}),
+            email: sellerEmail || w.seller?.email || "",
+          },
+        };
+      });
     }
 
-    return NextResponse.json({ withdrawals: fetchedWithdrawals || [] });
+    return NextResponse.json(
+      {
+        withdrawals: fetchedWithdrawals || [],
+        b2cConfigured: isMpesaB2CConfigured(),
+      },
+      { headers: { "Cache-Control": "no-store" } }
+    );
   } catch (error: any) {
     console.error("GET /api/admin/withdrawals fatal:", error);
     return NextResponse.json({ error: error.message || "Failed to load withdrawals" }, { status: 500 });
@@ -108,23 +94,14 @@ const updateWithdrawalSchema = z.object({
   withdrawalId: z.string().uuid(),
   status: z.enum(["pending", "processing", "completed", "rejected"]),
   failureReason: z.string().trim().max(1000).optional(),
+  manualReference: z.string().trim().max(64).optional(),
 });
 
 export async function PATCH(req: NextRequest) {
   try {
-    const supabase = await createServerSupabaseClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
-    const auth = await verifyAdminOrSecret(req);
-    if (!auth.authorized) {
-      return NextResponse.json({ error: "Forbidden: Admin access required." }, { status: 403 });
-    }
+    const ctx = await requireAdminContext({ requireServiceRole: true });
+    if ("error" in ctx) return ctx.error;
+    const { user, admin: adminSupabase } = ctx;
 
     const json = await req.json();
     const parsed = updateWithdrawalSchema.safeParse(json);
@@ -132,15 +109,11 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: "Invalid parameters", details: parsed.error.format() }, { status: 400 });
     }
 
-    if (!hasServiceRoleKey()) {
-      return NextResponse.json(
-        { error: "Secure withdrawal status updates are unavailable without the server-only service role key." },
-        { status: 503 }
-      );
-    }
+    const { withdrawalId, status, failureReason, manualReference } = parsed.data;
+    const cleanRef = manualReference
+      ? manualReference.toUpperCase().replace(/[^A-Z0-9_-]/g, "").slice(0, 64)
+      : "";
 
-    const { withdrawalId, status, failureReason } = parsed.data;
-    const adminSupabase = createAdminClient();
     const { data: review, error: reviewError } = await adminSupabase.rpc(
       "review_seller_withdrawal",
       {
@@ -177,14 +150,15 @@ export async function PATCH(req: NextRequest) {
       );
     }
 
+    if (status === "completed" && cleanRef) {
+      await adminSupabase
+        .from("seller_withdrawals")
+        .update({ b2c_transaction_id: cleanRef, updated_at: new Date().toISOString() })
+        .eq("id", result.id);
+    }
+
     const payoutAmount = Number(result.amount || 0);
 
-    // ---- B2C payout initiation -----------------------------------------
-    // When an admin moves a withdrawal to 'processing', fire the real M-Pesa
-    // B2C transfer and record the Daraja conversation ids so the result
-    // callback can correlate and settle it automatically.
-    // If initiation fails the withdrawal is reverted to 'pending' so the
-    // reserved balance is never left stranded in 'processing'.
     if (status === "processing" && result.changed && result.phone_number) {
       try {
         const { mpesaClient } = await import("@/lib/mpesa/client");
@@ -217,7 +191,6 @@ export async function PATCH(req: NextRequest) {
         });
 
         if (attachError) {
-          // The transfer is already in flight and irreversible; log loudly.
           console.error(
             "B2C transfer initiated but conversation id could not be stored:",
             conversationId,
@@ -229,15 +202,16 @@ export async function PATCH(req: NextRequest) {
           payoutError instanceof Error ? payoutError.message : "M-Pesa payout initiation failed";
         console.error("B2C payout initiation failed; reverting withdrawal to pending.", reason);
 
-        // revert: pending restores nothing (funds still reserved) and allows retry
-        await adminSupabase.rpc("review_seller_withdrawal", {
-          p_withdrawal_id: result.id,
-          p_status: "pending",
-          p_reviewed_by: user.id,
-          p_failure_reason: null,
-        }).then(({ error }: { error: { message: string } | null }) => {
-          if (error) console.error("Could not revert withdrawal to pending:", error.message);
-        });
+        await adminSupabase
+          .rpc("review_seller_withdrawal", {
+            p_withdrawal_id: result.id,
+            p_status: "pending",
+            p_reviewed_by: user.id,
+            p_failure_reason: null,
+          })
+          .then(({ error }: { error: { message: string } | null }) => {
+            if (error) console.error("Could not revert withdrawal to pending:", error.message);
+          });
 
         return NextResponse.json(
           {
@@ -248,14 +222,34 @@ export async function PATCH(req: NextRequest) {
       }
     }
 
+    if (result.changed || (status === "completed" && cleanRef)) {
+      await writeAdminAuditLog(adminSupabase, {
+        actorId: user.id,
+        actorEmail: user.email,
+        action: `WITHDRAWAL_${status.toUpperCase()}`,
+        resourceType: "seller_withdrawals",
+        resourceId: result.id,
+        changes: {
+          seller_id: result.seller_id,
+          amount: payoutAmount,
+          phone_number: result.phone_number,
+          status,
+          failureReason: failureReason || null,
+          manualReference: cleanRef || null,
+          balance_restored: Boolean(result.balance_restored),
+        },
+        req,
+      });
+    }
+
     const amount = Number(result.amount || 0);
     if (result.changed) {
       const message =
         status === "completed"
-          ? `An administrator marked your withdrawal of KES ${amount.toLocaleString()} as paid after manual handling. This system does not independently verify the M-Pesa transfer; check your M-Pesa SMS or receipt and contact support if it has not arrived.`
+          ? `An administrator marked your withdrawal of KES ${amount.toLocaleString()} as paid${cleanRef ? ` (Ref: ${cleanRef})` : ""} after manual handling. Check your M-Pesa SMS and contact support if it has not arrived.`
           : status === "rejected"
           ? `Your withdrawal request of KES ${amount.toLocaleString()} was rejected.${result.balance_restored ? " The reserved amount was restored to your available balance." : " Check your available balance or contact support."}${failureReason ? ` Reason: ${failureReason}` : ""}`
-          : `Your withdrawal request of KES ${amount.toLocaleString()} is being reviewed. This system has not initiated an M-Pesa transfer.`;
+          : `Your withdrawal request of KES ${amount.toLocaleString()} is being processed via M-Pesa B2C.`;
 
       try {
         const { error: notificationError } = await adminSupabase.from("notifications").insert({
@@ -283,20 +277,21 @@ export async function PATCH(req: NextRequest) {
           status,
           failureReason
         ).catch(() => console.warn("Seller withdrawal WhatsApp notification failed."));
-
       }
     }
 
     const responseMessage = !result.changed
-      ? `Withdrawal is already ${status}; no further balance update was made.`
+      ? status === "completed" && cleanRef
+        ? `Saved M-Pesa reference ${cleanRef} on completed payout.`
+        : `Withdrawal is already ${status}; no further balance update was made.`
       : status === "completed"
-      ? "Withdrawal marked paid based on administrator confirmation. This system does not independently verify the M-Pesa transfer."
+      ? `Withdrawal marked paid${cleanRef ? ` (Ref: ${cleanRef})` : ""}.`
       : status === "rejected"
       ? result.balance_restored
         ? "Withdrawal rejected and the reserved balance was restored atomically."
         : "Withdrawal rejected. Check the available balance or contact support."
       : status === "processing"
-      ? "Withdrawal marked as processing. This system has not initiated an M-Pesa transfer."
+      ? "M-Pesa B2C payout initiated and queued for settlement callback."
       : "Withdrawal status updated.";
 
     return NextResponse.json({ success: true, message: responseMessage, changed: Boolean(result.changed) });

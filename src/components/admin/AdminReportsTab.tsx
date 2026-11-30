@@ -61,6 +61,7 @@ export function AdminReportsTab({ onFeedback }: Props) {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to resolve report");
       onFeedback({ type: "success", message: data.message });
+      window.dispatchEvent(new CustomEvent("efm:admin-refresh"));
       await load();
     } catch (err: any) {
       onFeedback({ type: "error", message: err.message });

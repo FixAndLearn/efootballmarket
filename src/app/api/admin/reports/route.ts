@@ -1,6 +1,5 @@
-import { isUserAdmin } from "@/lib/security/adminAuth";
+import { requireAdminContext, writeAdminAuditLog } from "@/lib/security/adminApi";
 import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
-import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
 import { revalidatePublicHomepageCache } from "@/lib/cache/publicHomepageCache";
 import { NextRequest, NextResponse } from "next/server";
@@ -8,54 +7,15 @@ import { z } from "zod";
 
 export const dynamic = "force-dynamic";
 
-/**
- * Admin report queue.
- *
- * Buyers can submit listing reports since the report dialog shipped, but
- * nothing could read them: the row was written, the desk got a WhatsApp ping,
- * and then the report dead-ended with no way to triage or resolve it.
- */
-
 const resolveSchema = z.object({
   reportId: z.string().uuid(),
   action: z.enum(["dismiss", "takedown", "suspend_seller"]),
   notes: z.string().trim().max(1000).optional(),
 });
 
-async function requireAdmin() {
-  const supabase = await createServerSupabaseClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (!user) {
-    return { error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }) };
-  }
-
-  const adminSupabase = createAdminClient();
-  const primaryClient = hasServiceRoleKey() ? adminSupabase : supabase;
-
-  const { data: callerProfile, error: callerProfileError } = await primaryClient
-    .from("profiles")
-    .select("role, is_suspended")
-    .eq("id", user.id)
-    .single();
-
-  if (callerProfileError || !callerProfile || !isUserAdmin(user.email, callerProfile.role, callerProfile.is_suspended)) {
-    return {
-      error: NextResponse.json(
-        { error: "Forbidden: Admin access required." },
-        { status: 403 }
-      ),
-    };
-  }
-
-  return { user, primaryClient };
-}
-
 export async function GET(req: NextRequest) {
   try {
-    const ctx = await requireAdmin();
+    const ctx = await requireAdminContext();
     if ("error" in ctx) return ctx.error;
     const { primaryClient } = ctx;
 
@@ -129,7 +89,7 @@ export async function GET(req: NextRequest) {
 
 export async function PATCH(req: NextRequest) {
   try {
-    const ctx = await requireAdmin();
+    const ctx = await requireAdminContext();
     if ("error" in ctx) return ctx.error;
     const { user, primaryClient } = ctx;
 
@@ -254,17 +214,18 @@ export async function PATCH(req: NextRequest) {
       }
     }
 
-    await primaryClient.from("audit_logs").insert({
-      actor_id: user.id,
+    await writeAdminAuditLog(primaryClient, {
+      actorId: user.id,
+      actorEmail: user.email,
       action: `REPORT_${action.toUpperCase()}`,
-      resource_type: "reports",
-      resource_id: reportId,
+      resourceType: "reports",
+      resourceId: reportId,
       changes: {
         target_type: report.target_type,
         target_id: report.target_id,
         notes: notes || null,
-        actor_email: user.email || null,
       },
+      req,
     });
 
     return NextResponse.json({

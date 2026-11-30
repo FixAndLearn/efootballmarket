@@ -65,6 +65,7 @@ export default function AdminVerificationsPage() {
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.error || "Could not update this request.");
       setSuccess(`Request updated: ${result.status.replaceAll("_", " ")}. Seller was notified.`);
+      window.dispatchEvent(new CustomEvent("efm:admin-refresh"));
       await loadRequests();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not update this request.");

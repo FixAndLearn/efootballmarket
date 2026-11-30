@@ -158,6 +158,7 @@ export function Header() {
     setMobileMenuOpen(nextOpen);
   };
 
+  const isAdminRoute = Boolean(pathname?.startsWith("/admin"));
   const isAdmin = isUserAdmin(user?.email, profile?.role, profile?.is_suspended);
   const isSeller =
     !profile?.is_suspended &&
@@ -166,44 +167,64 @@ export function Header() {
   return (
     <header className="sticky top-0 z-50 w-full max-w-full bg-sx-canvas/95 backdrop-blur-md border-b border-sx-border">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex items-center justify-between gap-2 sm:gap-4 lg:gap-6 h-14 sm:h-16 min-w-0">
-          <div className="min-w-0 shrink">
-            <div className="sm:hidden">
-              <Logo size="sm" />
+        <div className={`flex items-center justify-between gap-2 sm:gap-4 lg:gap-6 ${isAdminRoute ? "h-14" : "h-14 sm:h-16"} min-w-0`}>
+          <div className="flex items-center gap-3 min-w-0 shrink">
+            <div className="min-w-0 shrink">
+              <div className="sm:hidden">
+                <Logo size="sm" />
+              </div>
+              <div className="hidden sm:block">
+                <Logo size="md" />
+              </div>
             </div>
-            <div className="hidden sm:block">
-              <Logo size="md" />
-            </div>
+            {isAdminRoute && (
+              <span className="hidden sm:inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-sx-amber-tint border border-sx-amber-border text-sx-amber-text">
+                Admin Operations
+              </span>
+            )}
           </div>
 
-          <div className="hidden lg:block flex-1 max-w-md xl:max-w-lg min-w-0">
-            <SmartSearchBar variant="header" />
-          </div>
+          {!isAdminRoute && (
+            <div className="hidden lg:block flex-1 max-w-md xl:max-w-lg min-w-0">
+              <SmartSearchBar variant="header" />
+            </div>
+          )}
 
           <div className="hidden lg:flex items-center gap-3 xl:gap-5 shrink-0">
-            <nav
-              aria-label="Primary"
-              className="hidden xl:flex items-center gap-5 text-[13px] font-medium text-sx-muted"
-            >
-              <Link
-                href="/browse"
-                className="text-sx-ink font-semibold hover:text-sx-green-text transition-colors"
+            {!isAdminRoute ? (
+              <nav
+                aria-label="Primary"
+                className="hidden xl:flex items-center gap-5 text-[13px] font-medium text-sx-muted"
               >
-                Browse Squads
-              </Link>
-              <Link
-                href="/escrow-guarantee"
-                className="hover:text-sx-ink transition-colors"
-              >
-                How Escrow Works
-              </Link>
-              <Link href="/news" className="hover:text-sx-ink transition-colors">
-                Guides
-              </Link>
-            </nav>
+                <Link
+                  href="/browse"
+                  className="text-sx-ink font-semibold hover:text-sx-green-text transition-colors"
+                >
+                  Browse Squads
+                </Link>
+                <Link
+                  href="/escrow-guarantee"
+                  className="hover:text-sx-ink transition-colors"
+                >
+                  How Escrow Works
+                </Link>
+                <Link href="/news" className="hover:text-sx-ink transition-colors">
+                  Guides
+                </Link>
+              </nav>
+            ) : (
+              <nav aria-label="Admin Shortcuts" className="flex items-center gap-4 text-xs font-semibold text-sx-muted">
+                <Link href="/browse" className="hover:text-sx-ink transition-colors">
+                  Marketplace
+                </Link>
+                <Link href="/tournaments" className="hover:text-sx-ink transition-colors">
+                  Tournaments
+                </Link>
+              </nav>
+            )}
 
             <div className="flex items-center gap-2">
-              {compareCount > 0 && (
+              {!isAdminRoute && compareCount > 0 && (
                 <Link
                   href="/compare"
                   className="inline-flex items-center gap-1.5 h-9 px-3 rounded-full bg-sx-green-tint border border-sx-green-border text-xs font-bold text-sx-green-text transition-colors"
@@ -216,12 +237,14 @@ export function Header() {
 
               <ThemeToggle />
 
-              <Link
-                href="/seller/create-listing"
-                className="inline-flex items-center justify-center h-9 px-4 rounded-full bg-sx-green hover:bg-sx-green-hover text-xs font-bold text-white transition-colors"
-              >
-                Sell Your Squad
-              </Link>
+              {!isAdminRoute && (
+                <Link
+                  href="/seller/create-listing"
+                  className="inline-flex items-center justify-center h-9 px-4 rounded-full bg-sx-green hover:bg-sx-green-hover text-xs font-bold text-white transition-colors"
+                >
+                  Sell Your Squad
+                </Link>
+              )}
 
               {user ? (
                 <>
@@ -387,19 +410,21 @@ export function Header() {
         </div>
       </div>
 
-      {/* Category Strip with Accurate Active Route/Param Highlight */}
-      <div className="hidden md:block border-t border-sx-border bg-sx-subtle">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <nav
-            aria-label="Product Categories"
-            className="flex items-center lg:justify-between gap-6 lg:gap-4 h-10 overflow-x-auto no-scrollbar"
-          >
-            <Suspense fallback={<CategoryStripFallback pathname={pathname} />}>
-              <CategoryStripLinks pathname={pathname} />
-            </Suspense>
-          </nav>
+      {/* Category Strip with Accurate Active Route/Param Highlight (hidden inside /admin) */}
+      {!isAdminRoute && (
+        <div className="hidden md:block border-t border-sx-border bg-sx-subtle">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <nav
+              aria-label="Product Categories"
+              className="flex items-center lg:justify-between gap-6 lg:gap-4 h-10 overflow-x-auto no-scrollbar"
+            >
+              <Suspense fallback={<CategoryStripFallback pathname={pathname} />}>
+                <CategoryStripLinks pathname={pathname} />
+              </Suspense>
+            </nav>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Mobile & Tablet (< lg) Drawer Menu */}
       {mobileMenuOpen && (

@@ -1,4 +1,4 @@
-import React from "react";
+import React, { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { isSuperAdminEmail } from "@/lib/security/adminAuth";
@@ -50,9 +50,17 @@ export default async function AdminLayout({ children }: AdminLayoutProps) {
 
   return (
     <div className="min-h-screen bg-sx-canvas text-sx-ink flex flex-col lg:flex-row">
-      <AdminSidebar userEmail={user.email!} />
-      <main className="flex-1 min-w-0 bg-sx-subtle p-4 sm:p-6 lg:p-8 overflow-y-auto">
-        <div className="max-w-[1400px] mx-auto space-y-6">{children}</div>
+      <Suspense
+        fallback={
+          <aside className="w-full lg:w-64 bg-sx-subtle border-b lg:border-b-0 lg:border-r border-sx-border p-4 text-xs text-sx-muted shrink-0">
+            Loading operations menu...
+          </aside>
+        }
+      >
+        <AdminSidebar userEmail={user.email!} />
+      </Suspense>
+      <main className="flex-1 min-w-0 bg-sx-canvas p-4 sm:p-6 lg:p-8 overflow-y-auto">
+        <div className="max-w-[1440px] mx-auto space-y-6">{children}</div>
       </main>
     </div>
   );

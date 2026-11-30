@@ -81,9 +81,10 @@ export function SupportHubWidget() {
     return () => window.removeEventListener("efm:cookie-consent-settled", check);
   }, []);
 
-  // Hide floating help pill inside Checkout, Order Rooms, Auth forms & Standalone Policy pages
+  // Hide floating help pill inside Checkout, Order Rooms, Admin Console, Auth forms & Standalone Policy pages
   if (
     isStandaloneDocPath(pathname) ||
+    pathname?.startsWith("/admin") ||
     pathname?.startsWith("/pay/") ||
     pathname?.startsWith("/orders/") ||
     pathname === "/login" ||

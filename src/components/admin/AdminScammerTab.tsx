@@ -69,6 +69,7 @@ export function AdminScammerTab({
       const data = await res.json();
       if (!res.ok) throw new Error(data?.error || "Could not update the report.");
       onFeedback?.({ type: "success", message: data.note || "Report updated." });
+      window.dispatchEvent(new CustomEvent("efm:admin-refresh"));
       // Drop it from the pending queue immediately so the list stays honest.
       setReports((prev) => prev.filter((r) => r.id !== reportId));
     } catch (err: any) {

@@ -652,4 +652,20 @@ test("Interactive upgrades — tournaments arena, host & registration flows beha
   const p7RegAudit = await auditContrastAndLayout(page);
   expect(p7RegAudit.horizontalOverflow, "Page 7 register horizontal overflow").toBeLessThanOrEqual(2);
   expect(p7RegAudit.lowContrastSamples, "Page 7 register contrast").toEqual([]);
+
+  // 13. Admin route & API protection guards (must gate unauthenticated callers cleanly)
+  const adminRes = await gotoAuditRoute(page, "/admin");
+  expect(adminRes?.status(), "Admin gate should redirect/render cleanly without 5xx").toBeLessThan(500);
+  await page.waitForURL((url) => url.pathname.startsWith("/login"), { timeout: 10000 }).catch(() => {});
+
+  for (const adminEndpoint of [
+    "/api/admin/summary",
+    "/api/admin/orders",
+    "/api/admin/tournaments",
+    "/api/admin/audit-logs",
+    "/api/admin/settings",
+  ]) {
+    const apiGuardRes = await page.request.get(adminEndpoint);
+    expect([401, 403], `${adminEndpoint} must block unauthenticated requests`).toContain(apiGuardRes.status());
+  }
 });

@@ -1,6 +1,4 @@
-import { isUserAdmin } from "@/lib/security/adminAuth";
-import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
-import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { requireAdminContext, writeAdminAuditLog } from "@/lib/security/adminApi";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 
@@ -24,40 +22,9 @@ const reviewSchema = z.object({
   action: z.enum(["verify", "reject", "dismiss"]),
 });
 
-async function requireAdmin() {
-  const supabase = await createServerSupabaseClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (!user) {
-    return { error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }) };
-  }
-
-  const adminSupabase = createAdminClient();
-  const primaryClient = hasServiceRoleKey() ? adminSupabase : supabase;
-
-  const { data: callerProfile, error: callerProfileError } = await primaryClient
-    .from("profiles")
-    .select("role, is_suspended")
-    .eq("id", user.id)
-    .single();
-
-  if (callerProfileError || !callerProfile || !isUserAdmin(user.email, callerProfile.role, callerProfile.is_suspended)) {
-    return {
-      error: NextResponse.json(
-        { error: "Forbidden: Admin access required." },
-        { status: 403 }
-      ),
-    };
-  }
-
-  return { user, primaryClient };
-}
-
 export async function GET(req: NextRequest) {
   try {
-    const ctx = await requireAdmin();
+    const ctx = await requireAdminContext();
     if ("error" in ctx) return ctx.error;
     const { primaryClient } = ctx;
 
@@ -106,7 +73,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const ctx = await requireAdmin();
+    const ctx = await requireAdminContext();
     if ("error" in ctx) return ctx.error;
     const { user, primaryClient } = ctx;
 
@@ -144,6 +111,16 @@ export async function POST(req: NextRequest) {
         { status: 409 }
       );
     }
+
+    await writeAdminAuditLog(primaryClient, {
+      actorId: user.id,
+      actorEmail: user.email,
+      action: "SCAMMER_REPORT_MODERATED",
+      resourceType: "scammer_reports",
+      resourceId: updated.id,
+      changes: { verified_status: nextStatus },
+      req,
+    });
 
     return NextResponse.json({
       success: true,

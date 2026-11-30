@@ -1315,6 +1315,79 @@ test("Page 2 browse filter validation, tokenizer, API parity, and HTML guards ho
   assert.equal(tournamentMatchesSrc.includes("export async function PATCH"), true);
 });
 
+test("Admin Control Center overhaul (Phase 1-3 unification, RBAC & UI regression guards)", () => {
+  const adminApiHelperSrc = readRepoFile("src/lib/security/adminApi.ts");
+  assert.equal(adminApiHelperSrc.includes("export async function requireAdminContext"), true);
+  assert.equal(adminApiHelperSrc.includes("export async function writeAdminAuditLog"), true);
+  assert.equal(adminApiHelperSrc.includes("export function isMpesaB2CConfigured"), true);
+
+  for (const routeFile of [
+    "src/app/api/admin/summary/route.ts",
+    "src/app/api/admin/orders/route.ts",
+    "src/app/api/admin/tournaments/route.ts",
+    "src/app/api/admin/audit-logs/route.ts",
+    "src/app/api/admin/settings/route.ts",
+    "src/app/api/admin/listings/route.ts",
+    "src/app/api/admin/disputes/route.ts",
+    "src/app/api/admin/users/route.ts",
+    "src/app/api/admin/withdrawals/route.ts",
+    "src/app/api/admin/payments/route.ts",
+    "src/app/api/admin/reports/route.ts",
+    "src/app/api/admin/scammers/route.ts",
+  ]) {
+    const src = readRepoFile(routeFile);
+    assert.equal(src.includes("requireAdminContext"), true, `${routeFile} must use requireAdminContext`);
+  }
+
+  const adminLayoutSrc = readRepoFile("src/app/admin/layout.tsx");
+  assert.equal(adminLayoutSrc.includes("isSuperAdminEmail"), true);
+  assert.equal(adminLayoutSrc.includes("get_my_profile"), true);
+  assert.equal(adminLayoutSrc.includes("is_suspended"), true);
+
+  const adminHeaderSrc = readRepoFile("src/components/layout/Header.tsx");
+  assert.equal(adminHeaderSrc.includes('pathname?.startsWith("/admin")'), true);
+
+  const adminSupportWidgetSrc = readRepoFile("src/components/support/SupportHubWidget.tsx");
+  assert.equal(adminSupportWidgetSrc.includes('pathname?.startsWith("/admin")'), true);
+
+  const adminPageSrc = readRepoFile("src/app/admin/page.tsx");
+  assert.equal(adminPageSrc.includes("handleCreateNews"), false);
+  assert.equal(adminPageSrc.includes("handleDeleteNews"), false);
+  assert.equal(adminPageSrc.includes("window.alert"), false);
+  assert.equal(adminPageSrc.includes("alert("), false);
+  assert.equal(adminPageSrc.includes("confirm("), false);
+  assert.equal(adminPageSrc.includes("AdminActionInbox"), true);
+  assert.equal(adminPageSrc.includes("AdminOrdersTab"), true);
+  assert.equal(adminPageSrc.includes("AdminTournamentsTab"), true);
+  assert.equal(adminPageSrc.includes("AdminAuditLogsTab"), true);
+  assert.equal(adminPageSrc.includes("AdminSettingsTab"), true);
+
+  const adminWithdrawalsUiSrc = readRepoFile("src/components/admin/AdminWithdrawalsTab.tsx");
+  assert.equal(adminWithdrawalsUiSrc.includes("confirm("), false);
+  assert.equal(adminWithdrawalsUiSrc.includes("manualReference"), true);
+  assert.equal(adminWithdrawalsUiSrc.includes("b2cConfigured"), true);
+  assert.equal(adminWithdrawalsUiSrc.includes("rejectModalTarget"), true);
+  assert.equal(adminWithdrawalsUiSrc.includes("animate-pulse"), false);
+
+  const adminDisputesUiSrc = readRepoFile("src/components/admin/AdminDisputesTab.tsx");
+  assert.equal(adminDisputesUiSrc.includes('"under_review"'), true);
+  assert.equal(adminDisputesUiSrc.includes("uploaderRole"), true);
+  assert.equal(adminDisputesUiSrc.includes("escrow_state"), true);
+
+  const adminUsersUiSrc = readRepoFile("src/components/admin/AdminUsersTab.tsx");
+  assert.equal(adminUsersUiSrc.includes("{!isSuperAdmin &&"), false);
+  assert.equal(adminUsersUiSrc.includes("banTarget"), true);
+  assert.equal(adminUsersUiSrc.includes("openInspector"), true);
+
+  const adminRecallPageSrc = readRepoFile("src/app/admin/recall-claims/page.tsx");
+  assert.equal(adminRecallPageSrc.includes("window.confirm"), false);
+  assert.equal(adminRecallPageSrc.includes("confirmDecision"), true);
+
+  const adminBloggerUiSrc = readRepoFile("src/components/admin/AdminBloggerStudio.tsx");
+  assert.equal(adminBloggerUiSrc.includes("confirm("), false);
+  assert.equal(adminBloggerUiSrc.includes("deleteCandidate"), true);
+});
+
 
 
 

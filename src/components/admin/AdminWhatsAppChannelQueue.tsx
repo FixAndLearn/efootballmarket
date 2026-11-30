@@ -109,14 +109,14 @@ export function AdminWhatsAppChannelQueue() {
       ));
       setNotice(
         openedChannel
-          ? "Opened your WhatsApp Channel and marked this draft as posted to save a step. WhatsApp does not confirm publication; use Return to ready if it was not posted."
+          ? "Copied draft and opened WhatsApp Channel. Status set to Opened — tap Mark posted once you publish it in WhatsApp."
           : status === "posted"
-            ? "Marked as posted. WhatsApp does not confirm publication."
+            ? "Marked as posted. WhatsApp does not confirm publication externally."
             : status === "opened"
-              ? "WhatsApp handoff marked as posted automatically."
+              ? "Marked as opened; confirm with Mark posted after publishing."
               : status === "dismissed"
                 ? "Draft dismissed."
-                : "Draft returned to the queue."
+                : "Draft returned to Ready."
       );
     } catch (err: any) {
       setError(err.message || "Could not update the post.");
@@ -135,7 +135,7 @@ export function AdminWhatsAppChannelQueue() {
     }
   };
 
-  const openChannelsAndMarkPosted = async (post: ChannelPost) => {
+  const openChannelsAndMarkOpened = async (post: ChannelPost) => {
     let copied = false;
     try {
       await navigator.clipboard.writeText(post.post_text);
@@ -144,9 +144,9 @@ export function AdminWhatsAppChannelQueue() {
       // The post remains visible and can still be copied manually.
     }
 
-    await updateStatus(post, "posted", true);
+    await updateStatus(post, "opened", true);
     if (!copied) {
-      setError("Opened your WhatsApp Channel and marked the draft automatically, but clipboard access failed. Copy the draft text manually before posting.");
+      setError("Opened your WhatsApp Channel and marked the draft opened, but clipboard access failed. Copy the text manually before posting.");
     }
   };
 
@@ -158,7 +158,7 @@ export function AdminWhatsAppChannelQueue() {
             <MessageCircle className="w-4 h-4" />
             Manual Channel publishing queue
           </div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-sx-ink font-display">WhatsApp Channel Posts</h1>
+          <h2 className="text-2xl sm:text-3xl font-extrabold text-sx-ink font-display">WhatsApp Channel Posts</h2>
           <p className="mt-1 text-sm text-sx-muted max-w-2xl">
             Collect public listings, open tournaments, and published articles into separate ready-to-copy posts.
           </p>
@@ -167,7 +167,7 @@ export function AdminWhatsAppChannelQueue() {
           type="button"
           onClick={prepareNewPosts}
           disabled={preparing || loading}
-          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-60"
+          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-sx-green hover:bg-sx-green-hover px-4 py-2.5 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-60"
         >
           {preparing ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
           {preparing ? "Preparing drafts…" : "Prepare new posts"}
@@ -177,7 +177,7 @@ export function AdminWhatsAppChannelQueue() {
       <div className="flex gap-3 rounded-xl border border-sx-amber-border bg-sx-amber-tint p-4 text-sm text-sx-ink-soft">
         <ShieldAlert className="w-5 h-5 shrink-0 text-sx-amber-text mt-0.5" />
         <p>
-          Opening Channels copies the draft and automatically marks it “Posted” to save you a step. WhatsApp does not confirm to this site that the post was actually published, so if Channels fails to open or you do not post it, use “Return to ready” to correct the status. Only public titles, prices, and links are included—never account credentials or seller contact details.
+          Tapping &ldquo;Open Channel · copy draft&rdquo; copies the post and marks it <strong>Opened</strong> so you remember which tab you opened. Once you paste and send it in WhatsApp, click <strong>Mark posted</strong>. Only public titles, prices, and links are included.
         </p>
       </div>
 
@@ -244,10 +244,10 @@ export function AdminWhatsAppChannelQueue() {
                   href={SUPPORT_WHATSAPP_CHANNEL_URL}
                   target="_blank"
                   rel="noopener noreferrer"
-                  onClick={() => { void openChannelsAndMarkPosted(post); }}
+                  onClick={() => { void openChannelsAndMarkOpened(post); }}
                   className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-sx-info-border bg-sx-info-tint px-3 py-2 text-xs font-bold text-sx-info-text hover:brightness-95"
                 >
-                  <ExternalLink className="w-4 h-4" /> Open our Channel · mark posted
+                  <ExternalLink className="w-4 h-4" /> Open Channel · copy draft
                 </a>
                 {post.status !== "posted" && post.status !== "dismissed" && (
                   <button type="button" disabled={busyId === post.id} onClick={() => updateStatus(post, "posted")} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-sx-green-border bg-sx-green-tint px-3 py-2 text-xs font-bold text-sx-green-text hover:brightness-95 disabled:opacity-50">
