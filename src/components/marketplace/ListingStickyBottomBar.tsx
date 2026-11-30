@@ -57,9 +57,23 @@ export function ListingStickyBottomBar({
       }`}
     >
       <div className="min-w-0 shrink-0">
-        <p className="text-[9px] font-mono uppercase text-sx-muted leading-tight">
-          Price
-        </p>
+        <div className="flex items-center gap-1.5">
+          <p className="text-[9px] font-mono uppercase text-sx-muted leading-tight">
+            KES 0 Fee · Till 1572931
+          </p>
+          {listing.previous_price &&
+            Number(listing.previous_price) > Number(listing.price || 0) && (
+              <span className="px-1.5 py-0.5 rounded bg-sx-red-tint text-[9px] font-bold text-sx-red-text leading-none">
+                -
+                {Math.round(
+                  ((Number(listing.previous_price) - Number(listing.price)) /
+                    Number(listing.previous_price)) *
+                    100
+                )}
+                %
+              </span>
+            )}
+        </div>
         <p className="text-base font-bold font-mono text-sx-ink leading-tight whitespace-nowrap">
           {formatCurrency(listing.price, listing.currency)}
         </p>

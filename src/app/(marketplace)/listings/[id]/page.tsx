@@ -8,6 +8,7 @@ import {
 } from "@/lib/utils";
 import { formatWhatsAppPhone } from "@/lib/utils/phone";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { ListingService } from "@/services/listingService";
 import { getVerifiedSellerReviews } from "@/services/reviewService";
 import { Listing } from "@/types/database";
@@ -33,23 +34,23 @@ import { ListingStickyBottomBar } from "@/components/marketplace/ListingStickyBo
 import { SaveSearchAlertButton } from "@/components/marketplace/SaveSearchAlertButton";
 import { FairValueMeter } from "@/components/marketplace/FairValueMeter";
 import { ShareStatusCardButton } from "@/components/marketplace/ShareStatusCardButton";
+import { ListingEscrowTimeline } from "@/components/marketplace/ListingEscrowTimeline";
+import { ListingSectionNav } from "@/components/marketplace/ListingSectionNav";
 import { groupDuplicateReposts } from "@/lib/marketplace/listingFilters";
 import { KonamiTransferChecklistTrigger } from "@/components/escrow/KonamiTransferChecklistModal";
-import { AdBanner } from "@/components/common/AdBanner";
 import { Button } from "@/components/ui/Button";
 import { DetailTabLink } from "@/components/ui/DetailTabLink";
 import {
-  ArrowLeft,
   ArrowRight,
   ArrowRightLeft,
   CheckCircle2,
   Edit3,
   Eye,
+  Flame,
   Lock,
-  MessageCircle,
   ShieldCheck,
+  Sparkles,
   Star,
-  Users,
   Clock,
 } from "lucide-react";
 import Link from "next/link";
@@ -168,15 +169,42 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
   }
 
   let relatedListings: Listing[] = [];
+  let sellerOtherListings: Listing[] = [];
+  let ovrTopPercent: number | null = null;
+  let activeOffersCount = 0;
+
   try {
-    const relatedResult = await listingService.getListings({
-      platform: listing.platform,
-      limit: 16,
-    });
-    const deduped = groupDuplicateReposts(relatedResult.listings || []).primary;
+    const [relatedResult, sellerResult] = await Promise.all([
+      listingService.getListings({
+        platform: listing.platform,
+        limit: 40,
+      }),
+      listing.seller_id
+        ? listingService.getListings({
+            sellerId: listing.seller_id,
+            limit: 6,
+          })
+        : Promise.resolve({ listings: [], totalCount: 0 }),
+    ]);
+
+    const platformPool = groupDuplicateReposts(relatedResult.listings || []).primary;
     const targetPrice = Number(listing.price || 0);
     const targetOvr = Number(listing.overall_team_strength || 3100);
-    relatedListings = deduped
+
+    if (platformPool.length >= 5 && targetOvr > 0) {
+      const strongerCount = platformPool.filter(
+        (l) => Number(l.overall_team_strength || 0) > targetOvr
+      ).length;
+      const topPct = Math.max(
+        1,
+        Math.round(((strongerCount + 1) / platformPool.length) * 100)
+      );
+      if (topPct <= 35) {
+        ovrTopPercent = topPct;
+      }
+    }
+
+    relatedListings = platformPool
       .filter((l) => l.id !== listing.id)
       .sort((a, b) => {
         const scoreA =
@@ -188,8 +216,29 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
         return scoreA - scoreB;
       })
       .slice(0, 3);
+
+    sellerOtherListings = groupDuplicateReposts(sellerResult.listings || [])
+      .primary.filter((l) => l.id !== listing.id)
+      .slice(0, 2);
   } catch (err) {
-    console.error("Error fetching related listings:", err);
+    console.error("Error fetching related/seller listings:", err);
+  }
+
+  if (listing.status === "published" && hasServiceRoleKey()) {
+    try {
+      const adminClient = createAdminClient();
+      const { count } = await adminClient
+        .from("listing_offers")
+        .select("id", { count: "exact", head: true })
+        .eq("listing_id", listing.id)
+        .in("status", ["pending", "countered"])
+        .gt("expires_at", new Date().toISOString());
+      if (typeof count === "number" && count > 0) {
+        activeOffersCount = count;
+      }
+    } catch {
+      // non-blocking offer telemetry
+    }
   }
 
   const isOwner = Boolean(user && listing.seller_id === user.id);
@@ -213,7 +262,35 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
       /\bVerified\s+(android|ios|ps4|ps5|playstation(?:\s*[45])?|pc(?:\s*\/\s*steam)?|xbox(?:\s*series\s*x)?)\s+eFootball\s+account\b/gi,
       "Seller-listed $1 eFootball account"
     )
+    .replace(
+      /\s*Squad stats, card counts, and player names are seller-provided and not independently pre-audited by eFootballMarket\.[\s\S]*$/i,
+      ""
+    )
+    .replace(
+      /\s*Buyer protection and the 24-hour inspection apply only to orders placed from a published listing[\s\S]*$/i,
+      ""
+    )
     .trim();
+  const hasCardBreakdown =
+    totalEpicsAndBt +
+      (listing.highlight_players_count || 0) +
+      (listing.featured_players_count || 0) +
+      (listing.legend_players_count || 0) >
+      0 || Boolean(listing.key_players_list && listing.key_players_list.length > 0);
+  const listedHoursAgo = listing.created_at
+    ? Math.max(0, Math.floor((Date.now() - Date.parse(listing.created_at)) / 3_600_000))
+    : null;
+  const listedFreshnessLabel =
+    listedHoursAgo === null
+      ? null
+      : listedHoursAgo < 24
+        ? listedHoursAgo <= 1
+          ? "Listed just now"
+          : `Listed ${listedHoursAgo}h ago`
+        : `Listed ${Math.floor(listedHoursAgo / 24)}d ago`;
+  const whatsappClanSummary = `${displayTitle} (${listing.overall_team_strength} OVR${
+    totalEpicsAndBt > 0 ? `, ${totalEpicsAndBt} Epics` : ""
+  }) for ${formatCurrency(listing.price, listing.currency)}`;
   const sellerReviews = listing.seller_id
     ? await getVerifiedSellerReviews(listing.seller_id, 6)
     : [];
@@ -344,6 +421,7 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
             listingId={listing.id}
             listingTitle={displayTitle}
             showReport={false}
+            squadSummary={whatsappClanSummary}
           />
           <ShareStatusCardButton
             listingId={listing.id}
@@ -355,13 +433,6 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
             initialCount={listing.favorites_count || 0}
             variant="pill"
           />
-          <Link
-            href="/browse"
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-sx-muted hover:text-sx-ink transition-colors"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Back to Browse</span>
-          </Link>
           {isOwner && listing.status !== "sold" && listing.status !== "in_escrow" && (
             <Link href={`/seller/edit-listing/${listing.id}`}>
               <Button variant="gold" size="sm">
@@ -372,6 +443,13 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
           )}
         </div>
       </div>
+
+      {/* Mobile Jump-To Section Pills */}
+      <ListingSectionNav
+        hasCards={hasCardBreakdown}
+        hasReviews={Boolean(listing.seller)}
+        hasRelated={relatedListings.length > 0}
+      />
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 items-start">
         {/* Left Column: Screenshots & Squad Telemetry (8 cols) */}
@@ -385,12 +463,18 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
           />
 
           {/* Main Squad Telemetry Sheet */}
-          <div className="store-panel rounded-2xl p-6 sm:p-7 space-y-6">
+          <div id="specs" className="scroll-mt-28 store-panel rounded-2xl p-6 sm:p-7 space-y-6">
             <div className="space-y-2 border-b border-sx-border pb-5">
               <div className="flex items-center gap-2 text-[11px] font-mono text-sx-muted flex-wrap">
                 <span className="px-2 py-0.5 rounded bg-sx-stone border border-sx-border text-sx-ink-soft uppercase">
                   {getPlatformLabel(listing.platform)}
                 </span>
+                {ovrTopPercent !== null && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-sx-amber-tint border border-sx-amber-border text-sx-amber-text font-bold">
+                    <Sparkles className="w-3 h-3" />
+                    <span>Top {ovrTopPercent}% {getPlatformLabel(listing.platform)} OVR</span>
+                  </span>
+                )}
                 {listing.screenshot_verified && (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-sx-green-tint border border-sx-green-border text-sx-green-text font-semibold">
                     <ShieldCheck className="w-3 h-3" />
@@ -405,6 +489,12 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
                 <span>ID: #{listing.id.slice(0, 8).toUpperCase()}</span>
                 <span>&middot;</span>
                 <span>Region: {listing.region || "Global"}</span>
+                {listedFreshnessLabel && (
+                  <>
+                    <span>&middot;</span>
+                    <span>{listedFreshnessLabel}</span>
+                  </>
+                )}
                 {(Number(listing.views_count || 0) > 0 || Number(listing.favorites_count || 0) > 0) && (
                   <>
                     <span>&middot;</span>
@@ -542,12 +632,8 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
               </DetailTabLink>
             </div>
 
-            {/* Card Tier Counts (only non-zero card tiers + KES/Epic efficiency) */}
-            {(totalEpicsAndBt +
-              (listing.highlight_players_count || 0) +
-              (listing.featured_players_count || 0) +
-              (listing.legend_players_count || 0) > 0 ||
-              (listing.key_players_list && listing.key_players_list.length > 0)) && (() => {
+            {/* Card Tier Counts (only non-zero card tiers + KES/Epic efficiency + clickable player links) */}
+            {hasCardBreakdown && (() => {
                 const nonZeroTiers = [
                   { label: "Epics", value: listing.epic_players_count || 0, accent: "text-sx-amber-text" },
                   { label: "Big Time", value: listing.big_time_players_count || 0, accent: "text-sx-amber-text" },
@@ -557,7 +643,7 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
                 ].filter((t) => t.value > 0);
 
                 return (
-                  <div className="p-5 rounded-xl bg-sx-stone border border-sx-border space-y-4">
+                  <div id="cards" className="scroll-mt-28 p-5 rounded-xl bg-sx-stone border border-sx-border space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <h2 className="text-xs font-mono uppercase font-bold text-sx-muted tracking-wider">
                         Card Breakdown
@@ -590,16 +676,18 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
                     {listing.key_players_list && listing.key_players_list.length > 0 && (
                       <div className={nonZeroTiers.length > 0 ? "pt-3 border-t border-sx-border" : ""}>
                         <span className="block text-[11px] font-mono uppercase text-sx-muted mb-2">
-                          Seller-Reported Players ({listing.key_players_list.length})
+                          Seller-Reported Players ({listing.key_players_list.length}) &middot; Tap to compare market
                         </span>
                         <div className="flex flex-wrap gap-1.5">
                           {listing.key_players_list.map((player, idx) => (
-                            <span
+                            <Link
                               key={idx}
-                              className="px-2.5 py-1 rounded-md bg-sx-canvas border border-sx-border text-xs font-medium text-sx-ink-soft"
+                              href={`/browse?q=${encodeURIComponent(player)}`}
+                              title={`Find other squads with ${player}`}
+                              className="px-2.5 py-1 rounded-md bg-sx-canvas hover:bg-sx-green-tint border border-sx-border hover:border-sx-green-border text-xs font-medium text-sx-ink-soft hover:text-sx-green-text transition-colors"
                             >
                               {player}
-                            </span>
+                            </Link>
                           ))}
                         </div>
                       </div>
@@ -618,6 +706,12 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
               </div>
             </div>
 
+            {/* Visual 4-Step 24h Escrow Timeline + Micro-FAQ */}
+            <ListingEscrowTimeline
+              priceFormatted={formatCurrency(listing.price, listing.currency)}
+              konamiStatus={listing.konami_id_status}
+            />
+
             {/* Clean Handover Reference Bar (Interactive 6-Step Checklist + Full Guides) */}
             <div className="p-4 rounded-xl bg-sx-subtle border border-sx-border flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
               <div className="flex items-center gap-2 text-sx-ink font-semibold">
@@ -635,14 +729,16 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
 
           {/* Verified Buyer Reviews for this Seller */}
           {listing.seller && (
-            <SellerReviewsSection
-              sellerUsername={listing.seller.username || "Trader"}
-              sellerRating={listing.seller.seller_rating}
-              totalReviewsCount={listing.seller.total_reviews_count}
-              completedSalesCount={listing.seller.completed_sales_count}
-              reviews={sellerReviews}
-              compact
-            />
+            <div id="reviews" className="scroll-mt-28">
+              <SellerReviewsSection
+                sellerUsername={listing.seller.username || "Trader"}
+                sellerRating={listing.seller.seller_rating}
+                totalReviewsCount={listing.seller.total_reviews_count}
+                completedSalesCount={listing.seller.completed_sales_count}
+                reviews={sellerReviews}
+                compact
+              />
+            </div>
           )}
         </div>
 
@@ -713,28 +809,61 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
               />
             </div>
 
-            {/* Konami Link Status */}
-            <div className="p-3.5 rounded-xl bg-sx-stone border border-sx-border space-y-1">
-              <div className="flex items-center gap-2">
-                <Lock className="w-3.5 h-3.5 text-sx-green-text" />
-                <span className="text-xs font-semibold text-sx-ink">{konamiStatus.label}</span>
-              </div>
-              <p className="text-[11px] text-sx-muted leading-relaxed">
-                {konamiStatus.description}
-              </p>
-            </div>
-
-            {/* Trust affordance: until now a suspicious listing could only be
-                flagged by emailing support@. */}
-            {!isOwner && (
-              <div className="flex items-center justify-between gap-2 px-1">
-                <ReportListingButton
-                  listingId={listing.id}
-                  listingTitle={listing.title}
-                  isSignedIn={Boolean(user)}
-                />
+            {/* Real Demand / Activity Strip (only renders real signals) */}
+            {(activeOffersCount > 0 || Number(listing.favorites_count || 0) >= 2 || listedFreshnessLabel) && (
+              <div className="px-3 py-2 rounded-xl bg-sx-stone border border-sx-border flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                {activeOffersCount > 0 ? (
+                  <span className="inline-flex items-center gap-1.5 font-bold text-sx-amber-text">
+                    <Flame className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      {activeOffersCount} active {activeOffersCount === 1 ? "offer" : "offers"} right now
+                    </span>
+                  </span>
+                ) : listedFreshnessLabel ? (
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-sx-ink-soft">
+                    <Clock className="w-3.5 h-3.5 text-sx-green-text shrink-0" />
+                    <span>{listedFreshnessLabel} · First bid open</span>
+                  </span>
+                ) : null}
+                {Number(listing.favorites_count || 0) >= 2 && (
+                  <span className="font-mono font-semibold text-sx-muted">
+                    {Number(listing.favorites_count).toLocaleString("en-KE")} buyers watching
+                  </span>
+                )}
               </div>
             )}
+
+            {/* Konami ID Security & OS Coin Transfer Check */}
+            <div className="p-3.5 rounded-xl bg-sx-stone border border-sx-border space-y-2">
+              <div className="flex items-center gap-2">
+                <Lock className="w-3.5 h-3.5 text-sx-green-text shrink-0" />
+                <span className="text-xs font-semibold text-sx-ink">{konamiStatus.label}</span>
+              </div>
+              <ul className="space-y-1 text-[11px] text-sx-muted leading-relaxed">
+                <li className="flex items-start gap-1.5">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-sx-green-text shrink-0 mt-0.5" />
+                  <span>
+                    {listing.konami_id_status === "unlinked"
+                      ? "Bind your personal Gmail & Konami ID immediately (takes 2 mins)"
+                      : "Swap Konami ID email + 2FA to yours inside the 24h escrow window"}
+                  </span>
+                </li>
+                <li className="flex items-start gap-1.5">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-sx-green-text shrink-0 mt-0.5" />
+                  <span>
+                    Zero Google Play (&lsquo;Googling&rsquo;) pull-back link rule enforced
+                  </span>
+                </li>
+                {Number(listing.coin_balance || 0) > 0 && (
+                  <li className="flex items-start gap-1.5">
+                    <ShieldCheck className="w-3.5 h-3.5 text-sx-amber-text shrink-0 mt-0.5" />
+                    <span>
+                      {formatCompactNumber(listing.coin_balance)} Coins stay intact on {getPlatformLabel(listing.platform)} (coins do not transfer cross-OS)
+                    </span>
+                  </li>
+                )}
+              </ul>
+            </div>
 
             {/* Primary Actions */}
             {isOwner ? (
@@ -834,7 +963,11 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
                   listingId={listing.id}
                   priceFormatted={formatCurrency(listing.price, listing.currency)}
                 />
-                <MakeOfferButton listing={listing} className="w-full" />
+                <MakeOfferButton
+                  listing={listing}
+                  className="w-full"
+                  showQuickBids={true}
+                />
                 <ChatSellerWhatsAppButton
                   sellerUsername={listing.seller?.username}
                   listingId={listing.id}
@@ -843,7 +976,19 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
                   listingCurrency={listing.currency}
                   overallTeamStrength={listing.overall_team_strength}
                 />
-                <div className="pt-1 text-center">
+                <div className="pt-1 flex flex-col items-center gap-2">
+                  <SaveSearchAlertButton
+                    filters={{
+                      platform: listing.platform,
+                      minStrength: Math.max(2000, (listing.overall_team_strength || 3000) - 50),
+                      maxPrice: Number(listing.price || 0) || undefined,
+                    }}
+                    currentBrowseHref={`/browse?platform=${encodeURIComponent(
+                      listing.platform
+                    )}&minStrength=${Math.max(2000, (listing.overall_team_strength || 3000) - 50)}`}
+                    variant="inline"
+                    buttonLabel="Track Price Drop / Similar"
+                  />
                   <Link
                     href={`/browse?platform=${encodeURIComponent(
                       listing.platform
@@ -879,86 +1024,65 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
               </div>
             )}
 
-            {/* Compact Protection Summary + New-Tab Detailed Rules */}
-            <div className="border-t border-sx-border pt-3.5 space-y-2 text-xs text-sx-muted">
-              <div className="flex items-center gap-2 text-sx-ink font-semibold">
-                <CheckCircle2 className="w-3.5 h-3.5 text-sx-green-text shrink-0" />
-                <span>KES 0 buyer fee · 12h delivery · 24h login check</span>
+            {/* Seller Other Live Squads Mini-Shelf (when seller has 2+ live listings) */}
+            {sellerOtherListings.length > 0 && listing.seller?.username && (
+              <div className="border-t border-sx-border pt-3.5 space-y-2">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-bold text-sx-ink">
+                    More from @{listing.seller.username}
+                  </span>
+                  <Link
+                    href={
+                      listing.seller.public_storefront_path ||
+                      getPublicStorefrontPath(
+                        listing.seller.id,
+                        listing.seller.username
+                      )
+                    }
+                    className="text-[11px] font-semibold text-sx-green-text hover:underline"
+                  >
+                    Storefront &rarr;
+                  </Link>
+                </div>
+                <div className="space-y-1.5">
+                  {sellerOtherListings.map((other) => (
+                    <Link
+                      key={other.id}
+                      href={`/listings/${other.id}`}
+                      className="flex items-center justify-between gap-2 rounded-lg bg-sx-stone hover:bg-sx-subtle border border-sx-border px-3 py-2 text-xs transition-colors"
+                    >
+                      <span className="font-semibold text-sx-ink truncate">
+                        {other.overall_team_strength} OVR · {formatSmartListingTitle(other)}
+                      </span>
+                      <span className="font-mono font-bold text-sx-green-text shrink-0">
+                        {formatCurrency(other.price, other.currency)}
+                      </span>
+                    </Link>
+                  ))}
+                </div>
               </div>
-              <div className="flex items-center justify-between gap-2 text-[11px]">
-                <span>Independent marketplace (publisher rules apply)</span>
-                <DetailTabLink href="/escrow-guarantee">
-                  Full Rules
-                </DetailTabLink>
-              </div>
-            </div>
+            )}
 
-            {/* Seller Card */}
-            <div className="border-t border-sx-border pt-4 space-y-3">
-              <span className="block text-[10px] font-mono uppercase tracking-wider text-sx-muted">
-                Listed By (tap badge for details)
-              </span>
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-lg bg-sx-stone border border-sx-border flex items-center justify-center font-mono font-bold text-xs text-sx-ink-soft">
-                  {listing.seller?.username ? listing.seller.username.slice(0, 2).toUpperCase() : <Users className="w-4 h-4" />}
-                </div>
-                <div>
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    {listing.seller?.username ? (
-                      <Link
-                        href={
-                          listing.seller.public_storefront_path ||
-                          getPublicStorefrontPath(
-                            listing.seller.id,
-                            listing.seller.username
-                          )
-                        }
-                        className="text-sm font-semibold text-sx-ink hover:text-sx-green-text hover:underline transition-colors"
-                      >
-                        @{listing.seller.username}
-                      </Link>
-                    ) : (
-                      <span className="text-sm font-semibold text-sx-ink">Seller</span>
-                    )}
-                    <VerifiedSellerBadge seller={listing.seller} size="sm" showPopover={true} />
-                  </div>
-                  <div className="flex items-center gap-1.5 text-xs text-sx-muted mt-0.5">
-                    {(listing.seller?.completed_sales_count || 0) > 0 ? (
-                      <>
-                        {listing.seller?.seller_rating ? (
-                          <>
-                            <Star className="w-3 h-3 text-sx-amber-text fill-amber-400" />
-                            <span>{Number(listing.seller.seller_rating).toFixed(1)}</span>
-                            <span>&middot;</span>
-                          </>
-                        ) : null}
-                        <span>
-                          {listing.seller?.completed_sales_count} completed{" "}
-                          {listing.seller?.completed_sales_count === 1 ? "sale" : "sales"}
-                        </span>
-                      </>
-                    ) : listing.seller?.is_verified_seller ? (
-                      <span>National ID &amp; M-Pesa phone checked · 0 sales yet</span>
-                    ) : (
-                      <span>0 sales yet · Checkout protection for eligible orders</span>
-                    )}
-                  </div>
-                </div>
-              </div>
+            {/* Single Clean Protection + Report Footer */}
+            <div className="border-t border-sx-border pt-3.5 flex items-center justify-between gap-2 text-[11px] text-sx-muted flex-wrap">
+              <DetailTabLink href="/escrow-guarantee">
+                Escrow Rules
+              </DetailTabLink>
+              {!isOwner && (
+                <ReportListingButton
+                  listingId={listing.id}
+                  listingTitle={listing.title}
+                  isSignedIn={Boolean(user)}
+                />
+              )}
             </div>
           </div>
         </div>
       </div>
 
-      <AdBanner
-        slot="listing_detail_bottom"
-        format="horizontal"
-        hasContent={Boolean(listing.description && listing.description.length > 80)}
-      />
-
       {/* Related Squads */}
       {relatedListings.length > 0 && (
-        <section className="pt-6 border-t border-sx-border space-y-5">
+        <section id="similar" className="scroll-mt-28 pt-6 border-t border-sx-border space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-xl font-bold text-sx-ink font-display">
               More {getPlatformLabel(listing.platform)} Squads

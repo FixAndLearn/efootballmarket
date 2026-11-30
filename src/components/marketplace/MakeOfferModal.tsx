@@ -35,6 +35,7 @@ interface MakeOfferModalProps {
   buyerDefaultName?: string;
   buyerDefaultPhone?: string;
   buyerId?: string;
+  initialPresetPercent?: 10 | 15 | 20;
   onSubmitted?: (offer: any) => void;
 }
 
@@ -45,6 +46,7 @@ export function MakeOfferModal({
   buyerDefaultName = "",
   buyerDefaultPhone = "",
   buyerId,
+  initialPresetPercent = 15,
   onSubmitted,
 }: MakeOfferModalProps) {
   const [mounted, setMounted] = useState(false);
@@ -53,9 +55,11 @@ export function MakeOfferModal({
   const minAllowed = Math.floor(originalPrice * 0.5);
 
   const [offerPrice, setOfferPrice] = useState<number | string>(
-    Math.round(originalPrice * 0.85) // default 15% discount
+    Math.round(originalPrice * (1 - initialPresetPercent / 100))
   );
-  const [selectedPreset, setSelectedPreset] = useState<number | "custom">(15);
+  const [selectedPreset, setSelectedPreset] = useState<number | "custom">(
+    initialPresetPercent
+  );
   const [buyerName, setBuyerName] = useState(buyerDefaultName);
   const [buyerPhone, setBuyerPhone] = useState(buyerDefaultPhone);
   const [note, setNote] = useState("");

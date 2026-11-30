@@ -30,6 +30,7 @@ export interface ListingFilterParams {
   minEpics?: number;
   allowsSwap?: boolean;
   manager?: string;
+  sellerId?: string;
   sortBy?: ListingSortBy;
   limit?: number;
   offset?: number;
@@ -73,6 +74,7 @@ export class ListingService {
       minEpics,
       allowsSwap,
       manager,
+      sellerId,
       sortBy = "newest",
       limit = 20,
       offset = 0,
@@ -129,6 +131,10 @@ export class ListingService {
 
     if (allowsSwap) {
       query = query.eq("allows_swap", true);
+    }
+
+    if (sellerId && /^[0-9a-f-]{36}$/i.test(sellerId)) {
+      query = query.eq("seller_id", sellerId);
     }
 
     if (manager && manager.trim() !== "") {

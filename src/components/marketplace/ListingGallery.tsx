@@ -209,12 +209,12 @@ export function ListingGallery({
 
               {/* Bottom Guidance Hint & Counter */}
               <div className="absolute bottom-3 left-3.5 z-20 pointer-events-none flex items-center gap-2 flex-wrap">
-                <span className="px-2.5 py-1 rounded-md bg-black/80 backdrop-blur-md text-[10px] sm:text-[11px] text-emerald-300 border border-emerald-400/35 font-medium flex items-center gap-1 shadow-lg">
-                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-300" />
-                  <span>efootballmarket.co.ke &middot; Checkout Protection</span>
+                <span className="px-2 py-0.5 rounded-md bg-black/75 backdrop-blur-md text-[10px] text-emerald-300 border border-emerald-400/35 font-semibold flex items-center gap-1 shadow-lg">
+                  <ShieldCheck className="w-3 h-3 text-emerald-300" />
+                  <span>EFM Escrow</span>
                 </span>
                 {screenshotVerified && (
-                  <span className="px-2.5 py-1 rounded-md bg-emerald-950/90 backdrop-blur-md text-[10px] sm:text-[11px] text-emerald-200 border border-emerald-400/50 font-bold flex items-center gap-1 shadow-lg">
+                  <span className="px-2 py-0.5 rounded-md bg-emerald-950/90 backdrop-blur-md text-[10px] text-emerald-200 border border-emerald-400/50 font-bold flex items-center gap-1 shadow-lg">
                     <ShieldCheck className="w-3 h-3 text-emerald-300" />
                     <span>Original Photos</span>
                   </span>
@@ -223,13 +223,10 @@ export function ListingGallery({
 
               <div className="absolute bottom-3 right-3.5 z-20 pointer-events-none flex items-center gap-2">
                 {validImages.length > 1 && (
-                  <span className="px-2 py-1 rounded-md bg-black/80 backdrop-blur-md text-[11px] text-white border border-white/15 font-mono font-bold">
+                  <span className="px-2 py-0.5 rounded-md bg-black/80 backdrop-blur-md text-[11px] text-white border border-white/15 font-mono font-bold">
                     {activeIndex + 1} / {validImages.length}
                   </span>
                 )}
-                <span className="hidden sm:inline-block px-2.5 py-1 rounded-md bg-black/80 backdrop-blur-md text-[11px] text-zinc-200 border border-white/15 font-mono opacity-0 group-hover:opacity-100 transition-opacity duration-200">
-                  Click to zoom
-                </span>
               </div>
 
               {/* Left / Right Carousel Chevrons */}
@@ -295,6 +292,9 @@ export function ListingGallery({
                   decoding="async"
                   className="w-full h-full object-cover"
                 />
+                <span className="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-black/75 text-[9px] font-mono font-bold text-white leading-none">
+                  {idx === 0 ? "Main XI" : `Slide ${idx + 1}`}
+                </span>
               </button>
             ))}
           </div>

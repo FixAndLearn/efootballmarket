@@ -24,6 +24,7 @@ interface MakeOfferButtonProps {
   size?: "sm" | "md" | "lg";
   className?: string;
   variant?: "outline" | "gold" | "secondary";
+  showQuickBids?: boolean;
 }
 
 function formatRemainingWindow(expiresAt?: string | null): string | null {
@@ -41,9 +42,11 @@ export function MakeOfferButton({
   size = "lg",
   className = "",
   variant = "outline",
+  showQuickBids = false,
 }: MakeOfferButtonProps) {
   const router = useRouter();
   const [isOpen, setIsOpen] = useState(false);
+  const [presetPercent, setPresetPercent] = useState<10 | 15 | 20>(15);
   const { user, profile } = useAuth();
   const [activeOffer, setActiveOffer] = useState<ListingOffer | null>(null);
   const [acceptingCounter, setAcceptingCounter] = useState(false);
@@ -296,7 +299,10 @@ export function MakeOfferButton({
       <Button
         variant={variant}
         size={size}
-        onClick={() => setIsOpen(true)}
+        onClick={() => {
+          setPresetPercent(15);
+          setIsOpen(true);
+        }}
         className={`font-bold border-sx-amber-border text-sx-amber-text hover:bg-sx-amber-tint hover:border-amber-400 active:scale-95 transition whitespace-nowrap ${className}`}
       >
         <Handshake className="w-3.5 h-3.5 sm:w-4 sm:h-4 mr-1.5 text-sx-amber-text shrink-0" />
@@ -309,12 +315,37 @@ export function MakeOfferButton({
         </span>
       </Button>
 
+      {showQuickBids && !activeOffer && Number(listing.price || 0) >= 200 && (
+        <div className="grid grid-cols-2 gap-2">
+          {([10, 15] as const).map((pct) => {
+            const bidKes = Math.max(100, Math.round(Number(listing.price) * (1 - pct / 100)));
+            return (
+              <button
+                key={pct}
+                type="button"
+                onClick={() => {
+                  setPresetPercent(pct);
+                  setIsOpen(true);
+                }}
+                className="px-2.5 py-1.5 rounded-lg bg-sx-stone hover:bg-sx-amber-tint border border-sx-border hover:border-sx-amber-border text-[11px] font-semibold text-sx-ink hover:text-sx-amber-text transition-colors cursor-pointer flex items-center justify-between gap-1"
+              >
+                <span>Bid -{pct}%</span>
+                <span className="font-mono font-bold">
+                  KES {bidKes.toLocaleString("en-KE")}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {isOpen && (
         <MakeOfferModal
           listing={listing}
           isOpen={isOpen}
           onClose={() => setIsOpen(false)}
           buyerId={user?.id}
+          initialPresetPercent={presetPercent}
           buyerDefaultName={
             profile?.first_name
               ? `${profile.first_name} ${profile.last_name || ""}`.trim()

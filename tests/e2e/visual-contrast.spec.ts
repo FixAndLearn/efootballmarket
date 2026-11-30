@@ -499,11 +499,13 @@ test("Interactive upgrades & TOC jump links behave accurately", async ({ page })
       expect(cardRes.status()).toBe(200);
       expect(cardRes.headers()["content-type"]).toContain("image/png");
 
-      // 9. Page 3 (/listings/[id]) interactive + Fair Value Meter + layout audit
+      // 9. Page 3 (/listings/[id]) 20-point interactive + Fair Value Meter + Escrow Timeline audit
       const p3Res = await gotoAuditRoute(page, `/listings/${firstId}`);
       expect(p3Res?.status(), "Unexpected status on Page 3").toBeLessThan(400);
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
       await expect(page.getByRole("button", { name: /Status Card/i })).toBeVisible();
+      await expect(page.getByRole("button", { name: /Ask Clan/i })).toBeVisible();
+      await expect(page.getByText("How Your 24h Escrow Works")).toBeVisible();
       await expect(page.getByText("Fair Value Meter")).toBeVisible({ timeout: 10000 });
       await expect(page.getByRole("button", { name: "Report", exact: true })).toHaveCount(0);
       await expect(page.getByRole("button", { name: /Report this listing/i })).toBeVisible();
