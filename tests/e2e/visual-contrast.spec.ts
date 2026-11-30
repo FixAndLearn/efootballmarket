@@ -640,6 +640,7 @@ test("Interactive upgrades — tournaments arena, host & registration flows beha
   await expect(
     page.getByRole("heading", { name: "Lock In Your Match Slot", level: 1 })
   ).toBeVisible();
+  await expect(page.getByText("Loading open tournaments...")).toBeHidden({ timeout: 15000 });
   if (Array.isArray(tourneyApiJson?.tournaments) && tourneyApiJson.tournaments.length > 0) {
     const tourneyPhoneInput = page.getByPlaceholder("e.g. 0712345678 or 254712345678");
     if (await tourneyPhoneInput.isVisible().catch(() => false)) {

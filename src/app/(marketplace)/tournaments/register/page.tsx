@@ -450,15 +450,6 @@ function RegisterTournamentPageInner() {
     }
   };
 
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-sx-canvas flex flex-col items-center justify-center text-sx-muted gap-3">
-        <RotateCw className="w-8 h-8 animate-spin text-sx-amber-text" />
-        <span className="text-sm">Loading tournament registration...</span>
-      </div>
-    );
-  }
-
   const phonePreview = formatSafaricomDisplay(phone);
   const filledSlots = selectedTourney
     ? Math.max(
@@ -531,8 +522,13 @@ function RegisterTournamentPageInner() {
           </div>
         </div>
 
-        {/* Empty State when no tournaments exist */}
-        {!selectedTourney ? (
+        {/* Loading / Empty State when no tournaments loaded */}
+        {loading ? (
+          <div className="p-10 rounded-3xl bg-pitch-surface border border-pitch-border flex flex-col items-center justify-center text-sx-muted gap-3 shadow-xl">
+            <RotateCw className="w-7 h-7 animate-spin text-sx-amber-text" />
+            <span className="text-xs font-medium">Loading open tournaments...</span>
+          </div>
+        ) : !selectedTourney ? (
           <div className="p-8 rounded-3xl bg-pitch-surface border border-pitch-border text-center space-y-4 shadow-xl">
             <Trophy className="w-10 h-10 text-sx-amber-text mx-auto" />
             <div className="space-y-1 max-w-md mx-auto">

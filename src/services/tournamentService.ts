@@ -23,6 +23,11 @@ import {
   updateSharedTournamentState,
 } from "@/lib/tournaments/runtimeState";
 
+function hasConfiguredSupabase(): boolean {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  return Boolean(url && !url.includes("placeholder"));
+}
+
 async function getSupabase() {
   const adminSupabase = createAdminClient();
   const userSupabase = await createServerSupabaseClient();
@@ -130,6 +135,7 @@ export class TournamentService {
   static async getAllTournaments(): Promise<Tournament[]> {
     const [dbSettled, sharedSettled] = await Promise.allSettled([
       (async () => {
+        if (!hasConfiguredSupabase()) return [];
         const supabase = await getSupabase();
         const { data, error } = await supabase
           .from("tournaments")
@@ -140,7 +146,10 @@ export class TournamentService {
         if (error) throw error;
         return (data || []).map(formatTournament);
       })(),
-      (async () => (await listSharedTournamentStates()).map(formatTournament))(),
+      (async () => {
+        if (!hasServiceRoleKey()) return [];
+        return (await listSharedTournamentStates()).map(formatTournament);
+      })(),
     ]);
 
     if (dbSettled.status === "rejected") {
@@ -175,20 +184,26 @@ export class TournamentService {
    */
   static async getTournamentById(id: string): Promise<Tournament | null> {
     let databaseTournament: Tournament | null = null;
-    try {
-      const supabase = await getSupabase();
-      const { data, error } = await supabase
-        .from("tournaments")
-        .select(`*,
+    if (hasConfiguredSupabase()) {
+      try {
+        const supabase = await getSupabase();
+        const { data, error } = await supabase
+          .from("tournaments")
+          .select(`*,
           matches:tournament_matches(*),
           participants:tournament_participants(${PUBLIC_TOURNAMENT_PARTICIPANT_SELECT})`)
-        .eq("id", id)
-        .maybeSingle();
+          .eq("id", id)
+          .maybeSingle();
 
-      if (error) throw error;
-      if (data) databaseTournament = formatTournament(data);
-    } catch (err) {
-      console.warn("Supabase getTournamentById notice:", err);
+        if (error) throw error;
+        if (data) databaseTournament = formatTournament(data);
+      } catch (err) {
+        console.warn("Supabase getTournamentById notice:", err);
+      }
+    }
+
+    if (!hasServiceRoleKey()) {
+      return databaseTournament;
     }
 
     try {

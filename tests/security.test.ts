@@ -1294,6 +1294,10 @@ test("Page 2 browse filter validation, tokenizer, API parity, and HTML guards ho
   assert.equal(tournamentStkSrc.includes("isIncomingProviderConfigured"), true);
   assert.equal(tournamentStkSrc.includes("isValidUuid"), true);
 
+  const tournamentServiceSrc = readRepoFile("src/services/tournamentService.ts");
+  assert.equal(tournamentServiceSrc.includes("hasConfiguredSupabase"), true);
+  assert.equal(tournamentServiceSrc.includes("getParticipantPhoneForAdminAlert"), true);
+
   const tournamentMatchesSrc = readRepoFile("src/app/api/tournaments/matches/route.ts");
   assert.equal(tournamentMatchesSrc.includes("getParticipantPhoneForAdminAlert"), true);
 });
