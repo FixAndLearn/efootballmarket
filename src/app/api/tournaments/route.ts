@@ -85,7 +85,7 @@ export async function POST(req: NextRequest) {
     const client = hasServiceRoleKey() ? createAdminClient() : supabase;
     const { data: memberProfile, error: memberProfileError } = await client
       .from("profiles")
-      .select("id, username, available_balance, is_suspended")
+      .select("id, username, phone_number, available_balance, is_suspended")
       .eq("id", authUser.id)
       .maybeSingle();
 
@@ -175,7 +175,7 @@ export async function POST(req: NextRequest) {
         eventType: "TOURNAMENT_REGISTRATION",
         listingTitle: createdTournament.title,
         username: memberProfile?.username || authUser.email || "Community Host",
-        buyerPhone: "254105472373",
+        buyerPhone: memberProfile?.phone_number || undefined,
         amount: createdTournament.entry_fee_kes,
         details: `Tournament hosted: ${createdTournament.title} (${createdTournament.max_players} players, Prize KES ${createdTournament.prize_pool_kes})`,
       }).catch((e) => console.warn("WhatsApp alert error:", e));

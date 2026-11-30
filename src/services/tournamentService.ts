@@ -1052,6 +1052,106 @@ export class TournamentService {
   }
 
   /**
+   * Update the Konami Friend Match room code on an active, uncompleted match.
+   */
+  static async setMatchRoomCode(params: {
+    tournament_id: string;
+    match_id: string;
+    match_code: string;
+  }): Promise<{
+    success: boolean;
+    tournament?: Tournament;
+    error?: string;
+  }> {
+    const cleanCode = params.match_code.trim().slice(0, 32);
+    if (!cleanCode) {
+      return { success: false, error: "Enter a valid Konami Match Room code." };
+    }
+
+    const tourney = await this.getTournamentById(params.tournament_id);
+    if (!tourney) {
+      return { success: false, error: "Tournament not found." };
+    }
+    if (tourney.status !== "in_progress") {
+      return {
+        success: false,
+        error: "Match room codes can only be updated while brackets are live.",
+      };
+    }
+
+    const targetMatch = (tourney.matches || []).find(
+      (m) => m.id === params.match_id
+    );
+    if (!targetMatch) {
+      return { success: false, error: "Match not found in bracket." };
+    }
+    if (targetMatch.is_completed) {
+      return {
+        success: false,
+        error: "Cannot change the room code of a completed match.",
+      };
+    }
+
+    let dbUpdated = false;
+    if (hasConfiguredSupabase()) {
+      try {
+        const supabase = await getSupabase();
+        const { error } = await supabase
+          .from("tournament_matches")
+          .update({ match_code: cleanCode })
+          .eq("id", params.match_id)
+          .eq("tournament_id", params.tournament_id)
+          .eq("is_completed", false);
+        if (error) throw error;
+        dbUpdated = true;
+      } catch (err) {
+        console.warn("Supabase match room code update notice:", err);
+      }
+    }
+
+    let sharedUpdated: Tournament | null = null;
+    if (hasServiceRoleKey()) {
+      try {
+        sharedUpdated = await updateSharedTournamentState(
+          params.tournament_id,
+          tourney,
+          (current) => {
+            const nextMatches = (current.matches || []).map((m) =>
+              m.id === params.match_id && !m.is_completed
+                ? { ...m, match_code: cleanCode }
+                : m
+            );
+            return {
+              ...current,
+              matches: nextMatches,
+              updated_at: new Date().toISOString(),
+            };
+          }
+        );
+      } catch (err) {
+        if (!dbUpdated) {
+          console.warn("Shared room code update notice:", err);
+          return {
+            success: false,
+            error: "Could not save room code. Please try again.",
+          };
+        }
+      }
+    }
+
+    if (!dbUpdated && !sharedUpdated) {
+      return {
+        success: false,
+        error: "Could not save room code. Please try again.",
+      };
+    }
+
+    const updatedTourney =
+      sharedUpdated || (await this.getTournamentById(params.tournament_id)) || tourney;
+    return { success: true, tournament: updatedTourney };
+  }
+
+  /**
    * Post / Submit Match Result & Advance Winner into the next round
    * If Grand Final is won, crowns the Champion and completes the tournament!
    */

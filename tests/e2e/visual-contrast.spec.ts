@@ -646,6 +646,7 @@ test("Interactive upgrades — tournaments arena, host & registration flows beha
     if (await tourneyPhoneInput.isVisible().catch(() => false)) {
       await tourneyPhoneInput.fill("0712345678");
       await expect(page.getByText(/Ready for M-Pesa STK Push: \+254 712 345 678/)).toBeVisible();
+      await expect(page.getByRole("link", { name: "Sign In to Complete Entry" })).toBeVisible();
     }
   }
   const p7RegAudit = await auditContrastAndLayout(page);

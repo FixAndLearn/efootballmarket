@@ -1,14 +1,18 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { formatCurrency } from "@/lib/utils";
 import { Tournament, TournamentMatch } from "@/types/database";
 import {
   Award,
+  Camera,
+  Check,
   CheckCircle2,
+  Copy,
   Crown,
+  KeyRound,
   MessageCircle,
   Play,
   Shuffle,
@@ -23,6 +27,11 @@ interface TournamentBracketViewProps {
   generatingBrackets: boolean;
   onGenerateBrackets: (tournamentId: string, shuffle?: boolean) => void;
   onOpenScoreModal: (match: TournamentMatch) => void;
+  onSaveRoomCode: (
+    tournamentId: string,
+    matchId: string,
+    matchCode: string
+  ) => Promise<boolean>;
 }
 
 function isPlaceholderParticipant(name?: string | null): boolean {
@@ -37,7 +46,13 @@ export function TournamentBracketView({
   generatingBrackets,
   onGenerateBrackets,
   onOpenScoreModal,
+  onSaveRoomCode,
 }: TournamentBracketViewProps) {
+  const [editingRoomMatchId, setEditingRoomMatchId] = useState<string | null>(null);
+  const [roomCodeDraft, setRoomCodeDraft] = useState("");
+  const [savingRoomMatchId, setSavingRoomMatchId] = useState<string | null>(null);
+  const [copiedRoomMatchId, setCopiedRoomMatchId] = useState<string | null>(null);
+
   const isModerator =
     Boolean(currentUserId && tournament.created_by === currentUserId) || isAdmin;
   const participants = tournament.participants || [];
@@ -50,6 +65,32 @@ export function TournamentBracketView({
   const rounds = Array.from(
     new Set((tournament.matches || []).map((m) => m.round))
   );
+
+  const handleCopyRoomCode = async (matchId: string, code: string) => {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopiedRoomMatchId(matchId);
+      setTimeout(() => setCopiedRoomMatchId(null), 2000);
+    } catch {
+      // Clipboard may be unavailable in restricted contexts.
+    }
+  };
+
+  const handleSaveMatchRoom = async (e: React.FormEvent, matchId: string) => {
+    e.preventDefault();
+    if (!roomCodeDraft.trim()) return;
+    setSavingRoomMatchId(matchId);
+    const saved = await onSaveRoomCode(
+      tournament.id,
+      matchId,
+      roomCodeDraft.trim()
+    );
+    setSavingRoomMatchId(null);
+    if (saved) {
+      setEditingRoomMatchId(null);
+      setRoomCodeDraft("");
+    }
+  };
 
   return (
     <div
@@ -188,11 +229,24 @@ export function TournamentBracketView({
                     const playersConfirmed =
                       !isPlaceholderParticipant(m.player1_name) &&
                       !isPlaceholderParticipant(m.player2_name);
+                    const isMatchPlayer = Boolean(
+                      currentUserId &&
+                        (m.player1_user_id === currentUserId ||
+                          m.player2_user_id === currentUserId)
+                    );
+                    const canUpdateRoomCode =
+                      (isModerator || isMatchPlayer) &&
+                      tournament.status === "in_progress" &&
+                      !m.is_completed &&
+                      playersConfirmed;
                     const canPostScore =
                       isModerator &&
                       tournament.status === "in_progress" &&
                       !m.is_completed &&
                       playersConfirmed;
+                    const screenshotMessage = encodeURIComponent(
+                      `Hello eFootballMarket Tournament Desk, here is the final score screenshot for "${tournament.title}" (${m.round} Match #${m.match_number}: ${m.player1_name} vs ${m.player2_name}).`
+                    );
 
                     return (
                       <div
@@ -271,8 +325,25 @@ export function TournamentBracketView({
                         {(m.match_code || m.winner_name) && (
                           <div className="flex items-center justify-between gap-2 pt-1 text-[10px]">
                             {m.match_code ? (
-                              <span className="text-sx-muted font-mono">
-                                Room: {m.match_code}
+                              <span className="inline-flex items-center gap-1.5 text-sx-ink-soft font-mono">
+                                <span>Room: {m.match_code}</span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleCopyRoomCode(m.id, m.match_code!)
+                                  }
+                                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-sx-stone hover:bg-sx-elevated border border-sx-border text-[9px] font-sans font-semibold text-sx-ink cursor-pointer"
+                                  aria-label={`Copy room code ${m.match_code}`}
+                                >
+                                  {copiedRoomMatchId === m.id ? (
+                                    <Check className="w-2.5 h-2.5 text-sx-green-text" />
+                                  ) : (
+                                    <Copy className="w-2.5 h-2.5" />
+                                  )}
+                                  <span>
+                                    {copiedRoomMatchId === m.id ? "Copied" : "Copy"}
+                                  </span>
+                                </button>
                               </span>
                             ) : (
                               <span />
@@ -285,8 +356,72 @@ export function TournamentBracketView({
                           </div>
                         )}
 
+                        {canUpdateRoomCode && (
+                          <div className="pt-1.5 border-t border-sx-border space-y-2">
+                            {editingRoomMatchId === m.id ? (
+                              <form
+                                onSubmit={(e) => handleSaveMatchRoom(e, m.id)}
+                                className="flex items-center gap-1.5"
+                              >
+                                <input
+                                  type="text"
+                                  maxLength={32}
+                                  placeholder="Room ID e.g. 9812-4512"
+                                  value={roomCodeDraft}
+                                  onChange={(e) => setRoomCodeDraft(e.target.value)}
+                                  aria-label={`Konami Match Room code for ${m.player1_name} vs ${m.player2_name}`}
+                                  className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-sx-stone border border-sx-border-strong text-[11px] font-mono text-sx-ink focus:outline-none focus:border-amber-500"
+                                  required
+                                />
+                                <button
+                                  type="submit"
+                                  disabled={savingRoomMatchId === m.id}
+                                  className="px-2.5 py-1.5 rounded-lg bg-sx-green hover:bg-sx-green-hover text-white font-bold text-[10px] cursor-pointer disabled:opacity-60"
+                                >
+                                  {savingRoomMatchId === m.id ? "Saving..." : "Save"}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingRoomMatchId(null);
+                                    setRoomCodeDraft("");
+                                  }}
+                                  className="px-2 py-1.5 rounded-lg bg-sx-stone text-sx-muted text-[10px] font-semibold cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                              </form>
+                            ) : (
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingRoomMatchId(m.id);
+                                    setRoomCodeDraft(m.match_code || "");
+                                  }}
+                                  className="flex-1 py-1.5 px-2.5 rounded-xl bg-sx-stone hover:bg-sx-elevated border border-sx-border text-sx-ink-soft font-semibold text-[11px] transition flex items-center justify-center gap-1.5 cursor-pointer"
+                                >
+                                  <KeyRound className="w-3 h-3 text-sx-amber-text" />
+                                  <span>
+                                    {m.match_code ? "Update Room Code" : "Set Room Code"}
+                                  </span>
+                                </button>
+                                <a
+                                  href={`https://wa.me/254105472373?text=${screenshotMessage}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="flex-1 py-1.5 px-2.5 rounded-xl bg-sx-green-tint hover:bg-emerald-500/20 border border-sx-green-border text-sx-green-text font-semibold text-[11px] transition flex items-center justify-center gap-1.5"
+                                >
+                                  <Camera className="w-3 h-3" />
+                                  <span>Send Proof</span>
+                                </a>
+                              </div>
+                            )}
+                          </div>
+                        )}
+
                         {canPostScore && (
-                          <div className="pt-2 border-t border-sx-border">
+                          <div className="pt-1.5 border-t border-sx-border">
                             <button
                               type="button"
                               onClick={() => onOpenScoreModal(m)}

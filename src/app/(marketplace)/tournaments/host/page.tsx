@@ -143,9 +143,13 @@ function HostTournamentPageInner() {
         throw new Error(data.error || "Failed to create tournament.");
       }
 
-      // Success: redirect back to tournaments with the new tournament highlighted
+      // For 1v1 matches, send the host directly to claim Slot #1; multi-player cups open the bracket hub
       if (data.tournament?.id) {
-        router.push(`/tournaments?join=${data.tournament.id}&created=true`);
+        if (arenaType === "1v1") {
+          router.push(`/tournaments/register?id=${data.tournament.id}`);
+        } else {
+          router.push(`/tournaments?join=${data.tournament.id}&created=true`);
+        }
       } else {
         router.push("/tournaments");
       }
@@ -338,7 +342,11 @@ function HostTournamentPageInner() {
           </div>
 
           {/* STEP 3: Basic Info (Title, Platform, Slots) */}
-          <div className="p-5 sm:p-6 rounded-3xl bg-pitch-surface border border-pitch-border space-y-4 shadow-xl">
+          <div className="space-y-2.5">
+            <label className="block text-xs font-bold text-sx-ink-soft uppercase tracking-wider">
+              3. Match Details &amp; Schedule
+            </label>
+            <div className="p-5 sm:p-6 rounded-3xl bg-pitch-surface border border-pitch-border space-y-4 shadow-xl">
             <Input
               label="Match / Tournament Title"
               placeholder={
@@ -423,11 +431,16 @@ function HostTournamentPageInner() {
                 ))}
               </div>
             </div>
+            </div>
           </div>
 
-          {/* STEP 4: Financial Calculation Card (Fair Tiered Admin Deal) */}
+          {/* STEP 4: Financial Calculation Card */}
           {hostType === "paid" && (
-            <div className="p-5 sm:p-6 rounded-3xl bg-pitch-surface border border-sx-amber-border space-y-4 shadow-xl">
+            <div className="space-y-2.5">
+              <label className="block text-xs font-bold text-sx-ink-soft uppercase tracking-wider">
+                4. Entry Fee &amp; Prize Split
+              </label>
+              <div className="p-5 sm:p-6 rounded-3xl bg-pitch-surface border border-sx-amber-border space-y-4 shadow-xl">
               <div>
                 <div className="flex items-center justify-between mb-1.5">
                   <label className="block text-xs font-bold text-sx-ink-soft">
@@ -531,7 +544,7 @@ function HostTournamentPageInner() {
                       KES {adminFee.toLocaleString()}
                     </strong>
                     <span className="text-[10px] text-sx-muted block">
-                      ({totalPot > 0 ? Math.round((adminFee / totalPot) * 100) : 0}% fair deal)
+                      ({totalPot > 0 ? Math.round((adminFee / totalPot) * 100) : 0}% platform fee)
                     </span>
                   </div>
                 </div>
@@ -568,6 +581,7 @@ function HostTournamentPageInner() {
                   Fee guide: for a total pot up to KES 100, the fee is 15% rounded to whole shillings (min KES 10, max KES 15, capped at the pot). See the full <Link href="/escrow-guarantee#fees" className="underline text-sx-green-text">fee schedule</Link>.
                 </p>
               </div>
+              </div>
             </div>
           )}
 
@@ -575,7 +589,7 @@ function HostTournamentPageInner() {
           <div className="p-5 sm:p-6 rounded-3xl bg-pitch-surface border border-pitch-border space-y-4 shadow-xl">
             <div className="flex items-center justify-between">
               <label className="block text-xs font-bold text-sx-ink-soft uppercase tracking-wider">
-                3. Match Duration &amp; Rules
+                {hostType === "paid" ? "5." : "4."} Match Duration &amp; Rules
               </label>
               <span className="inline-flex items-center gap-1 text-[10px] text-sx-amber-text font-bold font-mono">
                 <Clock className="w-3.5 h-3.5" />
@@ -656,7 +670,9 @@ function HostTournamentPageInner() {
               </span>
             </Button>
             <p className="text-center text-[11px] text-sx-muted mt-2">
-              You will be redirected to your live bracket center to share the WhatsApp invite link with opponents!
+              {arenaType === "1v1"
+                ? "Next: claim Slot #1 with your Gamer Tag & Friend ID, then share your WhatsApp invite link!"
+                : "You will be redirected to your live bracket center to share the WhatsApp invite link with opponents!"}
             </p>
           </div>
         </form>

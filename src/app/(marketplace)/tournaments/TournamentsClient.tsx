@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback, useMemo } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import Link from "next/link";
 import { DetailTabLink } from "@/components/ui/DetailTabLink";
 import { QuietAlertOptIn } from "@/components/common/QuietAlertOptIn";
@@ -73,6 +73,7 @@ export default function TournamentsClient({
   const [matchCode, setMatchCode] = useState("");
   const [submittingScore, setSubmittingScore] = useState(false);
   const [scoreError, setScoreError] = useState("");
+  const hasScrolledToJoinRef = useRef(false);
 
   // Handle URL parameters (?join=<id>&created=true)
   useEffect(() => {
@@ -92,6 +93,14 @@ export default function TournamentsClient({
       const found = tournaments.find((t) => t.id === joinId);
       if (found) {
         setSelectedTourney(found);
+        if (!hasScrolledToJoinRef.current) {
+          hasScrolledToJoinRef.current = true;
+          setTimeout(() => {
+            document
+              .getElementById("live-bracket-center")
+              ?.scrollIntoView({ behavior: "smooth", block: "start" });
+          }, 120);
+        }
       }
     }
   }, [tournaments]);
@@ -299,6 +308,45 @@ export default function TournamentsClient({
     }
   };
 
+  const handleSaveRoomCode = async (
+    tournamentId: string,
+    matchId: string,
+    nextRoomCode: string
+  ): Promise<boolean> => {
+    setFeedbackBanner(null);
+    try {
+      const res = await fetch("/api/tournaments/matches", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          tournament_id: tournamentId,
+          match_id: matchId,
+          match_code: nextRoomCode,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setFeedbackBanner({
+          type: "error",
+          text: data.error || "Failed to update match room code.",
+        });
+        return false;
+      }
+      setFeedbackBanner({
+        type: "success",
+        text: `Match room code ${nextRoomCode} saved on the bracket.`,
+      });
+      await fetchTourneys();
+      return true;
+    } catch (err: any) {
+      setFeedbackBanner({
+        type: "error",
+        text: err.message || "Error updating match room code.",
+      });
+      return false;
+    }
+  };
+
   const handleSubmitScore = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedTourney || !selectedMatch) return;
@@ -376,7 +424,7 @@ export default function TournamentsClient({
             </h1>
 
             <p className="text-xs sm:text-sm text-sx-ink-soft leading-relaxed">
-              Register with your eFootball Friend ID, compete in tracked match brackets, and submit final scores. After a final result is recorded, the tournament desk is alerted to review and manually arrange any published prize; this page does not confirm payment.
+              Register with your eFootball Friend ID, compete in tracked 12-minute knockout brackets, and submit final scores for M-Pesa prize payouts.
             </p>
           </div>
 
@@ -478,7 +526,7 @@ export default function TournamentsClient({
                 Sign In Required to Enter Brackets
               </h3>
               <p className="text-xs text-sx-muted max-w-2xl leading-relaxed">
-                Sign in or create an account to register your Friend ID and M-Pesa contact number. Paid entry is confirmed through STK Push or account balance; the tournament desk arranges any prize payment manually after the result is recorded.
+                Sign in or create an account to lock your Friend ID and Safaricom number via M-Pesa STK Push or account balance.
               </p>
             </div>
           </div>
@@ -699,6 +747,7 @@ export default function TournamentsClient({
           isAdmin={isAdmin}
           generatingBrackets={generatingBracketsId === selectedTourney.id}
           onGenerateBrackets={handleGenerateBrackets}
+          onSaveRoomCode={handleSaveRoomCode}
           onOpenScoreModal={(m) => {
             setSelectedMatch(m);
             setScore1(String(m.score1 ?? 0));

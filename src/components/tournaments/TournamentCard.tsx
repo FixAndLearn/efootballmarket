@@ -181,7 +181,7 @@ export function TournamentCard({
             <div className="pt-1 text-[10px] text-sx-muted flex items-center justify-between border-t border-pitch-border/40">
               <span className="flex items-center gap-1 text-sx-green-text font-medium">
                 <ShieldCheck className="w-3.5 h-3.5" />
-                <span>Escrowed Prize Pool</span>
+                <span>Tracked Prize Pool</span>
               </span>
               <span className="text-sx-amber-text font-mono">
                 {t.status === "registration_open"

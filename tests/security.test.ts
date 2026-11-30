@@ -1273,10 +1273,14 @@ test("Page 2 browse filter validation, tokenizer, API parity, and HTML guards ho
   const tournamentCardSrc = readRepoFile("src/components/tournaments/TournamentCard.tsx");
   assert.equal(tournamentCardSrc.includes("pending payment"), true);
   assert.equal(tournamentCardSrc.includes("confirmingDeleteId"), true);
+  assert.equal(tournamentCardSrc.includes("Tracked Prize Pool"), true);
+  assert.equal(tournamentCardSrc.includes("Escrowed Prize Pool"), false);
 
   const bracketViewSrc = readRepoFile("src/components/tournaments/TournamentBracketView.tsx");
   assert.equal(bracketViewSrc.includes("isModerator &&"), true);
   assert.equal(bracketViewSrc.includes("Update Score (Moderator)"), false);
+  assert.equal(bracketViewSrc.includes("Set Room Code"), true);
+  assert.equal(bracketViewSrc.includes("Send Proof"), true);
 
   const tournamentRegisterSrc = readRepoFile("src/app/(marketplace)/tournaments/register/page.tsx");
   assert.equal(tournamentRegisterSrc.includes("}, [selectedTourney, user, phone]);"), false);
@@ -1284,11 +1288,15 @@ test("Page 2 browse filter validation, tokenizer, API parity, and HTML guards ho
   assert.equal(tournamentRegisterSrc.includes("normalizePhoneNumber"), true);
   assert.equal(tournamentRegisterSrc.includes("normalized.digits"), true);
   assert.equal(tournamentRegisterSrc.includes("normalized.display"), true);
+  assert.equal(tournamentRegisterSrc.includes("Sign In to Complete Entry"), true);
+  assert.equal(tournamentRegisterSrc.includes("hasUnconfirmedEntry"), true);
   assert.equal(tournamentRegisterSrc.includes("Brian Okibo"), false);
 
   const tournamentHostSrc = readRepoFile("src/app/(marketplace)/tournaments/host/page.tsx");
   assert.equal(tournamentHostSrc.includes('htmlFor="host-platform"'), true);
   assert.equal(tournamentHostSrc.includes('htmlFor="host-max-players"'), true);
+  assert.equal(tournamentHostSrc.includes("fair deal"), false);
+  assert.equal(tournamentHostSrc.includes("3. Match Details"), true);
   assert.equal(tournamentHostSrc.includes("⏱"), false);
 
   const tournamentStkSrc = readRepoFile("src/app/api/tournaments/stkpush/route.ts");
@@ -1300,9 +1308,11 @@ test("Page 2 browse filter validation, tokenizer, API parity, and HTML guards ho
   const tournamentServiceSrc = readRepoFile("src/services/tournamentService.ts");
   assert.equal(tournamentServiceSrc.includes("hasConfiguredSupabase"), true);
   assert.equal(tournamentServiceSrc.includes("getParticipantPhoneForAdminAlert"), true);
+  assert.equal(tournamentServiceSrc.includes("setMatchRoomCode"), true);
 
   const tournamentMatchesSrc = readRepoFile("src/app/api/tournaments/matches/route.ts");
   assert.equal(tournamentMatchesSrc.includes("getParticipantPhoneForAdminAlert"), true);
+  assert.equal(tournamentMatchesSrc.includes("export async function PATCH"), true);
 });
 
 

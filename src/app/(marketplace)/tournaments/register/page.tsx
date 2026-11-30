@@ -56,6 +56,7 @@ function RegisterTournamentPageInner() {
   const [isStkWaiting, setIsStkWaiting] = useState(false);
   const [stkCheckoutId, setStkCheckoutId] = useState<string | null>(null);
   const [pendingResumeId, setPendingResumeId] = useState<string | null>(null);
+  const [hasUnconfirmedEntry, setHasUnconfirmedEntry] = useState(false);
   const [stkMessage, setStkMessage] = useState("Waiting for M-Pesa PIN confirmation...");
   const [stkTimedOut, setStkTimedOut] = useState(false);
   const [checkingNow, setCheckingNow] = useState(false);
@@ -76,6 +77,7 @@ function RegisterTournamentPageInner() {
     setIsStkWaiting(false);
     setStkCheckoutId(null);
     setPendingResumeId(null);
+    setHasUnconfirmedEntry(false);
     setStkTimedOut(false);
   };
 
@@ -140,6 +142,7 @@ function RegisterTournamentPageInner() {
     if (existingEntryIsConfirmed && existing) {
       setError("");
       setPendingResumeId(null);
+      setHasUnconfirmedEntry(false);
       setRegResult({
         paid_via_mpesa: Boolean(existing.payment_method?.startsWith("mpesa")),
         paid_via_wallet: existing.payment_method === "wallet",
@@ -151,10 +154,11 @@ function RegisterTournamentPageInner() {
     setRegSuccess(false);
     setRegResult(null);
     setPendingResumeId(null);
+    setHasUnconfirmedEntry(Boolean(existing));
 
     if (existing) {
       setError(
-        "An entry record exists, but payment is not confirmed. Check payment status below or contact support before retrying."
+        "Your account already has a pending entry record for this cup that is awaiting verification."
       );
     }
 
@@ -865,15 +869,27 @@ function RegisterTournamentPageInner() {
                             }
                           }}
                         >
-                          {tournaments.map((t) => (
-                            <option key={t.id} value={t.id}>
-                              {t.title} (
-                              {t.entry_fee_kes === 0
-                                ? "Free"
-                                : `KES ${t.entry_fee_kes}`}
-                              )
-                            </option>
-                          ))}
+                          {tournaments.map((t) => {
+                            const tFilled = Math.max(
+                              t.registered_count || 0,
+                              t.participants?.length || 0
+                            );
+                            const tUnavailable =
+                              t.status !== "registration_open"
+                                ? "Closed"
+                                : tFilled >= t.max_players
+                                ? "Full"
+                                : null;
+                            return (
+                              <option key={t.id} value={t.id}>
+                                {t.title} (
+                                {t.entry_fee_kes === 0
+                                  ? "Free"
+                                  : `KES ${t.entry_fee_kes}`}
+                                {tUnavailable ? ` — ${tUnavailable}` : ""})
+                              </option>
+                            );
+                          })}
                         </select>
                       </div>
                     )}
@@ -950,6 +966,25 @@ function RegisterTournamentPageInner() {
                           >
                             Resume Status Check
                           </Button>
+                        </div>
+                      )}
+
+                      {hasUnconfirmedEntry && !pendingResumeId && (
+                        <div className="p-3.5 rounded-xl bg-sx-amber-tint border border-sx-amber-border text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                          <span className="text-sx-ink font-medium">
+                            Need help verifying an older payment or clearing a pending slot?
+                          </span>
+                          <a
+                            href={`https://wa.me/254105472373?text=${encodeURIComponent(
+                              `Hello eFootballMarket Tournament Desk, please verify my pending entry for "${selectedTourney.title}" (${profile?.username || user?.email || "registered account"}).`
+                            )}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-sx-green hover:bg-sx-green-hover text-white font-bold text-xs shrink-0"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" />
+                            <span>Message Desk on WhatsApp</span>
+                          </a>
                         </div>
                       )}
 
@@ -1118,25 +1153,48 @@ function RegisterTournamentPageInner() {
                       )}
 
                       <div className="pt-3">
-                        <Button
-                          type="submit"
-                          variant="gold"
-                          size="lg"
-                          className="w-full font-bold cursor-pointer shadow-xl shadow-amber-500/10 flex items-center justify-center gap-2"
-                          isLoading={submitting}
-                        >
-                          {selectedTourney.entry_fee_kes === 0 ? (
-                            <span>Confirm Free Registration</span>
-                          ) : paymentMethod === "wallet" ? (
-                            <span>
-                              Pay KES {selectedTourney.entry_fee_kes} from Balance &amp; Join
-                            </span>
-                          ) : (
-                            <span>
-                              Pay KES {selectedTourney.entry_fee_kes} via M-Pesa STK Push
-                            </span>
-                          )}
-                        </Button>
+                        {!authLoading && !user ? (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            <Link
+                              href={`/login?redirect=${encodeURIComponent(
+                                `/tournaments/register?id=${selectedTourney.id}`
+                              )}`}
+                              className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-black font-bold text-sm shadow-xl shadow-amber-500/10"
+                            >
+                              <LogIn className="w-4 h-4" />
+                              <span>Sign In to Complete Entry</span>
+                            </Link>
+                            <Link
+                              href={`/register?redirect=${encodeURIComponent(
+                                `/tournaments/register?id=${selectedTourney.id}`
+                              )}`}
+                              className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-pitch-card hover:bg-sx-stone border border-pitch-border text-sx-ink font-semibold text-sm"
+                            >
+                              <UserPlus className="w-4 h-4" />
+                              <span>Create Free Account</span>
+                            </Link>
+                          </div>
+                        ) : (
+                          <Button
+                            type="submit"
+                            variant="gold"
+                            size="lg"
+                            className="w-full font-bold cursor-pointer shadow-xl shadow-amber-500/10 flex items-center justify-center gap-2"
+                            isLoading={submitting}
+                          >
+                            {selectedTourney.entry_fee_kes === 0 ? (
+                              <span>Confirm Free Registration</span>
+                            ) : paymentMethod === "wallet" ? (
+                              <span>
+                                Pay KES {selectedTourney.entry_fee_kes} from Balance &amp; Join
+                              </span>
+                            ) : (
+                              <span>
+                                Pay KES {selectedTourney.entry_fee_kes} via M-Pesa STK Push
+                              </span>
+                            )}
+                          </Button>
+                        )}
                       </div>
                     </form>
                   )}
