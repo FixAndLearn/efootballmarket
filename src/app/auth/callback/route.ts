@@ -104,12 +104,23 @@ export async function GET(request: NextRequest) {
     // Profile bootstrap is best-effort and must not turn a successful auth
     // exchange into an apparent login failure.
     try {
-      const profileClient = hasServiceRoleKey() ? createAdminClient() : supabase;
-      const { data: existingProfile, error: profileLookupError } = await profileClient
-        .from("profiles")
-        .select("id, username, first_name, phone_number")
-        .eq("id", user.id)
-        .maybeSingle();
+      const serviceRoleConfigured = hasServiceRoleKey();
+      const profileClient = serviceRoleConfigured ? createAdminClient() : supabase;
+      let existingProfile: any = null;
+      let profileLookupError: any = null;
+      if (serviceRoleConfigured) {
+        const res = await profileClient
+          .from("profiles")
+          .select("id, username, first_name, phone_number")
+          .eq("id", user.id)
+          .maybeSingle();
+        existingProfile = res.data;
+        profileLookupError = res.error;
+      } else {
+        const res = await supabase.rpc("get_my_profile");
+        existingProfile = Array.isArray(res.data) ? res.data[0] || null : res.data || null;
+        profileLookupError = res.error;
+      }
 
       if (!profileLookupError && existingProfile) {
         profileNeedsCompletion = getMissingProfileDetails(existingProfile).length > 0;

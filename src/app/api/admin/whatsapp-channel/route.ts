@@ -1,5 +1,5 @@
 import { createAdminClient } from "@/lib/supabase/admin";
-import { requireAdminContext } from "@/lib/security/adminApi";
+import { requireAdminContext, writeAdminAuditLog } from "@/lib/security/adminApi";
 import { NewsService } from "@/services/newsService";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
@@ -87,7 +87,7 @@ async function prepareCandidates(admin: ReturnType<typeof createAdminClient>, us
       };
     }),
     ...articles.map((article: any) => {
-      const path = `/blog/${encodeURIComponent(String(article.slug))}`;
+      const path = `/news/${encodeURIComponent(String(article.slug))}`;
       const title = safeText(article.title, 160) || "eFootballMarket update";
       const summary = safeText(article.summary, 240);
       return {
@@ -123,7 +123,7 @@ export async function GET() {
   }
 }
 
-export async function POST() {
+export async function POST(request: NextRequest) {
   try {
     const ctx = await requireAdmin();
     if ("error" in ctx) return ctx.error;
@@ -146,6 +146,18 @@ export async function POST() {
       .limit(300);
 
     if (loadError) throw loadError;
+    await writeAdminAuditLog(ctx.admin, {
+      actorId: ctx.user.id,
+      actorEmail: ctx.user.email,
+      action: "WHATSAPP_CHANNEL_QUEUE_PREPARE",
+      resourceType: QUEUE_TABLE,
+      resourceId: "batch",
+      changes: {
+        candidateCount: candidates.length,
+        queueSize: (posts || []).length,
+      },
+      req: request,
+    });
     return NextResponse.json({ posts: posts || [], candidateCount: candidates.length });
   } catch (error: any) {
     console.error("POST /api/admin/whatsapp-channel error:", error);
@@ -183,6 +195,15 @@ export async function PATCH(request: NextRequest) {
       .eq("id", parsed.data.id);
 
     if (error) throw error;
+    await writeAdminAuditLog(ctx.admin, {
+      actorId: ctx.user.id,
+      actorEmail: ctx.user.email,
+      action: "WHATSAPP_CHANNEL_QUEUE_STATUS_UPDATE",
+      resourceType: QUEUE_TABLE,
+      resourceId: parsed.data.id,
+      changes: { status: parsed.data.status },
+      req: request,
+    });
     return NextResponse.json({ success: true });
   } catch (error: any) {
     console.error("PATCH /api/admin/whatsapp-channel error:", error);

@@ -1543,6 +1543,74 @@ test("Page 8 Seller Hub, Listing Creation, Edit Listing, and Payout safeguards (
   assert.equal(pingPanelSrc.includes("setErrorMsg"), true);
 });
 
+test("Pages 9-10 fallback resilience, buyer confirm modal, audit trail, and lookup safety (Section 22)", () => {
+  const adminApiSrc = readRepoFile("src/lib/security/adminApi.ts");
+  assert.equal(adminApiSrc.includes("export async function getCallerProfileSafe"), true);
+  assert.equal(adminApiSrc.includes('rpc("get_my_profile")'), true);
+
+  for (const file of [
+    "src/app/auth/callback/route.ts",
+    "src/app/api/auth/sync-profile/route.ts",
+  ]) {
+    const src = readRepoFile(file);
+    assert.equal(
+      src.includes('rpc("get_my_profile")'),
+      true,
+      `${file} must fall back to get_my_profile() when service role key is absent`
+    );
+  }
+
+  for (const file of [
+    "src/app/(marketplace)/orders/[id]/page.tsx",
+    "src/app/(marketplace)/orders/[id]/chat/page.tsx",
+    "src/app/(marketplace)/tournaments/page.tsx",
+    "src/app/api/orders/[id]/route.ts",
+    "src/app/api/orders/[id]/rate/route.ts",
+    "src/app/api/escrow/dispute/route.ts",
+    "src/app/api/news/route.ts",
+    "src/app/api/news/[id]/route.ts",
+  ]) {
+    const src = readRepoFile(file);
+    assert.equal(
+      src.includes("getCallerProfileSafe"),
+      true,
+      `${file} must use getCallerProfileSafe() for private profile role/suspension checks`
+    );
+  }
+
+  const buyerDashSrc = readRepoFile("src/components/dashboard/BuyerDashboardView.tsx");
+  assert.equal(buyerDashSrc.includes("window.confirm"), false);
+  assert.equal(buyerDashSrc.includes("confirmCancelOrder"), true);
+  assert.equal(buyerDashSrc.includes('role="dialog"'), true);
+
+  const waChannelSrc = readRepoFile("src/app/api/admin/whatsapp-channel/route.ts");
+  assert.equal(waChannelSrc.includes("writeAdminAuditLog"), true);
+  assert.equal(waChannelSrc.includes("/news/${encodeURIComponent(String(article.slug))}"), true);
+  assert.equal(waChannelSrc.includes("/blog/${encodeURIComponent"), false);
+
+  const blogSlugSrc = readRepoFile("src/app/(marketplace)/blog/[slug]/page.tsx");
+  assert.equal(blogSlugSrc.includes("permanentRedirect"), true);
+
+  const scammersApiSrc = readRepoFile("src/app/api/scammers/route.ts");
+  assert.equal(scammersApiSrc.includes("hasServiceRoleKey()"), true);
+
+  const scammerToolSrc = readRepoFile("src/components/scammer/ScammerLookupTool.tsx");
+  assert.equal(scammerToolSrc.includes("lookupError"), true);
+  assert.equal(scammerToolSrc.includes("if (!res.ok)"), true);
+
+  const housekeepingSrc = readRepoFile("src/app/api/cron/housekeeping/route.ts");
+  assert.equal(housekeepingSrc.includes("/^[A-Z0-9]{10}$/"), true);
+
+  const inviteSrc = readRepoFile("src/app/invite/page.tsx");
+  assert.equal(inviteSrc.includes("/api/settings/public"), true);
+
+  const loginSrc = readRepoFile("src/app/(auth)/login/page.tsx");
+  assert.equal(loginSrc.includes("verifiedParam"), true);
+
+  const profileSrc = readRepoFile("src/app/profile/page.tsx");
+  assert.equal(profileSrc.includes('emailRedirectTo: `${appOrigin}/auth/callback?redirect=/profile`'), true);
+});
+
 
 
 

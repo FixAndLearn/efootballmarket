@@ -211,7 +211,9 @@ export class NewsService {
       try {
         const { data: allProfiles } = await this.supabase
           .from("profiles")
-          .select("id");
+          .select("id")
+          .is("deleted_at", null)
+          .eq("is_suspended", false);
 
         if (allProfiles && allProfiles.length > 0) {
           const notifications = allProfiles.map((p: any) => ({
@@ -229,7 +231,12 @@ export class NewsService {
             is_read: false,
           }));
 
-          await this.supabase.from("notifications").insert(notifications);
+          const chunkSize = 500;
+          for (let i = 0; i < notifications.length; i += chunkSize) {
+            await this.supabase
+              .from("notifications")
+              .insert(notifications.slice(i, i + chunkSize));
+          }
         }
       } catch (broadcastErr) {
         console.warn("Failed to broadcast notifications:", broadcastErr);

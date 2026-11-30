@@ -59,13 +59,24 @@ export async function POST(req: NextRequest) {
     const normPhone = rawPhone ? normalizePhoneNumber(rawPhone) : null;
     const phoneNumber = normPhone?.isValid ? normPhone.international : rawPhone || "+254700000000";
 
-    const client = hasServiceRoleKey() ? createAdminClient() : supabase;
+    const serviceRoleConfigured = hasServiceRoleKey();
+    const client = serviceRoleConfigured ? createAdminClient() : supabase;
 
-    const { data: existing, error: existingError } = await client
-      .from("profiles")
-      .select("id, username, phone_number, first_name")
-      .eq("id", user.id)
-      .maybeSingle();
+    let existing: any = null;
+    let existingError: any = null;
+    if (serviceRoleConfigured) {
+      const res = await client
+        .from("profiles")
+        .select("id, username, phone_number, first_name")
+        .eq("id", user.id)
+        .maybeSingle();
+      existing = res.data;
+      existingError = res.error;
+    } else {
+      const res = await supabase.rpc("get_my_profile");
+      existing = Array.isArray(res.data) ? res.data[0] || null : res.data || null;
+      existingError = res.error;
+    }
     if (existingError) throw existingError;
 
     if (!existing) {
@@ -161,11 +172,21 @@ export async function POST(req: NextRequest) {
     );
     if (roleUpsertError) throw roleUpsertError;
 
-    const { data: finalProfile, error: finalProfileError } = await client
-      .from("profiles")
-      .select("first_name, username, phone_number")
-      .eq("id", user.id)
-      .maybeSingle();
+    let finalProfile: any = null;
+    let finalProfileError: any = null;
+    if (serviceRoleConfigured) {
+      const res = await client
+        .from("profiles")
+        .select("first_name, username, phone_number")
+        .eq("id", user.id)
+        .maybeSingle();
+      finalProfile = res.data;
+      finalProfileError = res.error;
+    } else {
+      const res = await supabase.rpc("get_my_profile");
+      finalProfile = Array.isArray(res.data) ? res.data[0] || null : res.data || null;
+      finalProfileError = res.error;
+    }
     if (finalProfileError) throw finalProfileError;
 
     return NextResponse.json({

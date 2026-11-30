@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
-import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { TournamentService } from "@/services/tournamentService";
 import { maskPhoneNumber } from "@/lib/security/guards";
+import { getCallerProfileSafe } from "@/lib/security/adminApi";
 import { isUserAdmin } from "@/lib/security/adminAuth";
 import type { Tournament } from "@/types/database";
 import TournamentsClient from "./TournamentsClient";
@@ -49,12 +49,7 @@ export default async function TournamentsPage() {
     let viewerRole: string | null = null;
     let viewerSuspended = false;
     if (viewer) {
-      const client = hasServiceRoleKey() ? createAdminClient() : supabase;
-      const { data: prof } = await client
-        .from("profiles")
-        .select("role, is_suspended")
-        .eq("id", viewer.id)
-        .maybeSingle();
+      const prof = await getCallerProfileSafe(supabase, viewer.id);
       viewerRole = prof?.role || null;
       viewerSuspended = Boolean(prof?.is_suspended);
     }

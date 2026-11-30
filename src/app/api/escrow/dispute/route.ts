@@ -1,5 +1,6 @@
 import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { getCallerProfileSafe } from "@/lib/security/adminApi";
 import { isUserAdmin } from "@/lib/security/adminAuth";
 import { isAllowedDisputeEvidenceUrl } from "@/lib/security/evidenceUrl";
 import { isValidUuid } from "@/lib/security/guards";
@@ -60,15 +61,9 @@ export async function GET(req: NextRequest) {
     }
 
     if (order.buyer_id !== user.id && order.seller_id !== user.id) {
-      const { data: prof, error: profileError } = await client
-        .from("profiles")
-        .select("role, is_suspended")
-        .eq("id", user.id)
-        .maybeSingle();
+      const prof = await getCallerProfileSafe(supabase, user.id);
       const isAdmin = Boolean(
-        !profileError &&
-          prof &&
-          isUserAdmin(user.email, prof.role, prof.is_suspended)
+        prof && isUserAdmin(user.email, prof.role, prof.is_suspended)
       );
       if (!isAdmin) {
         return NextResponse.json(

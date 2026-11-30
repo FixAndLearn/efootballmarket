@@ -1,4 +1,4 @@
-import { createAdminClient } from "@/lib/supabase/admin";
+import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { NextRequest, NextResponse } from "next/server";
 
@@ -19,10 +19,10 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    const adminSupabase = createAdminClient();
+    const client = hasServiceRoleKey() ? createAdminClient() : supabase;
 
     // Query user notifications
-    const { data: notifications, error } = await adminSupabase
+    const { data: notifications, error } = await client
       .from("notifications")
       .select("*")
       .eq("recipient_id", user.id)
@@ -73,10 +73,10 @@ export async function PATCH(req: NextRequest) {
     const json = await req.json();
     const { id, markAll } = json;
 
-    const adminSupabase = createAdminClient();
+    const client = hasServiceRoleKey() ? createAdminClient() : supabase;
 
     if (markAll) {
-      const { error } = await adminSupabase
+      const { error } = await client
         .from("notifications")
         .update({ is_read: true })
         .eq("recipient_id", user.id);
@@ -86,7 +86,7 @@ export async function PATCH(req: NextRequest) {
     }
 
     if (id) {
-      const { error } = await adminSupabase
+      const { error } = await client
         .from("notifications")
         .update({ is_read: true })
         .eq("id", id)
@@ -118,6 +118,12 @@ export async function DELETE(req: NextRequest) {
     const id = searchParams.get("id");
     const clearRead = searchParams.get("clearRead") === "true";
 
+    if (!hasServiceRoleKey()) {
+      return NextResponse.json(
+        { error: "Deleting notifications is temporarily unavailable." },
+        { status: 503 }
+      );
+    }
     const adminSupabase = createAdminClient();
 
     if (clearRead) {

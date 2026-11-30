@@ -197,9 +197,13 @@ function ProfileContent() {
 
     try {
       const supabase = createClient();
+      const appOrigin =
+        typeof window !== "undefined" && window.location?.origin
+          ? window.location.origin
+          : process.env.NEXT_PUBLIC_APP_URL || "https://www.efootballmarket.co.ke";
       const { error: emailErr } = await supabase.auth.updateUser(
         { email: newEmail.trim() },
-        { emailRedirectTo: "https://www.efootballmarket.co.ke/auth/callback?redirect=/profile" }
+        { emailRedirectTo: `${appOrigin}/auth/callback?redirect=/profile` }
       );
 
       if (emailErr) {

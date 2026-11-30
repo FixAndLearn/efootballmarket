@@ -45,7 +45,7 @@ function ForgotPasswordForm() {
 
     try {
       const canonicalAppUrl =
-        process.env.NEXT_PUBLIC_APP_URL || window.location.origin || "https://www.efootballmarket.co.ke";
+        window.location.origin || process.env.NEXT_PUBLIC_APP_URL || "https://www.efootballmarket.co.ke";
       const redirectTo = `${canonicalAppUrl}/auth/callback?redirect=/reset-password`;
 
       const supabase = createClient();
@@ -106,7 +106,7 @@ function ForgotPasswordForm() {
 
     try {
       const canonicalAppUrl =
-        process.env.NEXT_PUBLIC_APP_URL || window.location.origin || "https://www.efootballmarket.co.ke";
+        window.location.origin || process.env.NEXT_PUBLIC_APP_URL || "https://www.efootballmarket.co.ke";
       const redirectTo = `${canonicalAppUrl}/auth/callback?redirect=/reset-password`;
 
       const supabase = createClient();

@@ -41,6 +41,7 @@ import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { MessageService } from "@/services/messageService";
 import { OrderService } from "@/services/orderService";
+import { getCallerProfileSafe } from "@/lib/security/adminApi";
 import { isUserAdmin } from "@/lib/security/adminAuth";
 import { OrderStatus } from "@/types/database";
 
@@ -184,11 +185,7 @@ export default async function OrderDetailPage({ params }: OrderPageProps) {
     redirect(`/login?redirect=/orders/${resolved.id}`);
   }
 
-  const { data: viewerProfile } = await primaryClient
-    .from("profiles")
-    .select("role, is_suspended, phone_number")
-    .eq("id", user.id)
-    .maybeSingle();
+  const viewerProfile = await getCallerProfileSafe(supabase, user.id);
 
   const isAdmin = isUserAdmin(
     user.email,

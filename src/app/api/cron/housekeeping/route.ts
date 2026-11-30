@@ -193,6 +193,8 @@ export async function GET(req: NextRequest) {
           const hasFreshManualClaim = (payments || []).some((p: any) => {
             const cb = p.raw_callback;
             if (!cb || typeof cb !== "object" || !cb.buyer_submitted_receipt) return false;
+            const cleanCode = String(cb.buyer_submitted_receipt).trim().toUpperCase();
+            if (!/^[A-Z0-9]{10}$/.test(cleanCode)) return false;
             const submittedAt = typeof cb.submitted_at === "string" ? cb.submitted_at : p.created_at;
             return Boolean(submittedAt && submittedAt > staleManualClaimCutoff);
           });

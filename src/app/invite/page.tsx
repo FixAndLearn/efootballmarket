@@ -33,6 +33,7 @@ function InviteContent() {
   const [inviteEmail, setInviteEmail] = useState("");
   const [personalMessage, setPersonalMessage] = useState("");
   const [sending, setSending] = useState(false);
+  const [inspectionHours, setInspectionHours] = useState(24);
   const [statusMessage, setStatusMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [origin, setOrigin] = useState(
     process.env.NEXT_PUBLIC_APP_URL || "https://www.efootballmarket.co.ke"
@@ -42,6 +43,14 @@ function InviteContent() {
     if (typeof window !== "undefined" && window.location?.origin) {
       setOrigin(window.location.origin);
     }
+    fetch("/api/settings/public")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data && Number.isFinite(Number(data.escrowInspectionHours))) {
+          setInspectionHours(Number(data.escrowInspectionHours));
+        }
+      })
+      .catch(() => {});
   }, []);
 
   const userCode = profile?.username || user?.id?.slice(0, 8) || "EFOOTBALL2026";
@@ -141,7 +150,7 @@ function InviteContent() {
             <div className="flex items-start gap-2">
               <Clock className="w-4 h-4 text-sx-amber-text shrink-0 mt-0.5" />
               <span>
-                <strong>24-hour inspection:</strong> Eligible marketplace checkout orders include an inspection window; refund eligibility follows the published dispute policy.
+                <strong>{inspectionHours}-hour inspection:</strong> Eligible marketplace checkout orders include an inspection window; refund eligibility follows the published dispute policy.
               </span>
             </div>
             <div className="flex items-start gap-2">
@@ -310,7 +319,7 @@ function InviteContent() {
             </li>
             <li className="flex gap-2.5">
               <span className="w-5 h-5 rounded-full bg-sx-green-tint border border-sx-green-border text-sx-green-text font-mono font-bold text-[10px] flex items-center justify-center shrink-0">3</span>
-              <span>Every eligible checkout order includes a 24-hour Clean Konami ID login verification and 7-day 80/20 recovery hold.</span>
+              <span>Every eligible checkout order includes a {inspectionHours}-hour Clean Konami ID login verification and 7-day 80/20 recovery hold.</span>
             </li>
           </ol>
         </div>

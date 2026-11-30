@@ -45,6 +45,7 @@ function LoginForm() {
   const searchParams = useSearchParams();
   const redirect = getSafeRedirectPath(searchParams.get("redirect"));
   const messageParam = searchParams.get("message");
+  const verifiedParam = searchParams.get("verified");
   const prefilledEmail = searchParams.get("email") || "";
 
   const [authMethod, setAuthMethod] = useState<"password" | "magic-link" | "otp">("password");
@@ -57,6 +58,8 @@ function LoginForm() {
   const [infoMessage, setInfoMessage] = useState(
     messageParam === "password-updated"
       ? "Password updated successfully. Please sign in with your new password."
+      : verifiedParam === "1"
+      ? "Email verified! Sign in below to continue to your account."
       : messageParam === "auth-callback-failed"
       ? "Google sign-in could not complete this time. Please try again, or use email sign-in."
       : messageParam === "google-profile-check-failed"

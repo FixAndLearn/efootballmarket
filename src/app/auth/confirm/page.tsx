@@ -68,7 +68,7 @@ function AuthConfirmContent() {
   }, [redirect, router]);
 
   return (
-    <div className="w-full max-w-md bg-pitch-surface border border-pitch-border rounded-2xl p-8 shadow-floating text-center space-y-4">
+    <div className="w-full max-w-md bg-sx-canvas border border-sx-border rounded-2xl p-8 shadow-floating text-center space-y-4">
       {status === "verifying" ? (
         <>
           <div className="w-12 h-12 rounded-2xl bg-sx-amber-tint border border-sx-amber-border flex items-center justify-center text-sx-amber-text mx-auto animate-pulse">

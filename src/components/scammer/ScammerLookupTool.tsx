@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import { Input } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
-import { Search, ShieldAlert, AlertTriangle, Flag, Mail } from "lucide-react";
+import { Search, ShieldAlert, AlertTriangle, Flag, Mail, X } from "lucide-react";
 
 interface ScammerReport {
   id: string;
@@ -20,6 +20,7 @@ export function ScammerLookupTool() {
   const [query, setQuery] = useState("");
   const [searched, setSearched] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [lookupError, setLookupError] = useState("");
   const [matches, setMatches] = useState<ScammerReport[]>([]);
   const [showReportForm, setShowReportForm] = useState(false);
   const [reportPhone, setReportPhone] = useState("");
@@ -65,19 +66,45 @@ export function ScammerLookupTool() {
     }
   };
 
+  const openOnlineReport = () => {
+    const clean = query.trim();
+    if (clean) {
+      if (/^[+\d\s-]{6,}$/.test(clean) && !reportPhone) {
+        setReportPhone(clean);
+      } else if (!reportAlias && !reportPhone) {
+        setReportAlias(clean);
+      }
+    }
+    setShowReportForm(true);
+    setTimeout(() => {
+      document.getElementById("scammer-report-anchor")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 50);
+  };
+
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!query.trim()) return;
+    const cleanQuery = query.trim();
+    if (!cleanQuery) return;
+    if (cleanQuery.length < 3) {
+      setLookupError("Enter at least 3 characters (phone digits or @username) to search.");
+      setSearched(false);
+      return;
+    }
 
     setLoading(true);
+    setLookupError("");
     try {
-      const res = await fetch(`/api/scammers?q=${encodeURIComponent(query.trim())}`);
-      const data = await res.json();
-      setMatches(data.scammers || []);
+      const res = await fetch(`/api/scammers?q=${encodeURIComponent(cleanQuery)}`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || "Could not complete lookup right now. Please try again.");
+      }
+      setMatches(Array.isArray(data.scammers) ? data.scammers : []);
       setSearched(true);
-    } catch {
+    } catch (err: any) {
       setMatches([]);
-      setSearched(true);
+      setSearched(false);
+      setLookupError(err?.message || "Lookup service temporarily unavailable. Please try again.");
     } finally {
       setLoading(false);
     }
@@ -104,21 +131,45 @@ export function ScammerLookupTool() {
       </div>
 
       <form onSubmit={handleSearch} className="flex flex-col sm:flex-row gap-3">
-        <div className="flex-1">
+        <div className="relative flex-1">
           <Input
+            aria-label="Phone number or username to look up"
             placeholder="Enter phone number (e.g. 0712...) or @username"
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
               setSearched(false);
+              setLookupError("");
             }}
             leftIcon={<Search className="w-4 h-4" />}
           />
+          {query && (
+            <button
+              type="button"
+              aria-label="Clear search query"
+              onClick={() => {
+                setQuery("");
+                setSearched(false);
+                setLookupError("");
+                setMatches([]);
+              }}
+              className="absolute right-3 top-1/2 -translate-y-1/2 p-1 rounded-full text-sx-muted hover:text-sx-ink hover:bg-sx-stone"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
         <Button type="submit" variant="primary" size="md" isLoading={loading} className="shrink-0 font-bold">
           Run Lookup
         </Button>
       </form>
+
+      {lookupError && (
+        <div role="alert" className="p-3.5 rounded-xl bg-sx-red-tint border border-sx-red-border text-xs font-semibold text-sx-red-text flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span>{lookupError}</span>
+        </div>
+      )}
 
       {searched && (
         <div className="pt-2 space-y-3">
@@ -187,17 +238,26 @@ export function ScammerLookupTool() {
 
           {/* Report Incident & Appeal Bar */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 border-t border-sx-border text-xs text-sx-muted">
-            <a
-              href={`https://wa.me/254105472373?text=${encodeURIComponent(
-                "Hello eFootballMarket Moderation, I want to submit evidence for a new scam incident report."
-              )}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 font-semibold text-sx-ink hover:text-sx-green-text"
-            >
-              <Flag className="w-3.5 h-3.5 text-sx-red-text" />
-              <span>Report a New Incident (Include Screenshots &amp; M-Pesa Code)</span>
-            </a>
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={openOnlineReport}
+                className="inline-flex items-center gap-1.5 font-semibold text-sx-red-text hover:underline"
+              >
+                <Flag className="w-3.5 h-3.5" />
+                <span>Report This Number / Handle Online</span>
+              </button>
+              <a
+                href={`https://wa.me/254105472373?text=${encodeURIComponent(
+                  "Hello eFootballMarket Moderation, I want to submit evidence for a new scam incident report."
+                )}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 font-semibold text-sx-ink hover:text-sx-green-text"
+              >
+                <span>WhatsApp Evidence</span>
+              </a>
+            </div>
 
             <a
               href="mailto:support@efootballmarket.co.ke?subject=Scammer%20Check%20Appeal%20or%20Correction"

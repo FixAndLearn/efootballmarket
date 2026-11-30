@@ -12,6 +12,34 @@ export interface AdminContext {
   isSuperAdmin: boolean;
 }
 
+export async function getCallerProfileSafe(
+  userClient: SupabaseClient,
+  userId: string
+): Promise<{
+  id?: string;
+  username?: string | null;
+  first_name?: string | null;
+  last_name?: string | null;
+  phone_number?: string | null;
+  email?: string | null;
+  role?: string | null;
+  is_suspended?: boolean | null;
+} | null> {
+  if (hasServiceRoleKey()) {
+    const admin = createAdminClient();
+    const { data, error } = await admin
+      .from("profiles")
+      .select("id, username, first_name, last_name, phone_number, email, role, is_suspended")
+      .eq("id", userId)
+      .maybeSingle();
+    if (!error) return data;
+  }
+
+  const { data: rpcData, error: rpcError } = await userClient.rpc("get_my_profile");
+  if (rpcError) return null;
+  return Array.isArray(rpcData) ? rpcData[0] || null : rpcData || null;
+}
+
 export async function requireAdminContext(options?: {
   requireServiceRole?: boolean;
 }): Promise<AdminContext | { error: NextResponse }> {

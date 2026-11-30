@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
@@ -18,6 +18,7 @@ import {
   Heart,
   XCircle,
   Loader2,
+  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { ListingCard } from "@/components/marketplace/ListingCard";
@@ -59,11 +60,23 @@ export const BuyerDashboardView: React.FC<BuyerDashboardViewProps> = ({
   const router = useRouter();
   const [filter, setFilter] = useState<StatusFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");
+  const [confirmCancelOrder, setConfirmCancelOrder] = useState<Order | null>(null);
   const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
   const [cancelError, setCancelError] = useState("");
   const [cancelNotice, setCancelNotice] = useState("");
   const [acceptingOfferId, setAcceptingOfferId] = useState<string | null>(null);
   const [offerActionError, setOfferActionError] = useState("");
+
+  useEffect(() => {
+    if (!confirmCancelOrder || cancellingOrderId) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setConfirmCancelOrder(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [confirmCancelOrder, cancellingOrderId]);
 
   const acceptSellerCounterOffer = async (offer: BuyerOfferItem) => {
     setAcceptingOfferId(offer.id);
@@ -91,12 +104,7 @@ export const BuyerDashboardView: React.FC<BuyerDashboardViewProps> = ({
     }
   };
 
-  const cancelUnpaidOrder = async (order: Order) => {
-    const confirmed = window.confirm(
-      `Cancel order #${order.order_number}? You can only cancel before any M-Pesa payment attempt has started.`
-    );
-    if (!confirmed) return;
-
+  const executeCancelUnpaidOrder = async (order: Order) => {
     setCancellingOrderId(order.id);
     setCancelError("");
     setCancelNotice("");
@@ -111,9 +119,11 @@ export const BuyerDashboardView: React.FC<BuyerDashboardViewProps> = ({
         throw new Error(result.error || "Could not cancel this order.");
       }
 
+      setConfirmCancelOrder(null);
       setCancelNotice(`Order #${order.order_number} was cancelled. No payment was taken.`);
       router.refresh();
     } catch (error) {
+      setConfirmCancelOrder(null);
       setCancelError(error instanceof Error ? error.message : "Could not cancel this order.");
     } finally {
       setCancellingOrderId(null);
@@ -437,7 +447,10 @@ export const BuyerDashboardView: React.FC<BuyerDashboardViewProps> = ({
                           title="Available only before an M-Pesa payment attempt has started"
                           aria-label={`Cancel unpaid order ${order.order_number}`}
                           disabled={cancellingOrderId === order.id}
-                          onClick={() => void cancelUnpaidOrder(order)}
+                          onClick={() => {
+                            setCancelError("");
+                            setConfirmCancelOrder(order);
+                          }}
                           className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg border border-sx-border px-3 py-2 text-xs font-bold text-sx-red-text hover:bg-sx-red-tint disabled:cursor-not-allowed disabled:opacity-60"
                         >
                           {cancellingOrderId === order.id ? (
@@ -610,6 +623,80 @@ export const BuyerDashboardView: React.FC<BuyerDashboardViewProps> = ({
           </div>
         )}
       </div>
+
+      {/* In-Page Confirm Cancel Modal (replaces native browser confirm) */}
+      {confirmCancelOrder && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="cancel-order-modal-title"
+          onClick={() => {
+            if (!cancellingOrderId) setConfirmCancelOrder(null);
+          }}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl bg-sx-canvas border border-sx-border shadow-floating p-6 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-sx-red-tint border border-sx-red-border flex items-center justify-center text-sx-red-text shrink-0">
+                  <XCircle className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 id="cancel-order-modal-title" className="text-base font-bold text-sx-ink font-display">
+                    Cancel Unpaid Order #{confirmCancelOrder.order_number}?
+                  </h3>
+                  <p className="text-xs text-sx-muted">
+                    {formatCurrency(confirmCancelOrder.total_amount, confirmCancelOrder.currency)}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Close cancellation dialog"
+                disabled={Boolean(cancellingOrderId)}
+                onClick={() => setConfirmCancelOrder(null)}
+                className="p-1.5 rounded-lg text-sx-muted hover:text-sx-ink hover:bg-sx-stone transition-colors disabled:opacity-50"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-sx-stone border border-sx-border text-xs text-sx-ink-soft leading-relaxed">
+              <p className="font-semibold text-sx-ink mb-1">
+                {confirmCancelOrder.listing?.title || "eFootball Squad Order"}
+              </p>
+              <p>
+                You can cancel unpaid orders only before an M-Pesa STK payment attempt has started. No funds have been deducted and the squad will be released back to the marketplace.
+              </p>
+            </div>
+
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-1">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                disabled={Boolean(cancellingOrderId)}
+                onClick={() => setConfirmCancelOrder(null)}
+              >
+                Keep Order
+              </Button>
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                isLoading={cancellingOrderId === confirmCancelOrder.id}
+                onClick={() => void executeCancelUnpaidOrder(confirmCancelOrder)}
+                className="bg-sx-red hover:opacity-90 text-white font-bold"
+              >
+                Confirm Cancellation
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

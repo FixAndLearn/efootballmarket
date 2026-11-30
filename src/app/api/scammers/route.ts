@@ -144,6 +144,13 @@ export async function POST(req: NextRequest) {
     const normalizedPhone =
       cleanPhone.length >= 9 ? normalizePhoneNumber(cleanPhone).international : cleanPhone || null;
 
+    if (!hasServiceRoleKey()) {
+      return NextResponse.json(
+        { error: "Incident reporting is temporarily unavailable. Please message Moderation on WhatsApp." },
+        { status: 503 }
+      );
+    }
+
     const adminSupabase = createAdminClient();
     const { data: report, error } = await adminSupabase
       .from("scammer_reports")

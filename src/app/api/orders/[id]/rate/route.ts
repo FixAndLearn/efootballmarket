@@ -4,6 +4,7 @@ import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { checkRateLimit } from "@/lib/security/rateLimiter";
 import { getClientIp, isValidUuid } from "@/lib/security/guards";
+import { getCallerProfileSafe } from "@/lib/security/adminApi";
 import { isUserAdmin } from "@/lib/security/adminAuth";
 
 export const dynamic = "force-dynamic";
@@ -44,13 +45,9 @@ export async function GET(
     }
 
     if (order.buyer_id !== user.id && order.seller_id !== user.id) {
-      const { data: prof, error: profileError } = await client
-        .from("profiles")
-        .select("role, is_suspended")
-        .eq("id", user.id)
-        .maybeSingle();
+      const prof = await getCallerProfileSafe(supabase, user.id);
       const isAdmin = Boolean(
-        !profileError && prof && isUserAdmin(user.email, prof.role, prof.is_suspended)
+        prof && isUserAdmin(user.email, prof.role, prof.is_suspended)
       );
       if (!isAdmin) {
         return NextResponse.json({ error: "Forbidden" }, { status: 403 });

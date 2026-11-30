@@ -1,3 +1,4 @@
+import { getCallerProfileSafe } from "@/lib/security/adminApi";
 import { isUserAdmin } from "@/lib/security/adminAuth";
 import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
@@ -62,15 +63,10 @@ export async function PATCH(
       .in("role_id", ["admin", "super_admin"])
       .limit(1);
 
-    const { data: callerProfile, error: callerProfileError } = await primaryClient
-      .from("profiles")
-      .select("role, is_suspended")
-      .eq("id", user.id)
-      .maybeSingle();
+    const callerProfile = await getCallerProfileSafe(supabase, user.id);
 
     const isAdmin = Boolean(
-      !callerProfileError &&
-        callerProfile &&
+      callerProfile &&
         !callerProfile.is_suspended &&
         ((userRole && userRole.length > 0) ||
           isUserAdmin(user.email, callerProfile.role, callerProfile.is_suspended))
@@ -129,15 +125,10 @@ export async function DELETE(
       .in("role_id", ["admin", "super_admin"])
       .limit(1);
 
-    const { data: callerProfile, error: callerProfileError } = await primaryClient
-      .from("profiles")
-      .select("role, is_suspended")
-      .eq("id", user.id)
-      .maybeSingle();
+    const callerProfile = await getCallerProfileSafe(supabase, user.id);
 
     const isAdmin = Boolean(
-      !callerProfileError &&
-        callerProfile &&
+      callerProfile &&
         !callerProfile.is_suspended &&
         ((userRole && userRole.length > 0) ||
           isUserAdmin(user.email, callerProfile.role, callerProfile.is_suspended))
