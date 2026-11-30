@@ -6,6 +6,7 @@ import {
   PUBLIC_SELLER_PROFILE_SELECT,
   sanitizeListingForPublic,
 } from "@/lib/security/publicSanitizer";
+import { parseCompareIdsParam } from "@/lib/compare/compareUtils";
 import {
   expandManagerFilterAliases,
   expandSearchTokenAliases,
@@ -290,6 +291,47 @@ export class ListingService {
     } catch (err) {
       console.warn(`getListingById network error (${id}):`, err);
       return null;
+    }
+  }
+
+  /**
+   * Retrieves up to 10 published listings by explicit UUIDs while preserving order.
+   */
+  async getListingsByIds(ids: string[]): Promise<Listing[]> {
+    const sbUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
+    if (!sbUrl || sbUrl.includes("placeholder-project")) {
+      return [];
+    }
+
+    const cleanIds = parseCompareIdsParam(ids, 10);
+    if (cleanIds.length === 0) {
+      return [];
+    }
+
+    try {
+      const { data, error } = await this.supabase
+        .from("listings")
+        .select(`*, seller:profiles(${PUBLIC_SELLER_PROFILE_SELECT}), images:listing_images(*)`)
+        .in("id", cleanIds)
+        .eq("status", "published")
+        .is("deleted_at", null);
+
+      if (error || !Array.isArray(data)) {
+        return [];
+      }
+
+      const byId = new Map<string, Listing>();
+      for (const row of data as unknown as Listing[]) {
+        if (row?.id) {
+          byId.set(row.id.toLowerCase(), sanitizeListingForPublic(row));
+        }
+      }
+
+      return cleanIds
+        .map((id) => byId.get(id.toLowerCase()))
+        .filter((item): item is Listing => Boolean(item));
+    } catch {
+      return [];
     }
   }
 

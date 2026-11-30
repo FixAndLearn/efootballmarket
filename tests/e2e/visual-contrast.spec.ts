@@ -493,10 +493,23 @@ test("Interactive upgrades & TOC jump links behave accurately", async ({ page })
   expect(typeof compsJson.fairPriceKes).toBe("number");
   expect(compsJson.fairPriceKes).toBeGreaterThanOrEqual(500);
 
-  const listApiRes = await page.request.get("/api/listings?limit=1");
+  const listApiRes = await page.request.get("/api/listings?limit=2");
   if (listApiRes.ok()) {
     const listJson = await listApiRes.json();
     const firstId = listJson?.listings?.[0]?.id;
+    const secondId = listJson?.listings?.[1]?.id;
+    if (firstId && secondId) {
+      // Page 5 (/compare?ids=...) SSR URL hydration, Value Index & Only Show Differences audit
+      const p5UrlRes = await gotoAuditRoute(page, `/compare?ids=${firstId},${secondId}`);
+      expect(p5UrlRes?.status(), "Unexpected status on /compare?ids=").toBeLessThan(400);
+      await expect(page.getByRole("heading", { name: /Compare Squads \(2\/4\)/ })).toBeVisible();
+      await expect(page.getByText("Value Index", { exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Only Show Differences" })).toBeVisible();
+      await expect(page.getByRole("link", { name: /Ask Clan/i })).toBeVisible();
+      const p5Audit = await auditContrastAndLayout(page);
+      expect(p5Audit.horizontalOverflow, "Page 5 horizontal overflow").toBeLessThanOrEqual(2);
+      expect(p5Audit.lowContrastSamples, "Page 5 contrast").toEqual([]);
+    }
     if (firstId) {
       const cardRes = await page.request.get(`/api/listings/${firstId}/card?format=square`);
       expect(cardRes.status()).toBe(200);

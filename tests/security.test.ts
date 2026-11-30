@@ -48,6 +48,14 @@ import {
 import { hashDistance } from "@/lib/security/listingVerification";
 import { savedSearchMatchesListing } from "@/lib/marketplace/savedSearchAlerts";
 import { normalizePhoneNumber } from "@/lib/utils/phone";
+import {
+  buildCompareUrlPath,
+  computeBestValuePick,
+  computeCompareSnapshotValuation,
+  computeCompareWinners,
+  listingToCompareSnapshotData,
+  parseCompareIdsParam,
+} from "@/lib/compare/compareUtils";
 import { ListingService } from "@/services/listingService";
 
 const ROOT = process.cwd();
@@ -888,9 +896,13 @@ test("Page 2 browse filter validation, tokenizer, API parity, and HTML guards ho
   const listingServiceSrc = readRepoFile("src/services/listingService.ts");
   assert.equal(listingServiceSrc.includes("options?.trackView"), true);
 
+  const compareWorkspaceSrc = readRepoFile("src/components/marketplace/CompareSquadsWorkspace.tsx");
+  assert.equal(compareWorkspaceSrc.includes("Cost per Epic/BT"), true);
+  assert.equal(compareWorkspaceSrc.includes("Key Players (Seller)"), true);
+
   const comparePageSrc = readRepoFile("src/app/(marketplace)/compare/page.tsx");
-  assert.equal(comparePageSrc.includes("Cost per Epic/BT"), true);
-  assert.equal(comparePageSrc.includes("Key Players (Seller)"), true);
+  assert.equal(comparePageSrc.includes("getListingsByIds"), true);
+  assert.equal(comparePageSrc.includes("groupDuplicateReposts"), true);
 
   // 10. Homepage overhaul checks: hero telemetry, hot player tags, tier fallback, and de-duplicated sections
   const heroStats = computeHomeHeroStats([typoEntryA as any, typoEntryB as any], 10);
@@ -1063,6 +1075,93 @@ test("Page 2 browse filter validation, tokenizer, API parity, and HTML guards ho
   assert.equal(directCheckoutFormSrc.includes("direct-checkout-order-"), true);
   assert.equal(directCheckoutFormSrc.includes("checkout-buyer-name"), false);
   assert.equal(directCheckoutFormSrc.includes("What Happens After You Pay"), true);
+
+  // 14. Page 5 (/compare) SSR ?ids= hydration, duplicate collapsing, Value Index & Best Value Pick
+  const parsedCompareIds = parseCompareIdsParam(
+    "EA667C18-B873-4EBA-8141-BBDCB95195E8,ea667c18-b873-4eba-8141-bbdcb95195e8,95a8b5fa-d4cf-4dcf-879b-493de6ce594b,not-a-uuid,11111111-1111-4111-8111-111111111111,22222222-2222-4222-8222-222222222222,33333333-3333-4333-8333-333333333333"
+  );
+  assert.deepEqual(parsedCompareIds, [
+    "ea667c18-b873-4eba-8141-bbdcb95195e8",
+    "95a8b5fa-d4cf-4dcf-879b-493de6ce594b",
+    "11111111-1111-4111-8111-111111111111",
+    "22222222-2222-4222-8222-222222222222",
+  ]);
+  assert.equal(buildCompareUrlPath([]), "/compare");
+  assert.equal(
+    buildCompareUrlPath(["ea667c18-b873-4eba-8141-bbdcb95195e8", "95a8b5fa-d4cf-4dcf-879b-493de6ce594b"]),
+    "/compare?ids=ea667c18-b873-4eba-8141-bbdcb95195e8%2C95a8b5fa-d4cf-4dcf-879b-493de6ce594b"
+  );
+
+  const cmpSnapA = listingToCompareSnapshotData(
+    {
+      id: "ea667c18-b873-4eba-8141-bbdcb95195e8",
+      title: "3255 OVR God Squad",
+      price: 1100,
+      currency: "KES",
+      platform: "android",
+      overall_team_strength: 3255,
+      epic_players_count: 20,
+      big_time_players_count: 5,
+      coin_balance: 900,
+      gp_balance: 500000,
+      highest_division: 1,
+      current_division: 1,
+      konami_id_status: "unlinked",
+      allows_swap: false,
+      screenshot_verified: true,
+      seller: { username: "verified_seller", is_efm_trust_verified: true, completed_sales_count: 3 },
+    } as any,
+    "3255 OVR God Squad"
+  );
+  const cmpSnapB = listingToCompareSnapshotData(
+    {
+      id: "95a8b5fa-d4cf-4dcf-879b-493de6ce594b",
+      title: "3180 OVR Starter",
+      price: 2500,
+      currency: "KES",
+      platform: "ios",
+      overall_team_strength: 3180,
+      epic_players_count: 5,
+      big_time_players_count: 0,
+      coin_balance: 100,
+      gp_balance: 100000,
+      highest_division: 3,
+      current_division: 4,
+      konami_id_status: "linked",
+      allows_swap: true,
+      screenshot_verified: false,
+      seller: { username: "other_seller", is_efm_trust_verified: false, completed_sales_count: 0 },
+    } as any,
+    "3180 OVR Starter"
+  );
+  const cmpCompsPool = [cmpSnapA, cmpSnapB].map((s) => ({
+    price: s.price,
+    overall_team_strength: s.overall_team_strength,
+    epic_players_count: s.epic_players_count + s.big_time_players_count,
+    platform: s.platform,
+    konami_id_status: s.konami_id_status,
+  }));
+  const cmpValuations = {
+    [cmpSnapA.id]: computeCompareSnapshotValuation(cmpSnapA, cmpCompsPool),
+    [cmpSnapB.id]: computeCompareSnapshotValuation(cmpSnapB, cmpCompsPool),
+  };
+  const cmpWinners = computeCompareWinners([cmpSnapA, cmpSnapB], cmpValuations);
+  assert.equal(cmpWinners.lowestPrice, 1100);
+  assert.equal(cmpWinners.highestOvr, 3255);
+  assert.equal(cmpWinners.mostStackedCards, 25);
+  assert.equal(cmpWinners.highestValueIndex, cmpValuations[cmpSnapA.id].valueIndex.score);
+  const cmpBestPick = computeBestValuePick([cmpSnapA, cmpSnapB], cmpValuations);
+  assert.equal(cmpBestPick?.snapshot.id, cmpSnapA.id);
+
+  assert.equal(listingServiceSrc.includes("getListingsByIds"), true);
+  const compareListingsApiSrc = readRepoFile("src/app/api/listings/route.ts");
+  assert.equal(compareListingsApiSrc.includes("parseCompareIdsParam"), true);
+  assert.equal(compareListingsApiSrc.includes("getListingsByIds"), true);
+  assert.equal(compareWorkspaceSrc.includes("Value Index"), true);
+  assert.equal(compareWorkspaceSrc.includes("Only Show Differences"), true);
+  assert.equal(compareWorkspaceSrc.includes("Ask Clan"), true);
+  assert.equal(compareWorkspaceSrc.includes("Unlinked Clean IDs"), true);
+  assert.equal(compareWorkspaceSrc.includes("window.history.replaceState"), true);
 });
 
 

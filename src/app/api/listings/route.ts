@@ -11,6 +11,7 @@ import {
   parseNonNegativeIntParam,
   parsePositiveIntParam,
 } from "@/lib/marketplace/listingFilters";
+import { parseCompareIdsParam } from "@/lib/compare/compareUtils";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 
@@ -104,14 +105,21 @@ const listingCreateSchema = z.object({
 export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
+    const supabase = await createServerSupabaseClient();
+    const service = new ListingService(supabase);
+
+    const rawIds = searchParams.getAll("ids");
+    if (rawIds.length > 0 && rawIds.some((v) => v.trim().length > 0)) {
+      const requestedIds = parseCompareIdsParam(rawIds, 10);
+      const listings = await service.getListingsByIds(requestedIds);
+      return NextResponse.json({ listings, totalCount: listings.length });
+    }
+
     const normalized = parseListingFilterParams(searchParams);
     const parsedLimit = parsePositiveIntParam(searchParams.get("limit"));
     const parsedOffset = parseNonNegativeIntParam(searchParams.get("offset"));
     const limit = Math.min(100, Math.max(1, parsedLimit ?? 20));
     const offset = Math.min(50_000, parsedOffset ?? 0);
-
-    const supabase = await createServerSupabaseClient();
-    const service = new ListingService(supabase);
 
     const result = await service.getListings({
       search: normalized.search,
