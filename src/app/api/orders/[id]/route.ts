@@ -100,7 +100,7 @@ export async function PATCH(
     try {
       const { data: order, error: orderError } = await admin
         .from("orders")
-        .select("id, buyer_id, status")
+        .select("id, buyer_id, listing_id, status")
         .eq("id", id)
         .maybeSingle();
       if (orderError) throw orderError;
@@ -166,6 +166,16 @@ export async function PATCH(
         if (rollbackError) console.error("Could not roll back escrow after cancelled-order race:", rollbackError.message);
         if (cancelError) throw cancelError;
         return NextResponse.json({ error: "The order changed before cancellation finished. Refresh and try again." }, { status: 409 });
+      }
+
+      if (order.listing_id) {
+        const { error: releaseErr } = await admin.rpc("release_listing_reservation", {
+          p_listing_id: order.listing_id,
+          p_order_id: id,
+        });
+        if (releaseErr) {
+          console.warn("Defensive reservation release notice:", releaseErr.message);
+        }
       }
 
       return NextResponse.json({ success: true, status: "cancelled" });

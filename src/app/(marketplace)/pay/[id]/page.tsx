@@ -99,6 +99,7 @@ export default async function DirectPayPage({ params }: DirectPayPageProps) {
     created_at: string;
     reserved_until: string | null;
     checkout_request_id?: string | null;
+    hasPaymentAttempt?: boolean;
   } | null = null;
   let autoDetectedOffer: ListingOffer | null = null;
 
@@ -142,7 +143,7 @@ export default async function DirectPayPage({ params }: DirectPayPageProps) {
       if (pendingRow) {
         const { data: latestPay } = await admin
           .from("payments")
-          .select("checkout_request_id")
+          .select("id, checkout_request_id")
           .eq("order_id", pendingRow.id)
           .order("created_at", { ascending: false })
           .limit(1)
@@ -159,6 +160,7 @@ export default async function DirectPayPage({ params }: DirectPayPageProps) {
             !String(latestPay.checkout_request_id).startsWith("MANUAL-")
               ? String(latestPay.checkout_request_id)
               : null,
+          hasPaymentAttempt: Boolean(latestPay),
         };
       }
 

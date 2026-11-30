@@ -526,6 +526,7 @@ test("Interactive upgrades & TOC jump links behave accurately", async ({ page })
       await expect(page.getByText("KES 0 (Free)")).toBeVisible();
       const phoneInput = page.locator("#checkout-mpesa-phone");
       await expect(phoneInput).toBeVisible();
+      await expect(page.locator("#checkout-buyer-name")).toHaveCount(0);
       await phoneInput.fill("0712345678");
       await expect(page.getByText(/Ready for M-Pesa STK Push: \+254 712 345 678/)).toBeVisible();
       await page.getByRole("button", { name: "Manual Till 1572931", exact: true }).click();

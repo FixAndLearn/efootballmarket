@@ -1045,15 +1045,23 @@ test("Page 2 browse filter validation, tokenizer, API parity, and HTML guards ho
   assert.equal(page4Src.includes("isReservedByOther"), true);
   assert.equal(page4Src.includes("autoDetectedOffer"), true);
   assert.equal(page4Src.includes("computeSquadValueIndex"), true);
+  assert.equal(page4Src.includes("hasPaymentAttempt"), true);
 
   const directCheckoutApiSrc = readRepoFile("src/app/api/payments/direct-checkout/route.ts");
   assert.equal(directCheckoutApiSrc.includes('paymentMode: z.enum(["stk", "manual"])'), true);
   assert.equal(directCheckoutApiSrc.includes("manualMode: true"), true);
 
+  const ordersApiSrc = readRepoFile("src/app/api/orders/[id]/route.ts");
+  assert.equal(ordersApiSrc.includes("release_listing_reservation"), true);
+
   const directCheckoutFormSrc = readRepoFile("src/components/marketplace/DirectCheckoutForm.tsx");
   assert.equal(directCheckoutFormSrc.includes("activePendingOrder"), true);
   assert.equal(directCheckoutFormSrc.includes('forceCheck: "true"'), true);
   assert.equal(directCheckoutFormSrc.includes("handleSubmitReceiptCode"), true);
+  assert.equal(directCheckoutFormSrc.includes("handleReleaseHold"), true);
+  assert.equal(directCheckoutFormSrc.includes("cancel_unpaid"), true);
+  assert.equal(directCheckoutFormSrc.includes("direct-checkout-order-"), true);
+  assert.equal(directCheckoutFormSrc.includes("checkout-buyer-name"), false);
   assert.equal(directCheckoutFormSrc.includes("What Happens After You Pay"), true);
 });
 

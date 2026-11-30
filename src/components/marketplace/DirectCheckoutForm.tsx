@@ -1,12 +1,13 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Image from "next/image";
 import Link from "next/link";
 import { WhatsAppIcon } from "@/components/support/WhatsAppSupport";
 import { Button } from "@/components/ui/Button";
 import { DetailTabLink } from "@/components/ui/DetailTabLink";
+import { createClient } from "@/lib/supabase/client";
 import {
   formatCurrency,
   formatSmartListingTitle,
@@ -32,11 +33,11 @@ import {
   Clock,
   Tag,
   MessageCircle,
-  Share2,
   Award,
   RefreshCw,
   Receipt,
   BadgeCheck,
+  X,
 } from "lucide-react";
 
 export interface ActivePendingCheckoutOrder {
@@ -46,6 +47,7 @@ export interface ActivePendingCheckoutOrder {
   created_at: string;
   reserved_until: string | null;
   checkout_request_id?: string | null;
+  hasPaymentAttempt?: boolean;
 }
 
 interface DirectCheckoutFormProps {
@@ -87,11 +89,19 @@ export function DirectCheckoutForm({
   const [paymentMethod, setPaymentMethod] = useState<"stk" | "manual">("stk");
   const [phoneNumber, setPhoneNumber] = useState(currentUserPhone);
   const [phoneTouched, setPhoneTouched] = useState(false);
-  const [buyerName, setBuyerName] = useState(currentUserName);
   const [loading, setLoading] = useState(false);
   const [manualReserving, setManualReserving] = useState(false);
+  const [releasingHold, setReleasingHold] = useState(false);
+  const [holdNotice, setHoldNotice] = useState("");
   const [error, setError] = useState("");
   const [copiedField, setCopiedField] = useState<"" | "link" | "till" | "amount">("");
+
+  const [activeOrderState, setActiveOrderState] = useState<ActivePendingCheckoutOrder | null>(
+    activePendingOrder
+  );
+  useEffect(() => {
+    setActiveOrderState(activePendingOrder);
+  }, [activePendingOrder]);
 
   const [activeOffer, setActiveOffer] = useState<ListingOffer | null>(() =>
     !explicitOfferId && autoDetectedOffer?.status === "accepted" ? autoDetectedOffer : null
@@ -114,6 +124,22 @@ export function DirectCheckoutForm({
   const [countdown, setCountdown] = useState(60);
   const [checkingNow, setCheckingNow] = useState(false);
 
+  const completedRef = useRef(false);
+  const handlePaymentConfirmed = useCallback(
+    (targetOrderId?: string) => {
+      if (completedRef.current) return;
+      completedRef.current = true;
+      setStkStatus("confirmed");
+      const destinationId = targetOrderId || createdOrderId;
+      setTimeout(() => {
+        if (destinationId) {
+          router.push(`/orders/${destinationId}`);
+        }
+      }, 1200);
+    },
+    [createdOrderId, router]
+  );
+
   // Manual Till receipt verification state
   const [manualReceiptCode, setManualReceiptCode] = useState("");
   const [receiptSubmitting, setReceiptSubmitting] = useState(false);
@@ -126,13 +152,13 @@ export function DirectCheckoutForm({
   // Live hold timer for resumed orders
   const [nowMs, setNowMs] = useState<number>(0);
   useEffect(() => {
-    if (!activePendingOrder?.reserved_until) return;
+    if (!activeOrderState?.reserved_until) return;
     setNowMs(Date.now());
     const id = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(id);
-  }, [activePendingOrder?.reserved_until]);
+  }, [activeOrderState?.reserved_until]);
 
-  const holdCountdown = formatHoldRemaining(activePendingOrder?.reserved_until, nowMs);
+  const holdCountdown = formatHoldRemaining(activeOrderState?.reserved_until, nowMs);
 
   // Restore saved checkout draft if guest signed in and returned
   useEffect(() => {
@@ -142,9 +168,6 @@ export function DirectCheckoutForm({
         const parsed = JSON.parse(saved);
         if (parsed?.phoneNumber) {
           setPhoneNumber((prev) => prev || String(parsed.phoneNumber));
-        }
-        if (parsed?.buyerName) {
-          setBuyerName((prev) => prev || String(parsed.buyerName));
         }
         if (parsed?.paymentMethod === "manual" || parsed?.paymentMethod === "stk") {
           setPaymentMethod(parsed.paymentMethod);
@@ -194,9 +217,6 @@ export function DirectCheckoutForm({
           );
         } else {
           setActiveOffer(offer);
-          if (offer.buyer_name && offer.buyer_name !== "Buyer") {
-            setBuyerName((prev) => prev || offer.buyer_name);
-          }
           if (offer.buyer_phone && normalizePhoneNumber(offer.buyer_phone).isValid) {
             setPhoneNumber((prev) => prev || offer.buyer_phone);
           }
@@ -217,6 +237,57 @@ export function DirectCheckoutForm({
       isMounted = false;
     };
   }, [offerId]);
+
+  // Supabase Realtime listener for instant settlement confirmation (catches late callbacks past 60s too)
+  useEffect(() => {
+    if (!createdOrderId || stkStatus === "confirmed") return;
+    if (stkStatus !== "polling" && stkStatus !== "failed") return;
+
+    try {
+      const supabase = createClient();
+      const channel = supabase
+        .channel(`direct-checkout-order-${createdOrderId}`)
+        .on(
+          "postgres_changes",
+          {
+            event: "UPDATE",
+            schema: "public",
+            table: "orders",
+            filter: `id=eq.${createdOrderId}`,
+          },
+          (payload: any) => {
+            const nextStatus = payload.new?.status;
+            if (
+              nextStatus &&
+              !["payment_pending", "cancelled", "refunded"].includes(nextStatus)
+            ) {
+              handlePaymentConfirmed(createdOrderId);
+            }
+          }
+        )
+        .on(
+          "postgres_changes",
+          {
+            event: "*",
+            schema: "public",
+            table: "payments",
+            filter: `order_id=eq.${createdOrderId}`,
+          },
+          (payload: any) => {
+            if (payload.new?.status === "completed") {
+              handlePaymentConfirmed(createdOrderId);
+            }
+          }
+        )
+        .subscribe();
+
+      return () => {
+        supabase.removeChannel(channel);
+      };
+    } catch {
+      // Realtime fallback: 3s polling continues cleanly
+    }
+  }, [createdOrderId, stkStatus, handlePaymentConfirmed]);
 
   // Live STK polling loop
   useEffect(() => {
@@ -249,12 +320,7 @@ export function DirectCheckoutForm({
         if (data.status === "completed" || data.status === "success") {
           clearInterval(pollInterval);
           clearInterval(timerInterval);
-          setStkStatus("confirmed");
-          setTimeout(() => {
-            if (createdOrderId) {
-              router.push(`/orders/${createdOrderId}`);
-            }
-          }, 1600);
+          handlePaymentConfirmed(createdOrderId);
         } else if (data.status === "failed") {
           clearInterval(pollInterval);
           clearInterval(timerInterval);
@@ -270,7 +336,7 @@ export function DirectCheckoutForm({
       clearInterval(pollInterval);
       clearInterval(timerInterval);
     };
-  }, [stkStatus, checkoutRequestId, createdOrderId, router]);
+  }, [stkStatus, checkoutRequestId, createdOrderId, handlePaymentConfirmed]);
 
   const isOwner = Boolean(currentUserId && currentUserId === listing.seller_id);
   const isAvailable = listing.status === "published";
@@ -302,7 +368,7 @@ export function DirectCheckoutForm({
     try {
       sessionStorage.setItem(
         `efm_checkout_draft_${listing.id}`,
-        JSON.stringify({ phoneNumber, buyerName, paymentMethod: nextMethod })
+        JSON.stringify({ phoneNumber, paymentMethod: nextMethod })
       );
     } catch {
       // ignore storage errors
@@ -420,11 +486,15 @@ export function DirectCheckoutForm({
   const showPhoneFeedback =
     phoneTouched || phoneNumber.trim().length >= 9;
 
+  const resolvedBuyerName = currentUserName.trim() || "Verified Buyer";
+
   const handleTriggerPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
+    setHoldNotice("");
     setPhoneTouched(true);
     persistDraft("stk");
+    completedRef.current = false;
 
     if (!currentUserId) {
       router.push(loginHref);
@@ -444,7 +514,7 @@ export function DirectCheckoutForm({
         body: JSON.stringify({
           listingId: listing.id,
           phoneNumber: normalizedPhone.digits,
-          buyerName: buyerName.trim() || "Verified Buyer",
+          buyerName: resolvedBuyerName,
           offerId: activeOfferEffectiveId,
           paymentMode: "stk",
         }),
@@ -462,6 +532,15 @@ export function DirectCheckoutForm({
       setCreatedOrderId(data.orderId);
       setCreatedOrderNumber(data.orderNumber || "");
       setCheckoutRequestId(data.checkoutRequestId || "");
+      setActiveOrderState((prev) =>
+        prev && prev.id === data.orderId
+          ? {
+              ...prev,
+              checkout_request_id: data.checkoutRequestId || null,
+              hasPaymentAttempt: true,
+            }
+          : prev
+      );
       setCountdown(60);
       setStkStatus("polling");
     } catch (err: any) {
@@ -473,6 +552,7 @@ export function DirectCheckoutForm({
 
   const handleLockManualOrder = async () => {
     setError("");
+    setHoldNotice("");
     persistDraft("manual");
 
     if (!currentUserId) {
@@ -495,7 +575,7 @@ export function DirectCheckoutForm({
         body: JSON.stringify({
           listingId: listing.id,
           phoneNumber: fallbackPhone,
-          buyerName: buyerName.trim() || "Verified Buyer",
+          buyerName: resolvedBuyerName,
           offerId: activeOfferEffectiveId,
           paymentMode: "manual",
         }),
@@ -518,6 +598,35 @@ export function DirectCheckoutForm({
     }
   };
 
+  const handleReleaseHold = async (targetOrderId?: string) => {
+    const orderToCancel = targetOrderId || createdOrderId || activeOrderState?.id;
+    if (!orderToCancel || releasingHold) return;
+    setReleasingHold(true);
+    setError("");
+    setHoldNotice("");
+    try {
+      const res = await fetch(`/api/orders/${encodeURIComponent(orderToCancel)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "cancel_unpaid" }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data?.success !== true) {
+        throw new Error(data?.error || "Could not release this unpaid hold.");
+      }
+      setActiveOrderState(null);
+      setCreatedOrderId("");
+      setCreatedOrderNumber("");
+      setCheckoutRequestId("");
+      setHoldNotice("30-minute squad hold released. No payment was taken.");
+      router.refresh();
+    } catch (err: any) {
+      setError(err?.message || "Could not release this unpaid hold.");
+    } finally {
+      setReleasingHold(false);
+    }
+  };
+
   const handleManualForceStatusCheck = async () => {
     if (!createdOrderId && !checkoutRequestId) return;
     setCheckingNow(true);
@@ -531,12 +640,7 @@ export function DirectCheckoutForm({
       });
       const data = await res.json();
       if (data.status === "completed" || data.status === "success") {
-        setStkStatus("confirmed");
-        setTimeout(() => {
-          if (createdOrderId) {
-            router.push(`/orders/${createdOrderId}`);
-          }
-        }, 1200);
+        handlePaymentConfirmed(createdOrderId);
       } else if (data.status === "failed") {
         setStkStatus("failed");
         setError(data.message || "M-Pesa reports this prompt was cancelled or timed out.");
@@ -555,6 +659,7 @@ export function DirectCheckoutForm({
   const handleSubmitReceiptCode = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
+    setHoldNotice("");
     setReceiptResult(null);
 
     if (!currentUserId) {
@@ -586,7 +691,7 @@ export function DirectCheckoutForm({
           body: JSON.stringify({
             listingId: listing.id,
             phoneNumber: phoneDigits,
-            buyerName: buyerName.trim() || "Verified Buyer",
+            buyerName: resolvedBuyerName,
             offerId: activeOfferEffectiveId,
             paymentMode: "manual",
           }),
@@ -620,12 +725,7 @@ export function DirectCheckoutForm({
           receiptNumber: cleanReceipt,
           message: verifyData.message || "Payment verified upstream and locked in escrow.",
         });
-        setStkStatus("confirmed");
-        setTimeout(() => {
-          if (orderIdToVerify) {
-            router.push(`/orders/${orderIdToVerify}`);
-          }
-        }, 1200);
+        handlePaymentConfirmed(orderIdToVerify);
       } else {
         setReceiptResult({
           status: "pending_verification",
@@ -644,17 +744,14 @@ export function DirectCheckoutForm({
 
   const displayTitle = formatSmartListingTitle(listing);
 
-  const shareUrl =
-    typeof window !== "undefined"
-      ? window.location.href
-      : `https://www.efootballmarket.co.ke/pay/${listing.id}`;
-
-  const whatsappShareHref = `https://api.whatsapp.com/send?text=${encodeURIComponent(
-    `${displayTitle} (${listing.overall_team_strength} OVR) — ${formatCurrency(
-      payablePrice,
-      listing.currency
-    )} via eFootballMarket marketplace checkout (M-Pesa Till 1572931): ${shareUrl}`
-  )}`;
+  const canReleaseHold = Boolean(
+    createdOrderId &&
+      !activeOrderState?.hasPaymentAttempt &&
+      !checkoutRequestId &&
+      !receiptResult &&
+      stkStatus !== "polling" &&
+      stkStatus !== "confirmed"
+  );
 
   const whatsappSupportHref = `https://wa.me/254105472373?text=${encodeURIComponent(
     `Hello eFootballMarket Support, I need assistance checking out "${displayTitle}" (${
@@ -696,51 +793,6 @@ export function DirectCheckoutForm({
     }
   };
 
-  if (counterOfferPending) {
-    return (
-      <div className="w-full max-w-xl mx-auto rounded-2xl border border-sx-amber-border bg-sx-amber-tint p-6 space-y-4">
-        <div className="flex items-start gap-3 text-sx-amber-text">
-          <Tag className="w-5 h-5 shrink-0 mt-0.5" />
-          <div className="space-y-1">
-            <h2 className="text-base font-extrabold text-sx-ink font-display">
-              Seller Counter-Offer:{" "}
-              {formatCurrency(Number(counterOfferPending.counter_price), listing.currency)}
-            </h2>
-            <p className="text-xs text-sx-ink-soft leading-relaxed">
-              Original ask was {formatCurrency(listing.price, listing.currency)}. Lock this
-              counter-offer in 1 tap to pay{" "}
-              <strong className="font-mono text-sx-ink">
-                {formatCurrency(Number(counterOfferPending.counter_price), listing.currency)}
-              </strong>{" "}
-              via M-Pesa Till 1572931 escrow.
-            </p>
-          </div>
-        </div>
-        {error && <p className="text-xs text-sx-red-text font-semibold">{error}</p>}
-        <div className="flex flex-wrap items-center gap-2.5">
-          <Button
-            type="button"
-            variant="primary"
-            size="md"
-            isLoading={acceptingCounter}
-            onClick={handleAcceptCounterAndLock}
-          >
-            {currentUserId
-              ? `Accept KES ${Number(counterOfferPending.counter_price).toLocaleString()} & Continue`
-              : "Sign In to Accept Counter & Pay"}
-          </Button>
-          <button
-            type="button"
-            onClick={() => setCounterOfferPending(null)}
-            className="text-xs font-bold text-sx-muted hover:text-sx-ink underline cursor-pointer"
-          >
-            Or pay full ask ({formatCurrency(listing.price, listing.currency)})
-          </button>
-        </div>
-      </div>
-    );
-  }
-
   if (offerId && offerLoadComplete && invalidOfferMessage) {
     return (
       <div className="w-full max-w-xl mx-auto rounded-2xl border border-sx-amber-border bg-sx-amber-tint p-6 space-y-4">
@@ -776,13 +828,6 @@ export function DirectCheckoutForm({
           </h1>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {valueIndex && (
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-sx-stone border border-sx-border text-xs font-semibold text-sx-ink">
-              <Award className="w-3.5 h-3.5 text-sx-green-text" />
-              <span className="font-mono font-bold">Value Index {valueIndex.score}/100</span>
-              <span className="text-sx-muted">&middot; {valueIndex.grade}</span>
-            </span>
-          )}
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-sx-green-tint border border-sx-green-border text-sx-green-text text-xs font-bold">
             <ShieldCheck className="w-3.5 h-3.5" />
             <span>Till 1572931 &middot; KES 0 Fee</span>
@@ -790,18 +835,82 @@ export function DirectCheckoutForm({
         </div>
       </div>
 
+      {/* Inline Seller Counter-Offer Banner (keeps full squad summary & roadmap visible) */}
+      {counterOfferPending && (
+        <div className="rounded-xl border border-sx-amber-border bg-sx-amber-tint p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5 text-xs">
+            <Tag className="w-4 h-4 text-sx-amber-text shrink-0 mt-0.5" />
+            <div className="space-y-0.5">
+              <strong className="font-bold text-sx-ink block">
+                Seller Counter-Offer:{" "}
+                {formatCurrency(Number(counterOfferPending.counter_price), listing.currency)}{" "}
+                <span className="font-normal text-sx-muted">
+                  (Ask: {formatCurrency(listing.price, listing.currency)})
+                </span>
+              </strong>
+              <span className="text-sx-ink-soft">
+                Lock this counter-offer in 1 tap before triggering M-Pesa Till 1572931 checkout.
+              </span>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              isLoading={acceptingCounter}
+              onClick={handleAcceptCounterAndLock}
+            >
+              {currentUserId
+                ? `Accept KES ${Number(counterOfferPending.counter_price).toLocaleString()}`
+                : "Sign In to Accept Counter"}
+            </Button>
+            <button
+              type="button"
+              onClick={() => setCounterOfferPending(null)}
+              className="text-xs font-semibold text-sx-muted hover:text-sx-ink underline cursor-pointer px-1.5"
+            >
+              Pay full ask
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Hold Released Confirmation */}
+      {holdNotice && (
+        <div className="p-3.5 rounded-xl bg-sx-stone border border-sx-border text-xs text-sx-ink flex items-center justify-between gap-3">
+          <span>{holdNotice}</span>
+          <button
+            type="button"
+            onClick={() => setHoldNotice("")}
+            className="text-sx-muted hover:text-sx-ink cursor-pointer"
+            aria-label="Dismiss notice"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Active Hold Resume Banner (when buyer owns a live payment_pending reservation) */}
-      {activePendingOrder && (
+      {activeOrderState && (
         <div className="p-3.5 sm:p-4 rounded-xl bg-sx-green-tint border border-sx-green-border flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-start gap-2.5 text-xs">
             <Clock className="w-4 h-4 text-sx-green-text shrink-0 mt-0.5" />
             <div>
               <strong className="font-bold text-sx-ink block">
-                Your Active Checkout Order ({activePendingOrder.order_number})
+                Your Active Checkout Order ({activeOrderState.order_number})
                 {holdCountdown ? ` · Hold ${holdCountdown} remaining` : ""}
               </strong>
               <span className="text-sx-ink-soft">
-                This squad is reserved for you. Retry STK Push, verify your M-Pesa confirmation code, or open your Order Room.
+                {activeOrderState.total_amount !== payablePrice && !activeOrderState.hasPaymentAttempt
+                  ? `Existing unpaid hold is locked at ${formatCurrency(
+                      activeOrderState.total_amount,
+                      listing.currency
+                    )}. Release Hold first to check out at ${formatCurrency(
+                      payablePrice,
+                      listing.currency
+                    )}.`
+                  : "This squad is reserved for you. Retry STK Push, verify your M-Pesa confirmation code, or open your Order Room."}
               </span>
             </div>
           </div>
@@ -818,7 +927,19 @@ export function DirectCheckoutForm({
                 <span>Check Status</span>
               </Button>
             )}
-            <Link href={`/orders/${activePendingOrder.id}`}>
+            {canReleaseHold && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                isLoading={releasingHold}
+                onClick={() => handleReleaseHold(activeOrderState.id)}
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>Release Hold</span>
+              </Button>
+            )}
+            <Link href={`/orders/${activeOrderState.id}`}>
               <Button variant="primary" size="sm">
                 <span>Order Room</span>
                 <ArrowRight className="w-3.5 h-3.5" />
@@ -992,25 +1113,6 @@ export function DirectCheckoutForm({
                     </div>
                   </div>
 
-                  <div>
-                    <label
-                      htmlFor="checkout-buyer-name"
-                      className="block text-xs font-semibold text-sx-ink mb-1.5"
-                    >
-                      Your Name or Gamer Tag{" "}
-                      <span className="text-sx-muted font-normal">(Optional)</span>
-                    </label>
-                    <input
-                      id="checkout-buyer-name"
-                      type="text"
-                      autoComplete="name"
-                      placeholder="e.g. Kevin M."
-                      value={buyerName}
-                      onChange={(e) => setBuyerName(e.target.value)}
-                      className="w-full h-11 px-3.5 rounded-lg bg-sx-stone border border-sx-border-strong focus:bg-sx-canvas focus:border-sx-ink text-sx-ink placeholder:text-sx-muted text-sm focus:outline-none transition-colors"
-                    />
-                  </div>
-
                   {error && (
                     <div className="p-3.5 rounded-lg bg-sx-red-tint border border-sx-red-border text-sx-red-text text-xs space-y-2.5">
                       <div className="flex items-start gap-2">
@@ -1149,16 +1251,28 @@ export function DirectCheckoutForm({
                       </span>
                     </Button>
                   ) : (
-                    <div className="p-3 rounded-lg bg-sx-green-tint border border-sx-green-border text-sx-green-text flex items-center justify-between gap-2">
+                    <div className="p-3 rounded-lg bg-sx-green-tint border border-sx-green-border text-sx-green-text flex flex-wrap items-center justify-between gap-2">
                       <span className="font-semibold">
                         Order <strong>{createdOrderNumber || `#${createdOrderId.slice(0, 8)}`}</strong> locked for you
                       </span>
-                      <Link
-                        href={`/orders/${createdOrderId}`}
-                        className="font-bold underline shrink-0"
-                      >
-                        Open Order Room &rarr;
-                      </Link>
+                      <div className="flex items-center gap-3 shrink-0">
+                        {canReleaseHold && (
+                          <button
+                            type="button"
+                            disabled={releasingHold}
+                            onClick={() => handleReleaseHold(createdOrderId)}
+                            className="font-semibold text-sx-muted hover:text-sx-ink underline cursor-pointer"
+                          >
+                            {releasingHold ? "Releasing..." : "Release Hold"}
+                          </button>
+                        )}
+                        <Link
+                          href={`/orders/${createdOrderId}`}
+                          className="font-bold underline shrink-0"
+                        >
+                          Open Order Room &rarr;
+                        </Link>
+                      </div>
                     </div>
                   )}
 
@@ -1234,8 +1348,8 @@ export function DirectCheckoutForm({
                 </div>
               )}
 
-              {/* Share & Help Footer Bar */}
-              <div className="px-5 py-3.5 bg-sx-subtle border-t border-sx-border flex flex-wrap items-center justify-between gap-2 text-xs">
+              {/* Help Footer Bar */}
+              <div className="px-5 py-3 bg-sx-subtle border-t border-sx-border flex flex-wrap items-center justify-between gap-2 text-xs">
                 <a
                   href={whatsappSupportHref}
                   target="_blank"
@@ -1245,30 +1359,9 @@ export function DirectCheckoutForm({
                   <WhatsAppIcon className="w-3.5 h-3.5 inline" />
                   <span>Checkout Help</span>
                 </a>
-
-                <div className="flex items-center gap-3">
-                  <a
-                    href={whatsappShareHref}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-sx-muted hover:text-sx-ink font-medium"
-                  >
-                    <Share2 className="w-3.5 h-3.5" />
-                    <span>WhatsApp</span>
-                  </a>
-                  <button
-                    type="button"
-                    onClick={() => copyValue(shareUrl, "link")}
-                    className="inline-flex items-center gap-1 text-sx-muted hover:text-sx-ink font-medium cursor-pointer"
-                  >
-                    {copiedField === "link" ? (
-                      <Check className="w-3.5 h-3.5 text-sx-green-text" />
-                    ) : (
-                      <Copy className="w-3.5 h-3.5" />
-                    )}
-                    <span>{copiedField === "link" ? "Copied" : "Copy Link"}</span>
-                  </button>
-                </div>
+                <span className="text-[11px] text-sx-muted font-medium">
+                  Till 1572931 &middot; Instant Escrow Lock
+                </span>
               </div>
             </div>
           ) : (
@@ -1436,17 +1529,35 @@ export function DirectCheckoutForm({
                   <span className="px-2 py-0.5 rounded bg-sx-green-tint text-sx-green-text text-[10px] font-mono font-bold">
                     {listing.overall_team_strength} OVR
                   </span>
-                  {fairValueLabel && (
-                    <span className="px-2 py-0.5 rounded bg-sx-stone border border-sx-border text-[10px] font-semibold text-sx-ink">
-                      {fairValueLabel}
-                    </span>
-                  )}
                 </div>
                 <h2 className="text-sm sm:text-base font-bold text-sx-ink line-clamp-2 font-display leading-snug">
                   {displayTitle}
                 </h2>
               </div>
             </div>
+
+            {valueIndex && (
+              <div className="px-3 py-2 rounded-lg bg-sx-stone border border-sx-border flex items-center justify-between gap-2 text-xs">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-sx-ink">
+                  <Award className="w-3.5 h-3.5 text-sx-green-text shrink-0" />
+                  <span className="font-mono font-bold">Value Index {valueIndex.score}/100</span>
+                  <span className="text-sx-muted">&middot; {valueIndex.grade}</span>
+                </span>
+                {fairValueLabel && (
+                  <span
+                    className={`text-[11px] font-semibold shrink-0 ${
+                      fairValueLabel.includes("Below Market")
+                        ? "text-sx-green-text"
+                        : fairValueLabel.includes("Above Market")
+                        ? "text-sx-amber-text"
+                        : "text-sx-muted"
+                    }`}
+                  >
+                    {fairValueLabel}
+                  </span>
+                )}
+              </div>
+            )}
 
             {/* Key Verification Specs */}
             <div className="flex flex-wrap gap-1.5 text-[11px]">
