@@ -342,11 +342,8 @@ export async function PATCH(req: NextRequest) {
         return NextResponse.json({ error: updateFailure.error }, { status: updateFailure.status });
       }
 
-      // Record the decision in the platform audit log. `seller_verifications`
-      // is NOT usable here: it requires id_document_front_url and
-      // selfie_with_id_url, and no seller-facing document upload flow exists
-      // yet, so an INSERT would violate NOT NULL. audit_logs is the audit
-      // mechanism this codebase already relies on.
+      // Record the decision in `audit_logs` (sole audit mechanism used for
+      // admin seller-verification approvals/revocations across the codebase).
       try {
         await primaryClient.from("audit_logs").insert({
           actor_id: user.id,

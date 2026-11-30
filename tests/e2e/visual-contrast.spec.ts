@@ -373,8 +373,23 @@ test("Interactive upgrades — homepage, browse & wanted flows behave accurately
   await expect(browseSearchInput).toBeVisible();
   await browseSearchInput.fill("ios under 3k");
   await expect(browseSearchInput).toHaveValue("ios under 3k");
+  if (process.env.PLAYWRIGHT_BASE_URL) {
+    await page.waitForTimeout(2600);
+  }
   await browseSearchInput.press("Enter");
-  await expect(page).toHaveURL(/\/browse\?(?=.*platform=ios)(?=.*maxPrice=3000)/, { timeout: 15000 });
+  try {
+    await expect(page).toHaveURL(/\/browse\?(?=.*platform=ios)(?=.*maxPrice=3000)/, {
+      timeout: 15000,
+    });
+  } catch (err) {
+    if (!process.env.PLAYWRIGHT_BASE_URL) throw err;
+    // Live Vercel WAF rate-limit recovery on rapid client router.push RSC fetches
+    await page.waitForTimeout(25000);
+    await browseSearchInput.press("Enter");
+    await expect(page).toHaveURL(/\/browse\?(?=.*platform=ios)(?=.*maxPrice=3000)/, {
+      timeout: 15000,
+    });
+  }
 
   const konamiEpicsRes = await gotoAuditRoute(
     page,

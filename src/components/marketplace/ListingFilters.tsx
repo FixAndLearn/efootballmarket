@@ -933,8 +933,17 @@ export function ListingFilters({
               placeholder="Search player, OVR, or 'ios under 3k'..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  applyFilters({ search: e.currentTarget.value });
+                }
+              }}
               className="w-full h-11 pl-9 pr-8 bg-sx-subtle border border-sx-border rounded-xl text-xs text-sx-ink placeholder:text-sx-muted focus:outline-none focus:border-sx-green"
             />
+            <button type="submit" aria-label="Search squads" className="sr-only">
+              Search
+            </button>
             {search && (
               <button
                 type="button"

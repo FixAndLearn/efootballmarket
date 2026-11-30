@@ -12,26 +12,20 @@ import { isSuperAdminEmail, isUserAdmin } from "@/lib/security/adminAuth";
 import { createClient } from "@/lib/supabase/client";
 import { formatCurrency } from "@/lib/utils";
 import { normalizePhoneNumber } from "@/lib/utils/phone";
-import { Tournament, TournamentMatch, TournamentParticipant } from "@/types/database";
+import { Tournament, TournamentMatch } from "@/types/database";
 import {
   Trophy,
-  Zap,
   Users,
   ShieldCheck,
-  Calendar,
   CheckCircle2,
   X,
   Smartphone,
-  ExternalLink,
   MessageCircle,
   Clock,
   Swords,
   Award,
-  Sparkles,
-  PlusCircle,
   Shuffle,
   Trash2,
-  Medal,
   Check,
   Crown,
   Play,
@@ -43,7 +37,6 @@ import {
   Share2,
   Copy,
   Wallet,
-  ArrowRight,
 } from "lucide-react";
 import { calculateTournamentFee } from "@/lib/utils/tournamentFee";
 import { QuietAlertOptIn } from "@/components/common/QuietAlertOptIn";
