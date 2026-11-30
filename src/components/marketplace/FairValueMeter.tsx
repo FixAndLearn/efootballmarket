@@ -124,8 +124,8 @@ export function FairValueMeter({
         </div>
       </div>
 
-      {/* Interactive 1-Click Price Suggestions for Sellers */}
-      {mode === "seller" && onSelectPrice && (
+      {/* Epic-efficiency context for both buyers & sellers, plus quick pricing buttons for sellers */}
+      {mode === "seller" && onSelectPrice ? (
         <div className="flex flex-wrap items-center gap-2 pt-1">
           <button
             type="button"
@@ -151,7 +151,17 @@ export function FairValueMeter({
             </span>
           )}
         </div>
-      )}
+      ) : analysis.kesPerEpic !== null ? (
+        <div className="flex items-center justify-between gap-2 pt-1 border-t border-sx-border text-[11px] font-mono text-sx-muted">
+          <span>Value efficiency</span>
+          <span className="font-semibold text-sx-ink">
+            ~KES {analysis.kesPerEpic.toLocaleString("en-KE")}/Epic
+            {analysis.marketMedianKesPerEpic
+              ? ` (market ~KES ${analysis.marketMedianKesPerEpic.toLocaleString("en-KE")}/Epic)`
+              : ""}
+          </span>
+        </div>
+      ) : null}
     </div>
   );
 }

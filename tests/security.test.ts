@@ -988,6 +988,16 @@ test("Page 2 browse filter validation, tokenizer, API parity, and HTML guards ho
 
   const dropAlertsSrc = readRepoFile("src/app/api/drop-alerts/route.ts");
   assert.equal(dropAlertsSrc.includes("guest_drop_alerts"), true);
+
+  // 12. Page 3 (/listings/[id]) upgrades: FairValueMeter, ShareStatusCardButton, single Report control,
+  //     Original Photos gallery badge, non-zero Card Breakdown tiers, and deduplicated Related Squads
+  const page3Src = readRepoFile("src/app/(marketplace)/listings/[id]/page.tsx");
+  assert.equal(page3Src.includes("<FairValueMeter"), true);
+  assert.equal(page3Src.includes("<ShareStatusCardButton"), true);
+  assert.equal(page3Src.includes("showReport={false}"), true);
+  assert.equal(page3Src.includes("nonZeroTiers"), true);
+  assert.equal(page3Src.includes("groupDuplicateReposts"), true);
+  assert.equal(page3Src.includes("Compare Side-by-Side"), true);
 });
 
 

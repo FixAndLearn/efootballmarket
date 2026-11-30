@@ -87,7 +87,7 @@ export function ShareStatusCardButton({
       onClick={handleShareOrDownload}
       disabled={busy}
       title="Download 9:16 StockX-style Status Card for WhatsApp & TikTok"
-      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-sx-canvas hover:bg-sx-stone border border-sx-border text-sx-ink text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60"
+      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-sx-stone hover:bg-sx-subtle border border-sx-border text-sx-ink text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60"
     >
       {busy ? (
         <Loader2 className="w-3.5 h-3.5 animate-spin text-sx-green-text" />

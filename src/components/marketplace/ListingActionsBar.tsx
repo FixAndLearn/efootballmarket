@@ -6,6 +6,7 @@ import { Share2, Flag, Check, X, AlertTriangle, MessageCircle } from "lucide-rea
 interface ListingActionsBarProps {
   listingId: string;
   listingTitle: string;
+  showReport?: boolean;
 }
 
 const REPORT_REASONS = [
@@ -18,6 +19,7 @@ const REPORT_REASONS = [
 export function ListingActionsBar({
   listingId,
   listingTitle,
+  showReport = true,
 }: ListingActionsBarProps) {
   const [copied, setCopied] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
@@ -104,17 +106,19 @@ export function ListingActionsBar({
           )}
         </button>
 
-        <button
-          type="button"
-          onClick={() => {
-            setReportSent(false);
-            setReportOpen(true);
-          }}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-sx-stone hover:bg-sx-subtle border border-sx-border text-xs font-semibold text-sx-muted hover:text-sx-red-text transition-colors cursor-pointer"
-        >
-          <Flag className="w-3.5 h-3.5" />
-          <span>Report</span>
-        </button>
+        {showReport && (
+          <button
+            type="button"
+            onClick={() => {
+              setReportSent(false);
+              setReportOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-sx-stone hover:bg-sx-subtle border border-sx-border text-xs font-semibold text-sx-muted hover:text-sx-red-text transition-colors cursor-pointer"
+          >
+            <Flag className="w-3.5 h-3.5" />
+            <span>Report</span>
+          </button>
+        )}
       </div>
 
       {reportOpen && (

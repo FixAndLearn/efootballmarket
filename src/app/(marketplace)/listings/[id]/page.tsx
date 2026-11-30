@@ -31,6 +31,9 @@ import {
 import { ListingActionsBar } from "@/components/marketplace/ListingActionsBar";
 import { ListingStickyBottomBar } from "@/components/marketplace/ListingStickyBottomBar";
 import { SaveSearchAlertButton } from "@/components/marketplace/SaveSearchAlertButton";
+import { FairValueMeter } from "@/components/marketplace/FairValueMeter";
+import { ShareStatusCardButton } from "@/components/marketplace/ShareStatusCardButton";
+import { groupDuplicateReposts } from "@/lib/marketplace/listingFilters";
 import { KonamiTransferChecklistTrigger } from "@/components/escrow/KonamiTransferChecklistModal";
 import { AdBanner } from "@/components/common/AdBanner";
 import { Button } from "@/components/ui/Button";
@@ -168,9 +171,23 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
   try {
     const relatedResult = await listingService.getListings({
       platform: listing.platform,
-      limit: 6,
+      limit: 16,
     });
-    relatedListings = (relatedResult.listings || []).filter((l) => l.id !== listing.id).slice(0, 3);
+    const deduped = groupDuplicateReposts(relatedResult.listings || []).primary;
+    const targetPrice = Number(listing.price || 0);
+    const targetOvr = Number(listing.overall_team_strength || 3100);
+    relatedListings = deduped
+      .filter((l) => l.id !== listing.id)
+      .sort((a, b) => {
+        const scoreA =
+          Math.abs(Number(a.price || 0) - targetPrice) / Math.max(200, targetPrice) +
+          Math.abs(Number(a.overall_team_strength || 3100) - targetOvr) / 150;
+        const scoreB =
+          Math.abs(Number(b.price || 0) - targetPrice) / Math.max(200, targetPrice) +
+          Math.abs(Number(b.overall_team_strength || 3100) - targetOvr) / 150;
+        return scoreA - scoreB;
+      })
+      .slice(0, 3);
   } catch (err) {
     console.error("Error fetching related listings:", err);
   }
@@ -178,6 +195,25 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
   const isOwner = Boolean(user && listing.seller_id === user.id);
   const konamiStatus = getKonamiIdStatusInfo(listing.konami_id_status);
   const displayTitle = formatSmartListingTitle(listing);
+  const previousPrice = Number(listing.previous_price || 0);
+  const priceDropPercent =
+    listing.status === "published" &&
+    previousPrice > Number(listing.price || 0) &&
+    Number(listing.price || 0) > 0
+      ? Math.round(((previousPrice - Number(listing.price)) / previousPrice) * 100)
+      : 0;
+  const totalEpicsAndBt =
+    (listing.epic_players_count || 0) + (listing.big_time_players_count || 0);
+  const kesPerEpic =
+    totalEpicsAndBt >= 2 && Number(listing.price || 0) > 0
+      ? Math.round(Number(listing.price) / totalEpicsAndBt)
+      : null;
+  const sanitizedSellerNotes = (listing.description || "")
+    .replace(
+      /\bVerified\s+(android|ios|ps4|ps5|playstation(?:\s*[45])?|pc(?:\s*\/\s*steam)?|xbox(?:\s*series\s*x)?)\s+eFootball\s+account\b/gi,
+      "Seller-listed $1 eFootball account"
+    )
+    .trim();
   const sellerReviews = listing.seller_id
     ? await getVerifiedSellerReviews(listing.seller_id, 6)
     : [];
@@ -304,7 +340,16 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
 
         <div className="flex items-center gap-2 flex-wrap">
           <CompareButton listing={listing} variant="pill" />
-          <ListingActionsBar listingId={listing.id} listingTitle={displayTitle} />
+          <ListingActionsBar
+            listingId={listing.id}
+            listingTitle={displayTitle}
+            showReport={false}
+          />
+          <ShareStatusCardButton
+            listingId={listing.id}
+            squadLabel={displayTitle}
+            variant="compact"
+          />
           <FavoriteButton
             listingId={listing.id}
             initialCount={listing.favorites_count || 0}
@@ -336,6 +381,7 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
             title={displayTitle}
             platform={listing.platform}
             overallTeamStrength={listing.overall_team_strength}
+            screenshotVerified={Boolean(listing.screenshot_verified)}
           />
 
           {/* Main Squad Telemetry Sheet */}
@@ -345,6 +391,17 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
                 <span className="px-2 py-0.5 rounded bg-sx-stone border border-sx-border text-sx-ink-soft uppercase">
                   {getPlatformLabel(listing.platform)}
                 </span>
+                {listing.screenshot_verified && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-sx-green-tint border border-sx-green-border text-sx-green-text font-semibold">
+                    <ShieldCheck className="w-3 h-3" />
+                    <span>Original Photos</span>
+                  </span>
+                )}
+                {priceDropPercent >= 5 && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-sx-red-tint border border-sx-red-border text-sx-red-text font-bold">
+                    -{priceDropPercent}% Drop
+                  </span>
+                )}
                 <span>ID: #{listing.id.slice(0, 8).toUpperCase()}</span>
                 <span>&middot;</span>
                 <span>Region: {listing.region || "Global"}</span>
@@ -485,61 +542,71 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
               </DetailTabLink>
             </div>
 
-            {/* Card Tier Counts */}
-            {((listing.epic_players_count || 0) +
-              (listing.big_time_players_count || 0) +
+            {/* Card Tier Counts (only non-zero card tiers + KES/Epic efficiency) */}
+            {(totalEpicsAndBt +
               (listing.highlight_players_count || 0) +
               (listing.featured_players_count || 0) +
               (listing.legend_players_count || 0) > 0 ||
-              (listing.key_players_list && listing.key_players_list.length > 0)) && (
-              <div className="p-5 rounded-xl bg-sx-stone border border-sx-border space-y-4">
-                <h2 className="text-xs font-mono uppercase font-bold text-sx-muted tracking-wider">
-                  Card Breakdown
-                </h2>
-                <p className="text-[11px] leading-relaxed text-sx-muted">
-                  Squad stats, card counts, and player names are provided by the seller and are not pre-audited by eFootballMarket. Confirm them in-game before releasing eligible checkout funds.
-                </p>
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-center">
-                  {[
-                    { label: "Epics", value: listing.epic_players_count || 0, accent: "text-sx-amber-text" },
-                    { label: "Big Time", value: listing.big_time_players_count || 0, accent: "text-sx-amber-text" },
-                    { label: "Highlights", value: listing.highlight_players_count || 0, accent: "text-sx-green-text" },
-                    { label: "Featured", value: listing.featured_players_count || 0, accent: "text-sx-ink" },
-                    { label: "Legends", value: listing.legend_players_count || 0, accent: "text-sx-ink" },
-                  ].map((tier) => (
-                    <div
-                      key={tier.label}
-                      className="p-3 rounded-lg bg-sx-canvas border border-sx-border"
-                    >
-                      <span className="block text-[10px] font-mono uppercase text-sx-muted">
-                        {tier.label}
-                      </span>
-                      <span className={`text-xl font-bold font-mono mt-0.5 block ${tier.accent}`}>
-                        {tier.value}
-                      </span>
-                    </div>
-                  ))}
-                </div>
+              (listing.key_players_list && listing.key_players_list.length > 0)) && (() => {
+                const nonZeroTiers = [
+                  { label: "Epics", value: listing.epic_players_count || 0, accent: "text-sx-amber-text" },
+                  { label: "Big Time", value: listing.big_time_players_count || 0, accent: "text-sx-amber-text" },
+                  { label: "Highlights", value: listing.highlight_players_count || 0, accent: "text-sx-green-text" },
+                  { label: "Featured", value: listing.featured_players_count || 0, accent: "text-sx-ink" },
+                  { label: "Legends", value: listing.legend_players_count || 0, accent: "text-sx-ink" },
+                ].filter((t) => t.value > 0);
 
-                {listing.key_players_list && listing.key_players_list.length > 0 && (
-                  <div className="pt-3 border-t border-sx-border">
-                    <span className="block text-[11px] font-mono uppercase text-sx-muted mb-2">
-                      Seller-Reported Players ({listing.key_players_list.length})
-                    </span>
-                    <div className="flex flex-wrap gap-1.5">
-                      {listing.key_players_list.map((player, idx) => (
-                        <span
-                          key={idx}
-                          className="px-2.5 py-1 rounded-md bg-sx-canvas border border-sx-border text-xs font-medium text-sx-ink-soft"
-                        >
-                          {player}
+                return (
+                  <div className="p-5 rounded-xl bg-sx-stone border border-sx-border space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h2 className="text-xs font-mono uppercase font-bold text-sx-muted tracking-wider">
+                        Card Breakdown
+                      </h2>
+                      {kesPerEpic !== null && (
+                        <span className="px-2.5 py-0.5 rounded-full bg-sx-green-tint border border-sx-green-border text-[11px] font-mono font-bold text-sx-green-text">
+                          ~KES {kesPerEpic.toLocaleString("en-KE")} / Epic
                         </span>
-                      ))}
+                      )}
                     </div>
+
+                    {nonZeroTiers.length > 0 && (
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center">
+                        {nonZeroTiers.map((tier) => (
+                          <div
+                            key={tier.label}
+                            className="p-3 rounded-lg bg-sx-canvas border border-sx-border"
+                          >
+                            <span className="block text-[10px] font-mono uppercase text-sx-muted">
+                              {tier.label}
+                            </span>
+                            <span className={`text-xl font-bold font-mono mt-0.5 block ${tier.accent}`}>
+                              {tier.value}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {listing.key_players_list && listing.key_players_list.length > 0 && (
+                      <div className={nonZeroTiers.length > 0 ? "pt-3 border-t border-sx-border" : ""}>
+                        <span className="block text-[11px] font-mono uppercase text-sx-muted mb-2">
+                          Seller-Reported Players ({listing.key_players_list.length})
+                        </span>
+                        <div className="flex flex-wrap gap-1.5">
+                          {listing.key_players_list.map((player, idx) => (
+                            <span
+                              key={idx}
+                              className="px-2.5 py-1 rounded-md bg-sx-canvas border border-sx-border text-xs font-medium text-sx-ink-soft"
+                            >
+                              {player}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
-            )}
+                );
+              })()}
 
             {/* Seller Notes */}
             <div className="space-y-2">
@@ -547,7 +614,7 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
                 Seller Notes &amp; Tactical Setup ({getPlaystyleLabel(listing.primary_playstyle)})
               </h2>
               <div className="p-4 rounded-xl bg-sx-stone border border-sx-border text-xs sm:text-sm text-sx-ink-soft leading-relaxed whitespace-pre-line">
-                {listing.description || "No additional seller notes provided."}
+                {sanitizedSellerNotes || "No additional seller notes provided."}
               </div>
             </div>
 
@@ -584,22 +651,32 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
           <div className="store-panel rounded-2xl p-6 space-y-5">
             <div className="pb-4 border-b border-sx-border space-y-2.5">
               <div>
-                <span className="text-[11px] font-mono uppercase tracking-wider text-sx-muted">
-                  Purchase Price
-                </span>
-                <div className="flex items-baseline justify-between gap-2 mt-1">
-                  <span className="text-3xl font-bold text-sx-ink font-mono">
-                    {formatCurrency(listing.price, listing.currency)}
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-mono uppercase tracking-wider text-sx-muted">
+                    Purchase Price
                   </span>
-                  <span className="px-2 py-0.5 rounded bg-sx-green-tint border border-sx-green-border text-[10px] font-mono font-bold text-sx-green-text uppercase">
+                  {priceDropPercent >= 5 && (
+                    <span className="px-2 py-0.5 rounded-full bg-sx-red-tint border border-sx-red-border text-[10px] font-bold text-sx-red-text">
+                      -{priceDropPercent}% Price Drop
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-baseline justify-between gap-2 mt-1">
+                  <div className="flex items-baseline gap-2 flex-wrap">
+                    <span className="text-3xl font-bold text-sx-ink font-mono">
+                      {formatCurrency(listing.price, listing.currency)}
+                    </span>
+                    {priceDropPercent >= 5 && previousPrice > 0 && (
+                      <span className="text-sm font-mono text-sx-muted line-through">
+                        {formatCurrency(previousPrice, listing.currency)}
+                      </span>
+                    )}
+                  </div>
+                  <span className="px-2 py-0.5 rounded bg-sx-green-tint border border-sx-green-border text-[10px] font-mono font-bold text-sx-green-text uppercase shrink-0">
                     Till 1572931
                   </span>
                 </div>
               </div>
-
-              <p className="text-[11px] leading-relaxed text-sx-muted">
-                This is the seller&apos;s asking price, not a platform valuation. Compare current listings and verify seller-provided squad details in-game before deciding.
-              </p>
 
               {/* Transparent Buyer Cost Breakdown */}
               <div className="p-3 rounded-xl bg-sx-subtle border border-sx-border space-y-1.5 text-xs">
@@ -622,6 +699,18 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
                   </span>
                 </div>
               </div>
+
+              {/* StockX-style Market Comps & Fair Value Verdict */}
+              <FairValueMeter
+                mode={isOwner ? "seller" : "buyer"}
+                ovr={listing.overall_team_strength}
+                epics={totalEpicsAndBt}
+                coins={listing.coin_balance || 0}
+                platform={listing.platform}
+                konamiStatus={listing.konami_id_status}
+                askingPrice={Number(listing.price || 0)}
+                previousPrice={listing.previous_price || null}
+              />
             </div>
 
             {/* Konami Link Status */}
@@ -670,7 +759,14 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
                 )}
 
                 {listing.status === "published" && (
-                  <SellerListingOffersPanel listingId={listing.id} />
+                  <>
+                    <ShareStatusCardButton
+                      listingId={listing.id}
+                      squadLabel={displayTitle}
+                      variant="primary"
+                    />
+                    <SellerListingOffersPanel listingId={listing.id} />
+                  </>
                 )}
               </div>
             ) : listing.status !== "published" ? (
@@ -863,17 +959,26 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
       {/* Related Squads */}
       {relatedListings.length > 0 && (
         <section className="pt-6 border-t border-sx-border space-y-5">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-xl font-bold text-sx-ink font-display">
               More {getPlatformLabel(listing.platform)} Squads
             </h2>
-            <Link
-              href={`/browse?platform=${listing.platform}`}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-sx-green-text hover:text-sx-green-text"
-            >
-              <span>View all</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </Link>
+            <div className="flex items-center gap-3">
+              <Link
+                href={`/compare?ids=${encodeURIComponent(`${listing.id},${relatedListings[0].id}`)}`}
+                className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-sx-stone hover:bg-sx-subtle border border-sx-border text-xs font-semibold text-sx-ink transition-colors"
+              >
+                <span>Compare Side-by-Side</span>
+                <ArrowRight className="w-3 h-3 text-sx-green-text" />
+              </Link>
+              <Link
+                href={`/browse?platform=${listing.platform}`}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-sx-green-text hover:text-sx-green-text"
+              >
+                <span>View all</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </Link>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
