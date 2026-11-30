@@ -33,7 +33,20 @@ export function WhatsAppFlyerModal({ listing, isOpen, onClose }: Props) {
     listing.images?.[0]?.image_url;
 
   const smartTitle = formatSmartListingTitle(listing);
-  const viralText = `*HOT eFootball Account for Sale on EFootballMarket!* 🇰🇪\n\n*Squad*: ${smartTitle}\n⭐ *Team OVR*: ${listing.overall_team_strength}\n*Epic / Boosters*: ${listing.epic_players_count} cards\n*Current Division*: Div ${listing.current_division}\n*Price*: ${formatCurrency(listing.price, listing.currency)}\n\n*Buyer protection applies only through eFootballMarket checkout*\nPay for this published listing through the checkout page.\n\n*View Photos & Buy*: https://www.efootballmarket.co.ke/listings/${listing.id}`;
+  const playstyleLabel = listing.primary_playstyle
+    ? getPlaystyleLabel(listing.primary_playstyle)
+    : "";
+  const divisionLine =
+    typeof listing.current_division === "number" && listing.current_division > 0
+      ? `\n*Current Division*: Div ${listing.current_division}`
+      : playstyleLabel
+        ? `\n*Playstyle*: ${playstyleLabel}`
+        : "";
+  const linkLine =
+    listing.konami_id_status === "unlinked"
+      ? `\n*Konami Status*: Clean Unlinked ID`
+      : "";
+  const viralText = `*HOT eFootball Account for Sale on EFootballMarket!* 🇰🇪\n\n*Squad*: ${smartTitle}\n⭐ *Team OVR*: ${listing.overall_team_strength}\n*Epic / Boosters*: ${listing.epic_players_count} cards${divisionLine}${linkLine}\n*Price*: ${formatCurrency(listing.price, listing.currency)}\n\n*Buyer protection applies only through eFootballMarket checkout*\nPay for this published listing through the checkout page.\n\n*View Photos & Buy*: https://www.efootballmarket.co.ke/listings/${listing.id}`;
 
   const drawFlyer = () => {
     const canvas = canvasRef.current;
@@ -185,11 +198,17 @@ export function WhatsAppFlyerModal({ listing, isOpen, onClose }: Props) {
   drawFlyerRef.current = drawFlyer;
 
   useEffect(() => {
-    if (isOpen) {
-      const t = setTimeout(() => drawFlyerRef.current(), 150);
-      return () => clearTimeout(t);
-    }
-  }, [isOpen]);
+    if (!isOpen) return;
+    const t = setTimeout(() => drawFlyerRef.current(), 150);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      clearTimeout(t);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -200,7 +219,12 @@ export function WhatsAppFlyerModal({ listing, isOpen, onClose }: Props) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
       <div className="w-full max-w-2xl bg-pitch-surface border border-pitch-border rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
         {/* Header */}
         <div className="p-6 border-b border-pitch-border bg-pitch-card/60 flex items-center justify-between">

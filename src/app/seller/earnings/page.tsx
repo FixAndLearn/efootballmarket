@@ -28,12 +28,19 @@ export default async function SellerEarningsPage() {
   const primaryClient = serviceRoleConfigured ? adminSupabase : supabase;
 
   // Fetch seller profile balances & live withdrawal minimum
+  const profilePromise = serviceRoleConfigured
+    ? primaryClient
+        .from("profiles")
+        .select("available_balance, escrow_balance, completed_sales_count, phone_number")
+        .eq("id", user.id)
+        .maybeSingle()
+    : supabase.rpc("get_my_profile").then(({ data, error }) => ({
+        data: Array.isArray(data) ? data[0] ?? null : data ?? null,
+        error,
+      }));
+
   const [{ data: profile }, { data: withdrawals }, platformSettings] = await Promise.all([
-    primaryClient
-      .from("profiles")
-      .select("available_balance, escrow_balance, completed_sales_count, phone_number")
-      .eq("id", user.id)
-      .single(),
+    profilePromise,
     primaryClient
       .from("seller_withdrawals")
       .select("*")
@@ -45,6 +52,10 @@ export default async function SellerEarningsPage() {
   const availableBalance = Number(profile?.available_balance || 0);
   const escrowBalance = Number(profile?.escrow_balance || 0);
   const completedSales = profile?.completed_sales_count || 0;
+  const defaultPhoneNumber =
+    typeof profile?.phone_number === "string" && profile.phone_number !== "+254700000000"
+      ? profile.phone_number
+      : "";
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 pb-24 md:pb-12 w-full space-y-8">
@@ -78,6 +89,7 @@ export default async function SellerEarningsPage() {
         availableBalance={availableBalance}
         escrowBalance={escrowBalance}
         minWithdrawalAmount={platformSettings.minWithdrawalAmount}
+        defaultPhoneNumber={defaultPhoneNumber}
       />
 
       {/* Financial Cards */}

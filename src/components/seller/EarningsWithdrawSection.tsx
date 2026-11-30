@@ -11,12 +11,14 @@ export interface EarningsWithdrawSectionProps {
   availableBalance: number;
   escrowBalance: number;
   minWithdrawalAmount?: number;
+  defaultPhoneNumber?: string;
 }
 
 export function EarningsWithdrawSection({
   availableBalance,
   escrowBalance,
   minWithdrawalAmount = 200,
+  defaultPhoneNumber = "",
 }: EarningsWithdrawSectionProps) {
   const router = useRouter();
   const [isOpen, setIsOpen] = useState(false);
@@ -59,6 +61,7 @@ export function EarningsWithdrawSection({
         availableBalance={availableBalance}
         escrowBalance={escrowBalance}
         minWithdrawalAmount={minWithdrawalAmount}
+        defaultPhoneNumber={defaultPhoneNumber}
         isOpen={isOpen}
         onClose={() => setIsOpen(false)}
         onSuccess={() => {

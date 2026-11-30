@@ -56,7 +56,7 @@ const listingUpdateSchema = z.object({
     .nullish()
     .transform((val) => val?.trim() || null)
     .optional(),
-  image_urls: z.array(z.string()).min(1).max(5).optional(),
+  image_urls: z.array(z.string()).max(5).optional(),
 });
 
 export async function GET(
@@ -105,12 +105,9 @@ export async function PATCH(
     const adminSupabase = createAdminClient();
     const primaryClient = hasServiceRoleKey() ? adminSupabase : supabase;
 
-    // Check if user is admin
-    const { data: profile, error: profileError } = await primaryClient
-      .from("profiles")
-      .select("role, is_suspended")
-      .eq("id", user.id)
-      .maybeSingle();
+    // Check role & suspension via SECURITY DEFINER `get_my_profile()`
+    const { data: profileRows, error: profileError } = await supabase.rpc("get_my_profile");
+    const profile = Array.isArray(profileRows) ? profileRows[0] ?? null : profileRows ?? null;
     if (profileError || !profile) {
       return NextResponse.json({ error: "Could not verify account status." }, { status: 503 });
     }
@@ -134,6 +131,28 @@ export async function PATCH(
     previousPrice = beforeRow?.price !== undefined && beforeRow?.price !== null
       ? Number(beforeRow.price)
       : null;
+
+    const effectiveStatus = listingData.status ?? previousStatus ?? "draft";
+    if (effectiveStatus !== "draft") {
+      if (Array.isArray(image_urls) && image_urls.length === 0) {
+        return NextResponse.json(
+          { error: "Please keep at least one squad screenshot before submitting or publishing." },
+          { status: 400 }
+        );
+      }
+      if (image_urls === undefined && listingData.status !== undefined && previousStatus === "draft") {
+        const { count: existingImgCount } = await primaryClient
+          .from("listing_images")
+          .select("id", { count: "exact", head: true })
+          .eq("listing_id", listingId);
+        if (!existingImgCount || existingImgCount === 0) {
+          return NextResponse.json(
+            { error: "Please upload at least one squad screenshot before submitting for review." },
+            { status: 400 }
+          );
+        }
+      }
+    }
 
     const updated = await service.updateListing(
       listingId,
@@ -209,11 +228,8 @@ export async function DELETE(
     const adminSupabase = createAdminClient();
     const primaryClient = hasServiceRoleKey() ? adminSupabase : supabase;
 
-    const { data: profile, error: profileError } = await primaryClient
-      .from("profiles")
-      .select("role, is_suspended")
-      .eq("id", user.id)
-      .maybeSingle();
+    const { data: profileRows, error: profileError } = await supabase.rpc("get_my_profile");
+    const profile = Array.isArray(profileRows) ? profileRows[0] ?? null : profileRows ?? null;
     if (profileError || !profile) {
       return NextResponse.json({ error: "Could not verify account status." }, { status: 503 });
     }

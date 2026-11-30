@@ -728,17 +728,19 @@ export class ListingService {
       throw new Error(`Failed to update listing: ${updateError.message}`);
     }
 
-    if (imageUrls && imageUrls.length > 0) {
+    if (Array.isArray(imageUrls)) {
       await this.supabase.from("listing_images").delete().eq("listing_id", id);
 
-      const imageRecords = imageUrls.map((url, index) => ({
-        listing_id: id,
-        image_url: url,
-        display_order: index,
-        is_primary: index === 0,
-      }));
+      if (imageUrls.length > 0) {
+        const imageRecords = imageUrls.map((url, index) => ({
+          listing_id: id,
+          image_url: url,
+          display_order: index,
+          is_primary: index === 0,
+        }));
 
-      await this.supabase.from("listing_images").insert(imageRecords);
+        await this.supabase.from("listing_images").insert(imageRecords);
+      }
     }
 
     return updated as Listing;

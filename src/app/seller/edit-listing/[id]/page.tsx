@@ -22,7 +22,7 @@ import { useEffect, useRef, useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { Listing } from "@/types/database";
 import { watermarkSquadImage } from "@/lib/utils/watermark";
-import { calculateEscrowCommission } from "@/lib/utils/commission";
+import { calculateEscrowCommission, formatCommissionSchedule, getCommissionCap } from "@/lib/utils/commission";
 import {
   POPULAR_META_MANAGERS,
   POPULAR_META_PLAYERS,
@@ -50,8 +50,10 @@ export default function EditListingPage() {
   const [initialLoading, setInitialLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [error, setError] = useState("");
   const [successMessage, setSuccessMessage] = useState("");
+  const [platformFeePercent, setPlatformFeePercent] = useState(5);
 
   // Streamlined Essential Listing Fields
   const [title, setTitle] = useState("");
@@ -61,6 +63,7 @@ export default function EditListingPage() {
   const [epicCount, setEpicCount] = useState("");
   const [coinBalance, setCoinBalance] = useState("");
   const [managerName, setManagerName] = useState("");
+  const [formation, setFormation] = useState("4-2-1-3");
   const [keyPlayersInput, setKeyPlayersInput] = useState("");
   const [konamiStatus, setKonamiStatus] = useState<"unlinked" | "linked_changeable" | "linked_immutable">("unlinked");
   const [allowsSwap, setAllowsSwap] = useState(false);
@@ -75,9 +78,29 @@ export default function EditListingPage() {
   const [uploadError, setUploadError] = useState("");
   const [isDragOver, setIsDragOver] = useState(false);
 
-  // Load existing listing
   useEffect(() => {
-    if (!id) return;
+    let active = true;
+    fetch("/api/settings/public")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && data && typeof data.platformFeePercent === "number") {
+          setPlatformFeePercent(data.platformFeePercent);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Auth gate + load existing listing once session settles
+  useEffect(() => {
+    if (!id || authLoading) return;
+
+    if (!user) {
+      router.replace(`/login?redirect=/seller/edit-listing/${encodeURIComponent(id)}`);
+      return;
+    }
 
     async function loadListing() {
       try {
@@ -92,7 +115,6 @@ export default function EditListingPage() {
 
         const l: Listing = data.listing;
 
-        // Check ownership if user is already loaded
         if (user && l.seller_id !== user.id) {
           setError("You do not have permission to edit this listing.");
           setInitialLoading(false);
@@ -107,6 +129,7 @@ export default function EditListingPage() {
         setEpicCount(String(l.epic_players_count ?? 0));
         setCoinBalance(String(l.coin_balance ?? 0));
         setManagerName(l.manager_name || "");
+        setFormation(l.formation || "4-2-1-3");
         setKeyPlayersInput(Array.isArray(l.key_players_list) ? l.key_players_list.join(", ") : "");
         setKonamiStatus((l.konami_id_status as any) || "unlinked");
         setAllowsSwap(Boolean(l.allows_swap));
@@ -130,8 +153,8 @@ export default function EditListingPage() {
       }
     }
 
-    loadListing();
-  }, [id, user]);
+    void loadListing();
+  }, [id, user, authLoading, router]);
 
   // Upload handler for up to 5 HD screenshots
   const handleFilesUpload = async (fileList: FileList | File[]) => {
@@ -288,8 +311,8 @@ export default function EditListingPage() {
         throw new Error("Overall Team Strength (OVR) is required and must be at least 2000 (e.g. 3120).");
       }
 
-      if (images.length === 0) {
-        throw new Error("Please retain at least one real squad screenshot (up to 5 images allowed) in HD quality.");
+      if (status !== "draft" && images.length === 0) {
+        throw new Error("Please upload at least one squad screenshot before submitting for review or keeping live, or switch Status to Draft.");
       }
 
       const coins = coinBalance ? Number(coinBalance) : 0;
@@ -310,6 +333,7 @@ export default function EditListingPage() {
         epic_players_count: epics,
         coin_balance: coins,
         manager_name: coach || null,
+        formation: formation.trim() || null,
         key_players_list: keyPlayersArray,
         konami_id_status: konamiStatus,
         linked_email_status:
@@ -336,8 +360,8 @@ export default function EditListingPage() {
 
       setSuccessMessage("Listing updated successfully! Redirecting...");
       setTimeout(() => {
-        router.push(`/listings/${id}`);
-      }, 1000);
+        router.push(status === "draft" ? "/dashboard/seller" : `/listings/${id}`);
+      }, 900);
     } catch (err: any) {
       setError(err.message || "Failed to update listing.");
     } finally {
@@ -353,10 +377,6 @@ export default function EditListingPage() {
 
     if (originalStatus === "in_escrow") {
       setError("Cannot delete an account currently locked in an active escrow transaction.");
-      return;
-    }
-
-    if (!window.confirm("Are you sure you want to delete/archive this listing? This cannot be undone.")) {
       return;
     }
 
@@ -378,6 +398,7 @@ export default function EditListingPage() {
     } catch (err: any) {
       setError(err.message || "Failed to delete listing.");
       setDeleting(false);
+      setConfirmingDelete(false);
     }
   };
 
@@ -479,16 +500,37 @@ export default function EditListingPage() {
               Preview
             </Button>
           </Link>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="text-sx-red-text hover:text-sx-red-text hover:bg-sx-red-tint"
-            onClick={handleDelete}
-            disabled={deleting}
-          >
-            <Trash2 className="w-3.5 h-3.5 mr-1" />
-            {deleting ? "Deleting..." : "Delete"}
-          </Button>
+          {confirmingDelete ? (
+            <div className="flex items-center gap-1.5 rounded-full border border-sx-red-border bg-sx-red-tint px-2 py-1">
+              <Button
+                variant="danger"
+                size="sm"
+                onClick={handleDelete}
+                disabled={deleting}
+              >
+                {deleting ? "Deleting..." : "Confirm Delete"}
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setConfirmingDelete(false)}
+                disabled={deleting}
+              >
+                Cancel
+              </Button>
+            </div>
+          ) : (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="text-sx-red-text hover:text-sx-red-text hover:bg-sx-red-tint"
+              onClick={() => setConfirmingDelete(true)}
+              disabled={deleting}
+            >
+              <Trash2 className="w-3.5 h-3.5 mr-1" />
+              Delete
+            </Button>
+          )}
         </div>
       </div>
 
@@ -518,21 +560,23 @@ export default function EditListingPage() {
 
       <form onSubmit={handleUpdate} className="space-y-6">
         {/* Streamlined Card: Squad Details */}
-        <div className="bg-pitch-surface border border-pitch-border rounded-2xl p-6 shadow-xl space-y-5">
-          <div className="flex items-center justify-between border-b border-pitch-border/60 pb-3">
+        <div className="bg-sx-subtle border border-sx-border rounded-2xl p-6 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-sx-border pb-3">
             <h2 className="text-base font-bold text-sx-ink font-display flex items-center gap-2">
               <Zap className="w-4 h-4 text-sx-green-text" />
               <span>Squad Information</span>
             </h2>
             <div className="flex items-center gap-2">
-              <label className="text-[11px] text-sx-muted">Status:</label>
+              <label className="text-[11px] font-semibold text-sx-muted">Status:</label>
               <select
                 value={status}
                 onChange={(e) => setStatus(e.target.value)}
-                className="bg-pitch-card border border-pitch-border rounded-lg px-2.5 py-1 text-xs text-sx-ink-soft focus:outline-none focus:border-brand-500"
+                className="bg-sx-canvas border border-sx-border-strong rounded-lg px-2.5 py-1 text-xs text-sx-ink focus:outline-none focus:border-sx-green"
               >
-                <option value="published">Published</option>
-                <option value="pending_review">Submit for admin review (hidden)</option>
+                {originalStatus === "published" && (
+                  <option value="published">Published (Live)</option>
+                )}
+                <option value="pending_review">Submit for admin review</option>
                 <option value="draft">Draft (Hidden)</option>
                 <option value="archived">Archived</option>
               </select>
@@ -588,19 +632,21 @@ export default function EditListingPage() {
               {Number(price) > 0 && (
                 <div className="mt-2 p-2.5 rounded-xl bg-sx-green-tint border border-sx-green-border text-[11px] space-y-1">
                   <div className="flex justify-between text-sx-ink-soft">
-                    <span>Escrow Commission (5% based on value):</span>
+                    <span>Escrow Commission ({formatCommissionSchedule(platformFeePercent)}):</span>
                     <span className="font-semibold text-sx-amber-text">
-                      KES {calculateEscrowCommission(Number(price)).toLocaleString()}
+                      KES {calculateEscrowCommission(Number(price), platformFeePercent).toLocaleString()}
                     </span>
                   </div>
                   <div className="flex justify-between font-bold text-sx-ink border-t border-sx-green-border pt-1">
                     <span>Your Net M-Pesa Payout:</span>
                     <span className="text-sx-green-text font-mono">
-                      KES {(Number(price) - calculateEscrowCommission(Number(price))).toLocaleString()}
+                      KES {(Number(price) - calculateEscrowCommission(Number(price), platformFeePercent)).toLocaleString()}
                     </span>
                   </div>
                   <p className="text-[10px] text-sx-muted mt-0.5">
-                    Tiered fee: KES 50 (min) to KES 500 (max) platform custody &amp; inspection protection.
+                    {platformFeePercent > 0
+                      ? `Tiered fee: KES 50 (min) to KES ${getCommissionCap(platformFeePercent).toLocaleString()} (max) platform custody & inspection protection.`
+                      : "Promotional 0% commission active — you keep 100% of the sale price."}
                   </p>
                 </div>
               )}
@@ -732,8 +778,8 @@ export default function EditListingPage() {
             </div>
           </div>
 
-          {/* Epics, Key Players, Konami Link Status & Swap Preferences */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+          {/* Epics, Formation, Key Players, Konami Link Status & Swap Preferences */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-1">
             <Input
               label="Epic / Big Time Cards"
               type="number"
@@ -743,12 +789,30 @@ export default function EditListingPage() {
             />
             <div>
               <label className="block text-xs font-medium text-sx-ink-soft mb-1.5">
+                Squad Formation
+              </label>
+              <select
+                value={formation}
+                onChange={(e) => setFormation(e.target.value)}
+                className="w-full bg-sx-canvas border border-sx-border-strong rounded-lg px-3 py-2 text-xs text-sx-ink focus:outline-none focus:border-sx-green"
+              >
+                {["4-2-1-3", "4-1-2-3", "4-2-2-2", "4-3-3", "4-4-2", "3-2-4-1", "5-2-1-2", "Custom XI"].map(
+                  (fmt) => (
+                    <option key={fmt} value={fmt}>
+                      {fmt}
+                    </option>
+                  )
+                )}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-sx-ink-soft mb-1.5">
                 Konami ID Link Status
               </label>
               <select
                 value={konamiStatus}
                 onChange={(e) => setKonamiStatus(e.target.value as any)}
-                className="w-full bg-pitch-card border border-pitch-border rounded-lg px-3 py-2 text-xs text-sx-ink-soft focus:outline-none focus:border-brand-500"
+                className="w-full bg-sx-canvas border border-sx-border-strong rounded-lg px-3 py-2 text-xs text-sx-ink focus:outline-none focus:border-sx-green"
               >
                 <option value="unlinked">Unlinked · Clean Konami ID (Recommended)</option>
                 <option value="linked_changeable">Linked · Changeable Email</option>
@@ -802,7 +866,7 @@ export default function EditListingPage() {
             )}
           </div>
 
-          <div className="p-3.5 rounded-xl bg-pitch-card border border-pitch-border space-y-2.5">
+          <div className="p-3.5 rounded-xl bg-sx-canvas border border-sx-border space-y-2.5">
             <label className="flex items-start gap-2.5 cursor-pointer text-xs text-sx-ink">
               <input
                 type="checkbox"
@@ -845,8 +909,8 @@ export default function EditListingPage() {
         </div>
 
         {/* Section 2: Real Squad Screenshots (HD Quality, Up to 5 Images) */}
-        <div className="bg-pitch-surface border border-pitch-border rounded-2xl p-6 shadow-xl space-y-4">
-          <div className="flex items-center justify-between border-b border-pitch-border/60 pb-3">
+        <div className="bg-sx-subtle border border-sx-border rounded-2xl p-6 space-y-4">
+          <div className="flex items-center justify-between border-b border-sx-border pb-3">
             <div>
               <h2 className="text-base font-bold text-sx-ink font-display flex items-center gap-2">
                 <Camera className="w-4 h-4 text-sx-green-text" />

@@ -30,7 +30,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { formatCurrency, getPlatformLabel } from "@/lib/utils";
-import { calculateEscrowCommission } from "@/lib/utils/commission";
+import { calculateEscrowCommission, formatCommissionSchedule } from "@/lib/utils/commission";
 import { getSellerTier } from "@/lib/utils/sellerTier";
 import { Listing, ListingOffer, Order } from "@/types/database";
 
@@ -45,12 +45,17 @@ export interface SellerDashboardViewProps {
     seller_tier?: string;
     confirmed_recall_count?: number;
     recall_claims_count?: number;
+    phone_number?: string;
   };
   listings: Listing[];
   pendingOrders: Order[];
   incomingOffers?: ListingOffer[];
   userId?: string;
+  platformFeePercent?: number;
+  minWithdrawalAmount?: number;
 }
+
+type InventoryFilter = "all" | "published" | "pending_review" | "draft" | "closed";
 
 export function SellerDashboardView({
   sellerProfile,
@@ -58,10 +63,31 @@ export function SellerDashboardView({
   pendingOrders,
   incomingOffers,
   userId,
+  platformFeePercent = 5,
+  minWithdrawalAmount = 200,
 }: SellerDashboardViewProps) {
   const router = useRouter();
   const [isWithdrawModalOpen, setIsWithdrawModalOpen] = useState(false);
   const [selectedFlyerListing, setSelectedFlyerListing] = useState<Listing | null>(null);
+  const [inventoryFilter, setInventoryFilter] = useState<InventoryFilter>("all");
+
+  const statusCounts = {
+    all: listings.length,
+    published: listings.filter((item) => item.status === "published").length,
+    pending_review: listings.filter((item) => item.status === "pending_review").length,
+    draft: listings.filter((item) => item.status === "draft").length,
+    closed: listings.filter((item) =>
+      ["in_escrow", "sold", "archived"].includes(item.status)
+    ).length,
+  };
+
+  const filteredListings = listings.filter((item) => {
+    if (inventoryFilter === "all") return true;
+    if (inventoryFilter === "closed") {
+      return ["in_escrow", "sold", "archived"].includes(item.status);
+    }
+    return item.status === inventoryFilter;
+  });
 
   const tier = getSellerTier(
     sellerProfile.completed_sales_count,
@@ -127,16 +153,27 @@ export function SellerDashboardView({
               {formatCurrency(sellerProfile.available_balance)}
             </span>
           </div>
-          <Button
-            variant="primary"
-            size="sm"
-            className="mt-4 w-full"
-            onClick={() => setIsWithdrawModalOpen(true)}
-            disabled={sellerProfile.available_balance < 10 && sellerProfile.escrow_balance <= 0}
-          >
-            <ArrowUpRight className="w-4 h-4" />
-            <span>Withdraw to M-Pesa</span>
-          </Button>
+          <div className="mt-4 space-y-2">
+            <Button
+              variant="primary"
+              size="sm"
+              className="w-full"
+              onClick={() => setIsWithdrawModalOpen(true)}
+              disabled={
+                sellerProfile.available_balance < minWithdrawalAmount &&
+                sellerProfile.escrow_balance <= 0
+              }
+            >
+              <ArrowUpRight className="w-4 h-4" />
+              <span>Withdraw to M-Pesa</span>
+            </Button>
+            <Link
+              href="/seller/earnings"
+              className="block text-center text-[11px] font-semibold text-sx-green-text hover:underline"
+            >
+              Payout history &amp; min KES {minWithdrawalAmount.toLocaleString()} &rarr;
+            </Link>
+          </div>
         </div>
 
         <div className="p-5 rounded-xl bg-sx-canvas border border-sx-border flex flex-col justify-between">
@@ -163,7 +200,7 @@ export function SellerDashboardView({
             </span>
           </div>
           <span className="text-[11px] text-sx-muted mt-4 block">
-            Escrow fee: 5% (min KES 50, max KES 500)
+            Escrow fee: {formatCommissionSchedule(platformFeePercent)}
           </span>
         </div>
 
@@ -253,7 +290,7 @@ export function SellerDashboardView({
               const fee =
                 Number(order.platform_fee) > 0
                   ? Number(order.platform_fee)
-                  : calculateEscrowCommission(gross);
+                  : calculateEscrowCommission(gross, platformFeePercent);
               const net =
                 Number(order.seller_net_amount) > 0
                   ? Number(order.seller_net_amount)
@@ -329,30 +366,61 @@ export function SellerDashboardView({
 
       {/* 3. Seller Inventory with Direct Pay Links, Net Payouts & WhatsApp Flyer */}
       <div className="rounded-xl bg-sx-canvas border border-sx-border overflow-hidden">
-        <div className="px-5 py-4 border-b border-sx-border flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <h2 className="text-base font-bold text-sx-ink font-display">
-              Your Squad Inventory ({listings.length})
-            </h2>
-            <p className="text-xs text-sx-muted">
-              Copy direct M-Pesa checkout links (<code className="font-mono">/pay/id</code>) to share in WhatsApp groups or DMs.
-            </p>
+        <div className="px-5 py-4 border-b border-sx-border space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-bold text-sx-ink font-display">
+                Your Squad Inventory ({listings.length})
+              </h2>
+              <p className="text-xs text-sx-muted">
+                Copy direct M-Pesa checkout links (<code className="font-mono">/pay/id</code>) to share in WhatsApp groups or DMs.
+              </p>
+            </div>
+            <Link href="/seller/create-listing" className="shrink-0">
+              <Button variant="primary" size="sm">
+                <PlusCircle className="w-4 h-4" />
+                <span>New Listing</span>
+              </Button>
+            </Link>
           </div>
-          <Link href="/seller/create-listing" className="shrink-0">
-            <Button variant="primary" size="sm">
-              <PlusCircle className="w-4 h-4" />
-              <span>New Listing</span>
-            </Button>
-          </Link>
+
+          {listings.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { id: "all", label: "All", count: statusCounts.all },
+                  { id: "published", label: "Published", count: statusCounts.published },
+                  { id: "pending_review", label: "Pending Review", count: statusCounts.pending_review },
+                  { id: "draft", label: "Drafts", count: statusCounts.draft },
+                  { id: "closed", label: "Escrow / Sold / Archived", count: statusCounts.closed },
+                ] as { id: InventoryFilter; label: string; count: number }[]
+              )
+                .filter((tab) => tab.id === "all" || tab.count > 0)
+                .map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setInventoryFilter(tab.id)}
+                    className={`px-3 py-1 rounded-full text-xs font-semibold border transition-colors cursor-pointer ${
+                      inventoryFilter === tab.id
+                        ? "bg-sx-contrast text-sx-contrast-fg border-sx-contrast"
+                        : "bg-sx-subtle border-sx-border text-sx-ink-soft hover:border-sx-border-strong"
+                    }`}
+                  >
+                    {tab.label} ({tab.count})
+                  </button>
+                ))}
+            </div>
+          )}
         </div>
 
-        {listings.length > 0 ? (
+        {filteredListings.length > 0 ? (
           <div className="divide-y divide-sx-border">
-            {listings.map((item) => {
+            {filteredListings.map((item) => {
               const primaryImage =
                 item.images?.find((img) => img.is_primary)?.image_url ||
                 item.images?.[0]?.image_url;
-              const fee = calculateEscrowCommission(item.price);
+              const fee = calculateEscrowCommission(item.price, platformFeePercent);
               const netPayout = Math.max(0, item.price - fee);
               const payLink = `https://www.efootballmarket.co.ke/pay/${item.id}`;
               const waShareUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(
@@ -363,6 +431,12 @@ export function SellerDashboardView({
                   item.currency
                 )} through eFootballMarket marketplace checkout (M-Pesa Till 1572931): ${payLink}`
               )}`;
+              const badgeVariant =
+                item.status === "published"
+                  ? "success"
+                  : item.status === "pending_review" || item.status === "in_escrow"
+                    ? "warning"
+                    : "default";
 
               return (
                 <div
@@ -391,11 +465,8 @@ export function SellerDashboardView({
 
                     <div className="space-y-1 min-w-0">
                       <div className="flex items-center gap-1.5 flex-wrap">
-                        <Badge
-                          variant={item.status === "published" ? "success" : "default"}
-                          size="sm"
-                        >
-                          {item.status.toUpperCase()}
+                        <Badge variant={badgeVariant} size="sm">
+                          {item.status.replace(/_/g, " ").toUpperCase()}
                         </Badge>
                         <span className="text-xs text-sx-muted font-medium">
                           {getPlatformLabel(item.platform)}
@@ -406,7 +477,11 @@ export function SellerDashboardView({
                       </div>
 
                       <Link
-                        href={`/listings/${item.id}`}
+                        href={
+                          item.status === "draft"
+                            ? `/seller/edit-listing/${item.id}`
+                            : `/listings/${item.id}`
+                        }
                         className="text-sm sm:text-base font-bold text-sx-ink hover:text-sx-green-text transition-colors line-clamp-1 block"
                       >
                         {item.title}
@@ -419,6 +494,16 @@ export function SellerDashboardView({
                         <span className="font-mono font-semibold text-sx-green-text">
                           Net Payout: {formatCurrency(netPayout, item.currency)}
                         </span>
+                        {item.status === "pending_review" && (
+                          <span className="text-[11px] text-sx-amber-text font-medium">
+                            Queued for admin moderation
+                          </span>
+                        )}
+                        {item.status === "draft" && (
+                          <span className="text-[11px] text-sx-muted font-medium">
+                            Hidden draft — edit &amp; submit when ready
+                          </span>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -570,6 +655,8 @@ export function SellerDashboardView({
       <WithdrawModal
         availableBalance={sellerProfile.available_balance}
         escrowBalance={sellerProfile.escrow_balance}
+        minWithdrawalAmount={minWithdrawalAmount}
+        defaultPhoneNumber={sellerProfile.phone_number || ""}
         isOpen={isWithdrawModalOpen}
         onClose={() => setIsWithdrawModalOpen(false)}
         onSuccess={() => {

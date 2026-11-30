@@ -8,7 +8,7 @@ import { DetailTabLink } from "@/components/ui/DetailTabLink";
 import { Input } from "@/components/ui/Input";
 import { useAuth } from "@/hooks/useAuth";
 import { watermarkSquadImage } from "@/lib/utils/watermark";
-import { calculateEscrowCommission } from "@/lib/utils/commission";
+import { calculateEscrowCommission, formatCommissionSchedule } from "@/lib/utils/commission";
 import { getShortPlatformLabel, getShortPlaystyleLabel } from "@/lib/utils";
 import {
   computeCanvasImageFingerprint,
@@ -84,8 +84,14 @@ export default function CreateListingPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [loading, setLoading] = useState(false);
+  const [savingDraft, setSavingDraft] = useState(false);
   const [error, setError] = useState("");
-  const [submissionResult, setSubmissionResult] = useState<{ id: string; notificationCreated: boolean } | null>(null);
+  const [submissionResult, setSubmissionResult] = useState<{
+    id: string;
+    status: "pending_review" | "draft";
+    notificationCreated: boolean;
+  } | null>(null);
+  const [platformFeePercent, setPlatformFeePercent] = useState(5);
 
   const [title, setTitle] = useState("");
   const [price, setPrice] = useState("");
@@ -102,6 +108,24 @@ export default function CreateListingPage() {
   const [swapPreferences, setSwapPreferences] = useState("");
   const [konamiStatus, setKonamiStatus] = useState<"unlinked" | "linked_changeable">("unlinked");
   const [cleanIdConfirmed, setCleanIdConfirmed] = useState(true);
+  const [draftHydrated, setDraftHydrated] = useState(false);
+
+  const DRAFT_STORAGE_KEY = "efm_create_listing_draft_v1";
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/settings/public")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && data && typeof data.platformFeePercent === "number") {
+          setPlatformFeePercent(data.platformFeePercent);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -111,6 +135,38 @@ export default function CreateListingPage() {
     const qpEpics = params.get("epics");
     const qpCoins = params.get("coins");
     const qpPlatform = params.get("platform");
+    const hasQueryOverrides = Boolean(qpPrice || qpOvr || qpEpics || qpCoins || qpPlatform);
+
+    if (!hasQueryOverrides) {
+      try {
+        const rawDraft = window.sessionStorage.getItem(DRAFT_STORAGE_KEY);
+        if (rawDraft) {
+          const parsed = JSON.parse(rawDraft);
+          if (parsed && typeof parsed === "object") {
+            if (typeof parsed.title === "string") setTitle(parsed.title);
+            if (typeof parsed.price === "string") setPrice(parsed.price);
+            if (typeof parsed.platform === "string" && PLATFORMS.some((p) => p.id === parsed.platform)) {
+              setPlatform(parsed.platform);
+            }
+            if (typeof parsed.overallStrength === "string") setOverallStrength(parsed.overallStrength);
+            if (typeof parsed.epicCount === "string") setEpicCount(parsed.epicCount);
+            if (typeof parsed.coinBalance === "string") setCoinBalance(parsed.coinBalance);
+            if (typeof parsed.managerName === "string") setManagerName(parsed.managerName);
+            if (typeof parsed.formation === "string") setFormation(parsed.formation);
+            if (typeof parsed.playstyle === "string") setPlaystyle(parsed.playstyle);
+            if (typeof parsed.keyPlayersInput === "string") setKeyPlayersInput(parsed.keyPlayersInput);
+            if (typeof parsed.sellerNotes === "string") setSellerNotes(parsed.sellerNotes);
+            if (typeof parsed.allowsSwap === "boolean") setAllowsSwap(parsed.allowsSwap);
+            if (typeof parsed.swapPreferences === "string") setSwapPreferences(parsed.swapPreferences);
+            if (parsed.konamiStatus === "unlinked" || parsed.konamiStatus === "linked_changeable") {
+              setKonamiStatus(parsed.konamiStatus);
+            }
+          }
+        }
+      } catch {
+        // Ignore storage errors
+      }
+    }
 
     if (qpPrice && /^\d+$/.test(qpPrice)) setPrice(qpPrice);
     if (qpOvr && /^\d+$/.test(qpOvr)) setOverallStrength(qpOvr);
@@ -122,7 +178,52 @@ export default function CreateListingPage() {
     ) {
       setPlatform(qpPlatform);
     }
+    setDraftHydrated(true);
   }, []);
+
+  useEffect(() => {
+    if (!draftHydrated || submissionResult || typeof window === "undefined") return;
+    try {
+      window.sessionStorage.setItem(
+        DRAFT_STORAGE_KEY,
+        JSON.stringify({
+          title,
+          price,
+          platform,
+          overallStrength,
+          epicCount,
+          coinBalance,
+          managerName,
+          formation,
+          playstyle,
+          keyPlayersInput,
+          sellerNotes,
+          allowsSwap,
+          swapPreferences,
+          konamiStatus,
+        })
+      );
+    } catch {
+      // Ignore quota/private-mode storage issues
+    }
+  }, [
+    draftHydrated,
+    submissionResult,
+    title,
+    price,
+    platform,
+    overallStrength,
+    epicCount,
+    coinBalance,
+    managerName,
+    formation,
+    playstyle,
+    keyPlayersInput,
+    sellerNotes,
+    allowsSwap,
+    swapPreferences,
+    konamiStatus,
+  ]);
 
   const [images, setImages] = useState<UploadedImage[]>([]);
   const [uploadingImages, setUploadingImages] = useState(false);
@@ -197,7 +298,7 @@ export default function CreateListingPage() {
   };
 
   const numericPrice = Number(price) || 0;
-  const platformFee = numericPrice >= 100 ? calculateEscrowCommission(numericPrice) : 0;
+  const platformFee = numericPrice >= 100 ? calculateEscrowCommission(numericPrice, platformFeePercent) : 0;
   const sellerNet = Math.max(0, numericPrice - platformFee);
 
   const buildSuggestedHeadline = () => {
@@ -342,8 +443,7 @@ export default function CreateListingPage() {
     });
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitListing = async (targetStatus: "pending_review" | "draft") => {
     setError("");
 
     const ovr = Number(overallStrength);
@@ -367,19 +467,25 @@ export default function CreateListingPage() {
       return;
     }
 
-    if (!cleanIdConfirmed) {
-      setError(
-        "Confirm that your squad uses a Clean Konami ID with Google Play / Apple Game Center unlinked."
-      );
-      return;
+    if (targetStatus === "pending_review") {
+      if (!cleanIdConfirmed) {
+        setError(
+          "Confirm that your squad uses a Clean Konami ID with Google Play / Apple Game Center unlinked."
+        );
+        return;
+      }
+
+      if (images.length < 3) {
+        setError("Upload all 3 requested in-game screenshots so buyers can review the squad and account-link status, or save as a Draft first.");
+        return;
+      }
     }
 
-    if (images.length < 3) {
-      setError("Upload all 3 requested in-game screenshots so buyers can review the squad and account-link status.");
-      return;
+    if (targetStatus === "draft") {
+      setSavingDraft(true);
+    } else {
+      setLoading(true);
     }
-
-    setLoading(true);
 
     try {
       const keyPlayersArray = keyPlayersInput
@@ -425,19 +531,28 @@ export default function CreateListingPage() {
               : "transferable_full_access",
           allows_swap: allowsSwap,
           swap_preferences: allowsSwap ? swapPreferences.trim() || null : null,
-          status: "pending_review",
+          status: targetStatus,
           image_urls: images.map((img) => img.url),
         }),
       });
 
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.error || "Failed to publish listing");
+        throw new Error(data.error || "Failed to save listing");
       }
 
-      if (data.listing?.id && data.listing.status === "pending_review") {
+      if (typeof window !== "undefined") {
+        try {
+          window.sessionStorage.removeItem(DRAFT_STORAGE_KEY);
+        } catch {
+          // ignore
+        }
+      }
+
+      if (data.listing?.id && (data.listing.status === "pending_review" || data.listing.status === "draft")) {
         setSubmissionResult({
           id: data.listing.id,
+          status: data.listing.status,
           notificationCreated: data.reviewNotificationCreated === true,
         });
         router.refresh();
@@ -454,7 +569,13 @@ export default function CreateListingPage() {
       setError(err.message || "Something went wrong while publishing.");
     } finally {
       setLoading(false);
+      setSavingDraft(false);
     }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitListing("pending_review");
   };
 
   if (authLoading) {
@@ -496,6 +617,7 @@ export default function CreateListingPage() {
   }
 
   if (submissionResult) {
+    const isDraftSaved = submissionResult.status === "draft";
     return (
       <div className="max-w-2xl mx-auto px-4 sm:px-6 py-10 sm:py-14 w-full">
         <section className="rounded-3xl border border-sx-green-border bg-sx-subtle p-6 sm:p-8 space-y-5">
@@ -503,15 +625,23 @@ export default function CreateListingPage() {
             <CheckCircle2 className="h-7 w-7" />
           </div>
           <div className="text-center space-y-2">
-            <p className="text-xs font-bold uppercase tracking-wider text-sx-green-text">Submission received</p>
-            <h1 className="text-2xl sm:text-3xl font-extrabold text-sx-ink font-display">Your squad is under review</h1>
+            <p className="text-xs font-bold uppercase tracking-wider text-sx-green-text">
+              {isDraftSaved ? "Draft saved" : "Submission received"}
+            </p>
+            <h1 className="text-2xl sm:text-3xl font-extrabold text-sx-ink font-display">
+              {isDraftSaved ? "Your squad draft is saved" : "Your squad is under review"}
+            </h1>
             <p className="text-sm leading-relaxed text-sx-muted">
-              Your listing is not visible in Browse yet. An admin will review it. We&apos;ll add a notification to your inbox when it is approved and published, or if changes are needed.
+              {isDraftSaved
+                ? "Your listing is saved privately as a draft in your Seller Hub. Upload all 3 screenshots and submit it for review whenever you are ready."
+                : "Your listing is not visible in Browse yet. An admin will review it. We'll add a notification to your inbox when it is approved and published, or if changes are needed."}
             </p>
           </div>
 
           <div className="rounded-2xl border border-sx-border bg-sx-canvas p-4 text-sm leading-relaxed text-sx-ink-soft">
-            {submissionResult.notificationCreated ? (
+            {isDraftSaved ? (
+              <p>Open Edit Listing anytime to attach screenshots and submit this squad to the moderation queue.</p>
+            ) : submissionResult.notificationCreated ? (
               <p>Your review update will appear in the Notifications Center. Browser pop-ups also work if you enabled them and the site is open in your browser.</p>
             ) : (
               <p>Your listing is queued. We couldn&apos;t save the initial inbox notice this time, so check your Seller Hub for its review status.</p>
@@ -1081,7 +1211,7 @@ export default function CreateListingPage() {
                 </span>
               </div>
               <div className="flex items-center justify-between text-sx-muted">
-                <span>Seller Service Fee (5%, min 50 / max 500)</span>
+                <span>Seller Service Fee ({formatCommissionSchedule(platformFeePercent)})</span>
                 <span className="font-mono">
                   {numericPrice >= 100 ? `- KES ${platformFee.toLocaleString()}` : "—"}
                 </span>
@@ -1221,16 +1351,29 @@ export default function CreateListingPage() {
             <CheckCircle2 className="w-4 h-4 text-sx-green-text shrink-0" />
             <span>Submitted for quick admin review · Protected by Till 1572931 Escrow</span>
           </p>
-          <Button
-            type="submit"
-            variant="primary"
-            size="lg"
-            isLoading={loading}
-            disabled={uploadingImages}
-            className="w-full sm:w-auto min-w-[220px]"
-          >
-            Submit Squad for Review
-          </Button>
+          <div className="flex flex-col sm:flex-row items-center gap-2.5 w-full sm:w-auto">
+            <Button
+              type="button"
+              variant="secondary"
+              size="lg"
+              isLoading={savingDraft}
+              disabled={loading || uploadingImages}
+              onClick={() => void submitListing("draft")}
+              className="w-full sm:w-auto"
+            >
+              Save Draft
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              size="lg"
+              isLoading={loading}
+              disabled={savingDraft || uploadingImages}
+              className="w-full sm:w-auto min-w-[220px]"
+            >
+              Submit Squad for Review
+            </Button>
+          </div>
         </div>
       </form>
     </div>

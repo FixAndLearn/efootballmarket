@@ -4,24 +4,48 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { formatCurrency } from "@/lib/utils";
 import { normalizePhoneNumber } from "@/lib/utils/phone";
-import { ArrowUpRight, CheckCircle2, Phone, Smartphone, X, AlertCircle, ShieldAlert } from "lucide-react";
-import { useState } from "react";
+import { ArrowUpRight, CheckCircle2, Phone, X, AlertCircle, ShieldAlert } from "lucide-react";
+import { useEffect, useState } from "react";
 
 export interface WithdrawModalProps {
   availableBalance: number;
   escrowBalance?: number;
   minWithdrawalAmount?: number;
+  defaultPhoneNumber?: string;
   isOpen: boolean;
   onClose: () => void;
   onSuccess: () => void;
 }
 
-export function WithdrawModal({ availableBalance, escrowBalance = 0, minWithdrawalAmount = 200, isOpen, onClose, onSuccess }: WithdrawModalProps) {
+export function WithdrawModal({
+  availableBalance,
+  escrowBalance = 0,
+  minWithdrawalAmount = 200,
+  defaultPhoneNumber = "",
+  isOpen,
+  onClose,
+  onSuccess,
+}: WithdrawModalProps) {
   const [amount, setAmount] = useState("");
-  const [phoneNumber, setPhoneNumber] = useState("");
+  const [phoneNumber, setPhoneNumber] = useState(defaultPhoneNumber);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setError("");
+    setSuccess(false);
+    if (defaultPhoneNumber && defaultPhoneNumber !== "+254700000000") {
+      setPhoneNumber((prev) => prev || defaultPhoneNumber);
+    }
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, defaultPhoneNumber, onClose]);
 
   if (!isOpen) return null;
 
@@ -76,11 +100,17 @@ export function WithdrawModal({ availableBalance, escrowBalance = 0, minWithdraw
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
       <div className="relative w-full max-w-md bg-pitch-surface border border-pitch-border rounded-2xl shadow-2xl p-6">
         <button
           type="button"
           onClick={onClose}
+          aria-label="Close withdraw modal"
           className="absolute top-4 right-4 text-sx-muted hover:text-sx-ink transition-colors"
         >
           <X className="w-5 h-5" />
@@ -160,9 +190,11 @@ export function WithdrawModal({ availableBalance, escrowBalance = 0, minWithdraw
               size="md"
               className="w-full mt-2"
               isLoading={loading}
-              disabled={availableBalance < 10}
+              disabled={availableBalance < minWithdrawalAmount}
             >
-              {availableBalance < 10 ? "Insufficient Available Balance" : "Confirm M-Pesa Withdrawal"}
+              {availableBalance < minWithdrawalAmount
+                ? `Minimum KES ${minWithdrawalAmount.toLocaleString()} Required`
+                : "Confirm M-Pesa Withdrawal"}
             </Button>
           </form>
         )}

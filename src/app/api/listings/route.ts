@@ -98,8 +98,8 @@ const listingCreateSchema = z.object({
     .transform((val) => val?.trim() || null),
   image_urls: z
     .array(z.string())
-    .min(1, "Please upload at least one squad screenshot")
-    .max(5, "You can upload a maximum of 5 squad screenshots"),
+    .max(5, "You can upload a maximum of 5 squad screenshots")
+    .default([]),
 });
 
 export async function GET(req: NextRequest) {
@@ -175,6 +175,13 @@ export async function POST(req: NextRequest) {
           error: `Please correct the following: ${issueDetails}`,
           details: parsed.error.format(),
         },
+        { status: 400 }
+      );
+    }
+
+    if (parsed.data.status !== "draft" && parsed.data.image_urls.length < 1) {
+      return NextResponse.json(
+        { error: "Please upload at least one squad screenshot before submitting for review." },
         { status: 400 }
       );
     }
@@ -302,9 +309,13 @@ export async function POST(req: NextRequest) {
       sanitizedDescription.includes("Buyer protection applies only to eligible orders from this published listing paid through eFootballMarket checkout.");
     const listingData = {
       ...rawListingData,
-      // Enforce moderation at the trusted API boundary: ordinary sellers cannot
-      // self-publish by changing the client payload or bypassing the form.
-      status: isAdmin ? rawListingData.status : "pending_review",
+      // Enforce moderation at the trusted API boundary: ordinary sellers can save
+      // a private draft or submit for pending_review, never self-publish.
+      status: isAdmin
+        ? rawListingData.status
+        : rawListingData.status === "draft"
+          ? "draft"
+          : "pending_review",
       title: redactAccidentalPii(rawListingData.title),
       description: hasRequiredListingDisclosure
         ? sanitizedDescription
@@ -363,15 +374,17 @@ export async function POST(req: NextRequest) {
       if (reviewNoticeError) console.warn("Could not create listing review submission notice:", reviewNoticeError.message);
     }
 
-    // Automated WhatsApp alert to Escrow Desk (+254105472373)
-    dispatchAdminWhatsAppAlert({
-      eventType: "NEW_LISTING_CREATED",
-      orderId: listing.id,
-      listingTitle: listing.title,
-      amount: Number(listing.price),
-      username: fallbackUsername,
-      sellerPhone: phoneNumber,
-    }).catch(() => {});
+    if (listing.status !== "draft") {
+      // Automated WhatsApp alert to Escrow Desk (+254105472373)
+      dispatchAdminWhatsAppAlert({
+        eventType: "NEW_LISTING_CREATED",
+        orderId: listing.id,
+        listingTitle: listing.title,
+        amount: Number(listing.price),
+        username: fallbackUsername,
+        sellerPhone: phoneNumber,
+      }).catch(() => {});
+    }
 
     if (listing.status === "published") {
       revalidatePublicHomepageCache();

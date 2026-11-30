@@ -2,15 +2,26 @@ import React from "react";
 import { Metadata } from "next";
 import Link from "next/link";
 import { StandaloneDocLayout } from "@/components/legal/StandaloneDocLayout";
+import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
+import { getPlatformSettings } from "@/lib/settings/platformSettings";
+import { formatCommissionSchedule, getCommissionCap } from "@/lib/utils/commission";
+
+export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "Seller Standards & M-Pesa Payout Rules",
   description:
-    "Complete Seller Handbook for eFootballMarket Kenya: Clean Konami ID preparation, Google/Apple unlink verification, permanent OVR screenshot rules, Escrow Funded checks, 12h OTP handover, 5% fee cap (KES 50–500), and M-Pesa withdrawals.",
+    "Complete Seller Handbook for eFootballMarket Kenya: Clean Konami ID preparation, Google/Apple unlink verification, permanent OVR screenshot rules, Escrow Funded checks, 12h OTP handover, dynamic seller fee cap, and M-Pesa withdrawals.",
   alternates: { canonical: "https://www.efootballmarket.co.ke/seller/guidelines" },
 };
 
-export default function SellerGuidelinesPage() {
+export default async function SellerGuidelinesPage() {
+  const settings = await getPlatformSettings(hasServiceRoleKey() ? createAdminClient() : undefined);
+  const feePercent = settings.platformFeePercent;
+  const feeCap = getCommissionCap(feePercent);
+  const feeSchedule = formatCommissionSchedule(feePercent);
+  const inspectionHours = settings.escrowInspectionHours;
+
   return (
     <StandaloneDocLayout
       badge="Seller Handbook"
@@ -18,7 +29,10 @@ export default function SellerGuidelinesPage() {
       subtitle="Everything sellers need to prepare a Clean Konami ID, capture accurate permanent-card screenshots, verify Escrow Funded status safely, complete the 12-hour Order Vault handover, and withdraw net M-Pesa earnings."
       keyFacts={[
         { value: "KES 0", label: "Free Squad Listing" },
-        { value: "5% (50–500)", label: "Seller Fee Cap (KES)" },
+        {
+          value: feePercent <= 0 ? "0% Free" : `${feePercent}% (50–${feeCap})`,
+          label: "Seller Fee Cap (KES)",
+        },
         { value: "12 Hours", label: "Login & OTP Delivery" },
         { value: "80% / 20%", label: "Release & 7-Day Hold" },
       ]}
@@ -92,18 +106,20 @@ export default function SellerGuidelinesPage() {
             <strong>Share the Email-Change OTP Promptly:</strong> Watch Order Chat while the buyer logs into <code>my.konami.net</code> to rebind the account to their own email, and relay the verification OTP accurately.
           </li>
           <li>
-            <strong>Allow the Full 24h Buyer Inspection:</strong> Buyers have up to 24 hours after vault delivery to verify permanent cards and <em>Link Data = Not Linked</em> before tapping <em>Confirm &amp; Release</em>.
+            <strong>Allow the Full {inspectionHours}h Buyer Inspection:</strong> Buyers have up to {inspectionHours} hours after vault delivery to verify permanent cards and <em>Link Data = Not Linked</em> before tapping <em>Confirm &amp; Release</em>.
           </li>
         </ul>
       </section>
 
       <section id="payout-withdrawals" className="scroll-mt-24 space-y-3 pt-6 border-t border-sx-border">
         <h2 className="text-lg sm:text-xl font-bold text-sx-ink font-display">
-          5. Fees, 80/20 Recovery Hold &amp; Manual M-Pesa Withdrawals
+          5. Fees, 80/20 Hold &amp; Manual M-Pesa Withdrawals
         </h2>
         <ul className="list-disc pl-5 space-y-2">
           <li>
-            <strong>Flat Capped Commission:</strong> Listing and relisting cost <strong>KES 0</strong>. When a sale completes, our <strong>5% seller fee (min KES 50, max KES 500)</strong> is deducted from the agreed price—so even a KES 20,000 squad only pays KES 500. Check exact payouts using our{" "}
+            <strong>Flat Capped Commission:</strong> Listing and relisting cost <strong>KES 0</strong>. When a sale completes, our{" "}
+            <strong>{feeSchedule}</strong> seller fee is deducted from the agreed price{feeCap > 0 ? ` — capped at KES ${feeCap.toLocaleString()}` : ""}. Minimum M-Pesa withdrawal is{" "}
+            <strong>KES {settings.minWithdrawalAmount.toLocaleString()}</strong>. Check exact payouts using our{" "}
             <Link href="/pricing#seller-pays" className="font-semibold text-sx-green-text underline">
               Fee &amp; Payout Calculator
             </Link>

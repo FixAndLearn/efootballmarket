@@ -1,3 +1,17 @@
+export function getCommissionCap(feePercent: number = 5): number {
+  const pct = Number(feePercent);
+  if (!Number.isFinite(pct) || pct <= 0) return 0;
+  if (pct === 5) return 500;
+  return Math.max(500, Math.round(10000 * (pct / 100)));
+}
+
+export function formatCommissionSchedule(feePercent: number = 5): string {
+  const pct = Number(feePercent);
+  if (!Number.isFinite(pct) || pct <= 0) return "0% (Promo — free transfer)";
+  const cap = getCommissionCap(pct);
+  return `${pct}% (min KES 50, max KES ${cap.toLocaleString()})`;
+}
+
 /**
  * Platform Escrow Commission Fee Calculator
  * Default schedule: 5% of account value, bounded between KES 50 (minimum) and KES 500 (maximum).
@@ -14,9 +28,6 @@ export function calculateEscrowCommission(
   if (!Number.isFinite(pct) || pct <= 0) return 0;
 
   const rawCommission = Math.round(numericAmount * (pct / 100));
-  if (pct === 5) {
-    return Math.min(500, Math.max(50, rawCommission));
-  }
-  const scaledCap = Math.max(500, Math.round(10000 * (pct / 100)));
+  const scaledCap = getCommissionCap(pct);
   return Math.min(scaledCap, Math.max(50, rawCommission));
 }

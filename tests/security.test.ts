@@ -27,6 +27,11 @@ import {
 } from "@/lib/home/homepageInsights";
 import { evaluatePasswordPolicy } from "@/lib/security/passwordPolicy";
 import { normalizeAppPathname, shouldShowFooter } from "@/lib/layout/footerVisibility";
+import {
+  calculateEscrowCommission,
+  formatCommissionSchedule,
+  getCommissionCap,
+} from "@/lib/utils/commission";
 import { computeBrowseFacets,
   buildPreFilledWantedHref,
   computeMarketSnapshot,
@@ -1475,6 +1480,69 @@ test("Security, RLS, system_settings wiring, and payment hygiene audit regressio
     );
   }
 });
+
+test("Page 8 Seller Hub, Listing Creation, Edit Listing, and Payout safeguards (Section 21)", () => {
+  // Commission formatting & scaled caps align with calculateEscrowCommission
+  assert.equal(calculateEscrowCommission(4000, 5), 200);
+  assert.equal(calculateEscrowCommission(20000, 5), 500);
+  assert.equal(calculateEscrowCommission(4000, 0), 0);
+  assert.equal(getCommissionCap(5), 500);
+  assert.equal(getCommissionCap(8), 800);
+  assert.equal(formatCommissionSchedule(5), "5% (min KES 50, max KES 500)");
+  assert.equal(formatCommissionSchedule(0), "0% (Promo — free transfer)");
+
+  const publicSettingsRoute = readRepoFile("src/app/api/settings/public/route.ts");
+  assert.equal(publicSettingsRoute.includes("getPlatformSettings"), true);
+  assert.equal(publicSettingsRoute.includes("platformFeePercent"), true);
+  assert.equal(publicSettingsRoute.includes("escrowInspectionHours"), true);
+  assert.equal(publicSettingsRoute.includes("minWithdrawalAmount"), true);
+
+  for (const file of [
+    "src/app/dashboard/seller/page.tsx",
+    "src/app/seller/earnings/page.tsx",
+    "src/app/api/listings/[id]/route.ts",
+  ]) {
+    const src = readRepoFile(file);
+    assert.equal(
+      src.includes('rpc("get_my_profile")'),
+      true,
+      `${file} must use get_my_profile() in non-service-role fallback`
+    );
+  }
+
+  const guidelinesSrc = readRepoFile("src/app/seller/guidelines/page.tsx");
+  assert.equal(guidelinesSrc.includes("getPlatformSettings"), true);
+
+  const listingsRouteSrc = readRepoFile("src/app/api/listings/route.ts");
+  assert.equal(listingsRouteSrc.includes('rawListingData.status === "draft"'), true);
+  assert.equal(listingsRouteSrc.includes('if (listing.status !== "draft")'), true);
+
+  const createListingSrc = readRepoFile("src/app/seller/create-listing/page.tsx");
+  assert.equal(createListingSrc.includes("/api/settings/public"), true);
+  assert.equal(createListingSrc.includes("Save Draft"), true);
+  assert.equal(createListingSrc.includes("efm_create_listing_draft_v1"), true);
+
+  const editListingSrc = readRepoFile("src/app/seller/edit-listing/[id]/page.tsx");
+  assert.equal(editListingSrc.includes("window.confirm"), false);
+  assert.equal(editListingSrc.includes("confirmingDelete"), true);
+  assert.equal(editListingSrc.includes('/login?redirect=/seller/edit-listing/'), true);
+  assert.equal(editListingSrc.includes('originalStatus === "published"'), true);
+  assert.equal(editListingSrc.includes("/api/settings/public"), true);
+  assert.equal(editListingSrc.includes("setFormation"), true);
+
+  const flyerSrc = readRepoFile("src/components/seller/WhatsAppFlyerModal.tsx");
+  assert.equal(flyerSrc.includes('typeof listing.current_division === "number" && listing.current_division > 0'), true);
+  assert.equal(flyerSrc.includes('if (event.key === "Escape") onClose()'), true);
+
+  const withdrawSrc = readRepoFile("src/components/seller/WithdrawModal.tsx");
+  assert.equal(withdrawSrc.includes("availableBalance < minWithdrawalAmount"), true);
+  assert.equal(withdrawSrc.includes("availableBalance < 10"), false);
+
+  const pingPanelSrc = readRepoFile("src/components/seller/SellerAvailabilityPingsPanel.tsx");
+  assert.equal(pingPanelSrc.includes("animate-bounce"), false);
+  assert.equal(pingPanelSrc.includes("setErrorMsg"), true);
+});
+
 
 
 
