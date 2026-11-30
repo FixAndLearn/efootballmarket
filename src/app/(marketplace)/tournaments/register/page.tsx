@@ -30,11 +30,9 @@ import {
 const MAX_STK_POLLS = 45; // 45 * 1.8s ≈ 81 seconds before pausing polling
 
 function formatSafaricomDisplay(rawPhone: string): string | null {
-  const cleaned = rawPhone.replace(/\D/g, "");
-  if (cleaned.length < 9) return null;
-  const intl = normalizePhoneNumber(rawPhone).international;
-  if (!/^254\d{9}$/.test(intl)) return null;
-  return `+${intl.slice(0, 3)} ${intl.slice(3, 6)} ${intl.slice(6, 9)} ${intl.slice(9, 12)}`;
+  const normalized = normalizePhoneNumber(rawPhone);
+  if (!normalized.isValid || !/^254[17]\d{8}$/.test(normalized.digits)) return null;
+  return normalized.display;
 }
 
 function RegisterTournamentPageInner() {

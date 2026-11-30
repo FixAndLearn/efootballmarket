@@ -1281,6 +1281,9 @@ test("Page 2 browse filter validation, tokenizer, API parity, and HTML guards ho
   const tournamentRegisterSrc = readRepoFile("src/app/(marketplace)/tournaments/register/page.tsx");
   assert.equal(tournamentRegisterSrc.includes("}, [selectedTourney, user, phone]);"), false);
   assert.equal(tournamentRegisterSrc.includes("MAX_STK_POLLS"), true);
+  assert.equal(tournamentRegisterSrc.includes("normalizePhoneNumber"), true);
+  assert.equal(tournamentRegisterSrc.includes("normalized.digits"), true);
+  assert.equal(tournamentRegisterSrc.includes("normalized.display"), true);
   assert.equal(tournamentRegisterSrc.includes("Brian Okibo"), false);
 
   const tournamentHostSrc = readRepoFile("src/app/(marketplace)/tournaments/host/page.tsx");
