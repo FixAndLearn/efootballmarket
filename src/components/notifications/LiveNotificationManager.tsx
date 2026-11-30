@@ -56,9 +56,32 @@ export function LiveNotificationManager() {
 
   const [permission, setPermission] = useState<BrowserNotifPermission>("default");
   const [showOptInPrompt, setShowOptInPrompt] = useState(false);
+  const [cookieSettled, setCookieSettled] = useState(false);
+  const [supportOpen, setSupportOpen] = useState(false);
   const [activeToast, setActiveToast] = useState<PopupToastItem | null>(null);
   const initializedBaselineRef = useRef(false);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    const checkCookie = () => {
+      try {
+        setCookieSettled(Boolean(localStorage.getItem("efootball_cookie_consent")));
+      } catch {
+        setCookieSettled(true);
+      }
+    };
+    const onSupportToggle = (event: Event) => {
+      const detail = (event as CustomEvent<{ open?: boolean }>).detail;
+      setSupportOpen(Boolean(detail?.open));
+    };
+    checkCookie();
+    window.addEventListener("efm:cookie-consent-settled", checkCookie);
+    window.addEventListener("efm:support-widget-toggled", onSupportToggle);
+    return () => {
+      window.removeEventListener("efm:cookie-consent-settled", checkCookie);
+      window.removeEventListener("efm:support-widget-toggled", onSupportToggle);
+    };
+  }, []);
 
   const triggerPopup = useCallback((item: PopupToastItem) => {
     const safeUrl =
@@ -365,9 +388,9 @@ export function LiveNotificationManager() {
         </div>
       )}
 
-      {/* 2. Polite Browser/Phone Notification Opt-In Prompt */}
-      {showOptInPrompt && !activeToast && (
-        <div className="fixed bottom-20 md:bottom-5 left-3 right-3 sm:right-auto sm:left-5 sm:w-[360px] z-40 rounded-2xl bg-sx-canvas border border-sx-border-strong shadow-xl p-4 space-y-3">
+      {/* 2. Polite Browser/Phone Notification Opt-In Prompt — stacked above Support Hub to avoid bottom-corner collisions */}
+      {showOptInPrompt && !activeToast && cookieSettled && !supportOpen && (
+        <div className="fixed bottom-[calc(8.25rem+env(safe-area-inset-bottom))] md:bottom-20 right-3 left-3 sm:left-auto sm:right-4 sm:w-[340px] z-[55] rounded-2xl bg-sx-canvas border border-sx-border-strong shadow-xl p-4 space-y-3">
           <div className="flex items-start justify-between gap-2.5">
             <div className="flex items-start gap-2.5">
               <div className="w-8 h-8 rounded-xl bg-sx-green-tint border border-sx-green-border text-sx-green-text flex items-center justify-center shrink-0 mt-0.5">

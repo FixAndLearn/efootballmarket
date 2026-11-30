@@ -1363,6 +1363,12 @@ export function OrderEscrowController({
               </div>
             </div>
           )}
+
+          <SellerRatingBox
+            orderId={order.id}
+            sellerName={order.seller?.username}
+            isBuyer={isBuyer}
+          />
         </div>
       )}
 

@@ -1200,6 +1200,41 @@ test("Page 2 browse filter validation, tokenizer, API parity, and HTML guards ho
 
   const messagesApiSrc = readRepoFile("src/app/api/messages/route.ts");
   assert.equal(messagesApiSrc.includes("isUserAdmin"), true);
+
+  // 16. Pre-Page-7 cleanup & security hardening regression guards
+  const housekeepingSrc = readRepoFile("src/app/api/cron/housekeeping/route.ts");
+  assert.equal(housekeepingSrc.includes('"buyer_reviewing"'), true);
+
+  const rateApiSrc = readRepoFile("src/app/api/orders/[id]/rate/route.ts");
+  assert.equal(rateApiSrc.includes('"recall_window"'), true);
+
+  const legacyOrdersApiSrc = readRepoFile("src/app/api/orders/route.ts");
+  assert.equal(legacyOrdersApiSrc.includes("410"), true);
+
+  const deliverApiSrc = readRepoFile("src/app/api/escrow/deliver/route.ts");
+  assert.equal(deliverApiSrc.includes("checkRateLimit"), true);
+  assert.equal(deliverApiSrc.includes("getClientIp"), true);
+
+  const whatsappWebhookSrc = readRepoFile("src/app/api/whatsapp/webhook/route.ts");
+  assert.equal(whatsappWebhookSrc.includes("503"), true);
+
+  const blogRedirectSrc = readRepoFile("src/app/(marketplace)/blog/page.tsx");
+  assert.equal(blogRedirectSrc.includes('permanentRedirect("/news")'), true);
+
+  const dashboardProfileRedirectSrc = readRepoFile("src/app/dashboard/profile/page.tsx");
+  assert.equal(dashboardProfileRedirectSrc.includes('permanentRedirect("/profile")'), true);
+
+  const pkgJsonSrc = readRepoFile("package.json");
+  assert.equal(pkgJsonSrc.includes("tesseract.js"), false);
+  assert.equal(fs.existsSync(path.join(ROOT, "src/components/common/AdBanner.tsx")), false);
+  assert.equal(fs.existsSync(path.join(ROOT, "src/app/api/analytics/overview/route.ts")), false);
+  assert.equal(fs.existsSync(path.join(ROOT, "src/services/analyticsService.ts")), false);
+
+  const sellerVerificationSrc = readRepoFile("src/app/seller/verification/page.tsx");
+  assert.equal(sellerVerificationSrc.includes("from-sx-green-tint/70"), false);
+
+  const uploadVaultSrc = readRepoFile("src/app/api/upload/route.ts");
+  assert.equal(uploadVaultSrc.includes('from("listing_fingerprints")'), false);
 });
 
 

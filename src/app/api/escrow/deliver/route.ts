@@ -1,5 +1,7 @@
 import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { getClientIp } from "@/lib/security/guards";
+import { checkRateLimit } from "@/lib/security/rateLimiter";
 import { EscrowService } from "@/services/escrowService";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
@@ -17,13 +19,25 @@ const deliverSchema = z.object({
 
 export async function POST(req: NextRequest) {
   try {
+    const ip = getClientIp(req);
     const supabase = await createServerSupabaseClient();
     const {
       data: { user },
     } = await supabase.auth.getUser();
 
     if (!user) {
-      return NextResponse.json({ error: "Unauthorized. Please log in to deliver credentials." }, { status: 401 });
+      return NextResponse.json(
+        { error: "Unauthorized. Please log in to deliver credentials." },
+        { status: 401 }
+      );
+    }
+
+    const rate = await checkRateLimit(`escrow_deliver:${user.id}:${ip}`, 10, 60000);
+    if (!rate.success) {
+      return NextResponse.json(
+        { error: "Too many credential submission attempts. Please wait a minute." },
+        { status: 429 }
+      );
     }
 
     const json = await req.json();
@@ -34,28 +48,32 @@ export async function POST(req: NextRequest) {
         field: issue.path.join("."),
         message: issue.message,
       }));
-      return NextResponse.json({ error: "Invalid delivery data", details: sanitizedIssues }, { status: 400 });
+      return NextResponse.json(
+        { error: "Invalid delivery data", details: sanitizedIssues },
+        { status: 400 }
+      );
     }
 
-    const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-      req.headers.get("x-real-ip") ||
-      undefined;
-    const adminSupabase = createAdminClient();
-    const serviceRoleConfigured = hasServiceRoleKey();
-    const primaryClient = serviceRoleConfigured ? adminSupabase : supabase;
+    const primaryClient = hasServiceRoleKey() ? createAdminClient() : supabase;
     const escrowService = new EscrowService(primaryClient);
 
     await escrowService.submitDelivery({
       ...parsed.data,
       sellerId: user.id,
-      sellerIp: ip,
+      sellerIp: ip === "unknown" ? undefined : ip,
     });
 
-    return NextResponse.json({ success: true, message: "Credentials encrypted and delivered successfully." });
+    return NextResponse.json({
+      success: true,
+      message: "Credentials encrypted and delivered successfully.",
+    });
   } catch (error: any) {
-    const safeMessage = typeof error?.message === "string" && !error.message.includes("SELECT") && !error.message.includes("INSERT")
-      ? error.message
-      : "Failed to process delivery credentials.";
+    const safeMessage =
+      typeof error?.message === "string" &&
+      !error.message.includes("SELECT") &&
+      !error.message.includes("INSERT")
+        ? error.message
+        : "Failed to process delivery credentials.";
     return NextResponse.json({ error: safeMessage }, { status: 400 });
   }
 }

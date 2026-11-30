@@ -915,3 +915,41 @@ export function suggestCanonicalListingText(raw: string): string | null {
   return next !== trimmed ? next : null;
 }
 
+/**
+ * Counts how many duplicate reposts were folded behind each primary listing card.
+ */
+export function countHiddenDuplicatesByPrimary<
+  T extends {
+    id: string;
+    seller_id?: string | null;
+    title?: string | null;
+    overall_team_strength?: number | null;
+    price?: number | null;
+    platform?: string | null;
+  },
+>(primary: T[], hiddenDuplicates: T[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  if (hiddenDuplicates.length === 0) return counts;
+
+  const sigOf = (item: T) =>
+    [
+      item.seller_id || "",
+      (item.title || "").trim().toLowerCase().replace(/\s+/g, " "),
+      Number(item.overall_team_strength || 0),
+      Math.round(Number(item.price || 0)),
+      item.platform || "",
+    ].join("|");
+
+  const hiddenBySig = new Map<string, number>();
+  for (const dup of hiddenDuplicates) {
+    const sig = sigOf(dup);
+    hiddenBySig.set(sig, (hiddenBySig.get(sig) || 0) + 1);
+  }
+  for (const item of primary) {
+    const count = hiddenBySig.get(sigOf(item)) || 0;
+    if (count > 0) counts.set(item.id, count);
+  }
+  return counts;
+}
+
+

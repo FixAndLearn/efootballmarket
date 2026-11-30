@@ -414,6 +414,14 @@ export const BuyerDashboardView: React.FC<BuyerDashboardViewProps> = ({
                           <span>Chat</span>
                         </Link>
                       )}
+                      {(order.status === "recall_window" || order.status === "completed") && (
+                        <Link
+                          href={`/orders/${order.id}#rating`}
+                          className="h-9 px-3 rounded-lg bg-sx-amber-tint hover:bg-sx-elevated border border-sx-amber-border inline-flex items-center gap-1.5 text-xs font-bold text-sx-amber-text transition-colors"
+                        >
+                          <span>Rate Seller</span>
+                        </Link>
+                      )}
                       <Link href={`/orders/${order.id}`}>
                         <Button
                           variant={badge.urgent ? "primary" : "secondary"}

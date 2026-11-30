@@ -3,7 +3,6 @@ import { ListingGrid } from "@/components/marketplace/ListingGrid";
 import { TrustBadgeGuide } from "@/components/marketplace/TrustBadgeGuide";
 import { RecentlyViewedRow } from "@/components/marketplace/RecentlyViewedRow";
 import { SaveSearchAlertButton } from "@/components/marketplace/SaveSearchAlertButton";
-import { AdBanner } from "@/components/common/AdBanner";
 import { getButtonClasses } from "@/components/ui/Button";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { getCachedBrowseFacetCatalog } from "@/lib/cache/publicHomepageCache";
@@ -604,12 +603,6 @@ export default async function BrowsePage({ searchParams }: BrowsePageProps) {
           )}
 
           <RecentlyViewedRow minItems={1} />
-
-          <AdBanner
-            slot="browse_bottom_feed"
-            format="horizontal"
-            hasContent={listings.length >= 4 && !loadError}
-          />
         </div>
       </div>
     </div>

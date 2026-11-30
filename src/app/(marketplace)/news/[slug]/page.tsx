@@ -1,4 +1,3 @@
-import { AdBanner } from "@/components/common/AdBanner";
 import { KonamiIdExplainerVideo } from "@/components/common/KonamiIdExplainerVideo";
 import { Button } from "@/components/ui/Button";
 import { getCategoryLabel } from "@/lib/data/editorialGuides";
@@ -515,12 +514,6 @@ export default async function NewsArticlePage({
           </footer>
         </div>
       </article>
-
-      <AdBanner
-        slot="article_bottom"
-        format="horizontal"
-        hasContent={wordCount >= 350}
-      />
 
       {relatedArticles.length > 0 && (
         <section aria-labelledby="related-guides-heading" className="space-y-4 pt-2">

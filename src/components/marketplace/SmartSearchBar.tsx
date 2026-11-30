@@ -138,6 +138,11 @@ export function SmartSearchBar({
   const [searchError, setSearchError] = useState(false);
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
   const [activeIndex, setActiveIndex] = useState(-1);
+  const [hydrated, setHydrated] = useState(false);
+
+  useEffect(() => {
+    setHydrated(true);
+  }, []);
 
   useEffect(() => {
     setQuery(initialValue);
@@ -318,7 +323,11 @@ export function SmartSearchBar({
   const trimmed = query.trim();
 
   return (
-    <div ref={containerRef} className="relative w-full">
+    <div
+      ref={containerRef}
+      data-search-hydrated={hydrated ? "1" : undefined}
+      className="relative w-full"
+    >
       {variant === "hero" ? (
         <form
           action="/browse"

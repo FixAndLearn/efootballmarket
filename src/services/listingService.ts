@@ -419,20 +419,17 @@ export class ListingService {
     const recordedImageHashes: string[] = [];
     try {
       const supabaseOrigin = new URL(process.env.NEXT_PUBLIC_SUPABASE_URL || "").origin;
-      const { data: priorFingerprints } = await this.supabase
-        .from("listing_fingerprints")
-        .select("image_hashes")
+      const { data: priorImagePrints } = await this.supabase
+        .from("listing_image_fingerprints")
+        .select("sha256_hash, phash_bits")
+        .not("listing_id", "is", null)
         .neq("listing_id", newListing.id)
         .limit(500);
       const exactKnown: string[] = [];
       const perceptualKnown: string[] = [];
-      for (const row of priorFingerprints || []) {
-        for (const tagged of row.image_hashes || []) {
-          if (tagged.startsWith("exact:")) exactKnown.push(tagged.slice(6));
-          else if (tagged.startsWith("phash:")) perceptualKnown.push(tagged.slice(6));
-          // Legacy untagged entries were perceptual hashes.
-          else if (/^[01]{64}$/.test(tagged)) perceptualKnown.push(tagged);
-        }
+      for (const row of priorImagePrints || []) {
+        if (row.sha256_hash) exactKnown.push(row.sha256_hash);
+        if (row.phash_bits) perceptualKnown.push(row.phash_bits);
       }
 
       const outcomes: string[] = [];

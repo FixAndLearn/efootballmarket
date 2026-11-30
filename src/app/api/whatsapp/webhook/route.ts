@@ -42,8 +42,15 @@ export async function POST(req: NextRequest) {
 
     const rawText = await req.text();
 
-    // Verify the X-Hub-Signature-256 HMAC when WHATSAPP_APP_SECRET is configured
+    // Verify the X-Hub-Signature-256 HMAC. Fail closed in production when unset.
     const appSecret = process.env.WHATSAPP_APP_SECRET?.trim();
+    if (!appSecret && process.env.NODE_ENV === "production") {
+      console.error("[Security] WHATSAPP_APP_SECRET is unset in production; rejecting webhook.");
+      return NextResponse.json(
+        { error: "Webhook verification secret is not configured." },
+        { status: 503 }
+      );
+    }
     if (appSecret) {
       const sigHeader = req.headers.get("x-hub-signature-256");
       const expectedSig =

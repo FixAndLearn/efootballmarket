@@ -13,7 +13,6 @@ import { getShortPlatformLabel, getShortPlaystyleLabel } from "@/lib/utils";
 import {
   computeCanvasImageFingerprint,
   parseEfootballSquadText,
-  scanScreenshotWithBrowserOcr,
 } from "@/lib/marketplace/screenshotAnalyzer";
 import { FairValueMeter } from "@/components/marketplace/FairValueMeter";
 import { ShareStatusCardButton } from "@/components/marketplace/ShareStatusCardButton";
@@ -129,7 +128,6 @@ export default function CreateListingPage() {
   const [uploadingImages, setUploadingImages] = useState(false);
   const [uploadError, setUploadError] = useState("");
   const [isDragOver, setIsDragOver] = useState(false);
-  const [ocrScanning, setOcrScanning] = useState(false);
   const [ocrAutoFilledFields, setOcrAutoFilledFields] = useState<string[]>([]);
   const [linkDataAutoVerified, setLinkDataAutoVerified] = useState(false);
   const [pastePanelOpen, setPastePanelOpen] = useState(false);
@@ -283,23 +281,8 @@ export default function CreateListingPage() {
           throw new Error(`"${file.name}" exceeds the 10MB limit.`);
         }
 
-        // Compute pre-watermark perceptual dHash + run non-blocking OCR on first screenshots
+        // Compute pre-watermark perceptual dHash fingerprint before upload
         const fp = await computeCanvasImageFingerprint(file).catch(() => null);
-        let detectedOvr: number | undefined;
-        if (images.length + i < 3) {
-          setOcrScanning(true);
-          try {
-            const facts = await scanScreenshotWithBrowserOcr(file);
-            if (facts) {
-              detectedOvr = facts.overallTeamStrength;
-              applyExtractedSquadFacts(facts, false);
-            }
-          } catch {
-            // non-blocking OCR fallback
-          } finally {
-            setOcrScanning(false);
-          }
-        }
 
         let processedFile = file;
         try {
@@ -316,7 +299,6 @@ export default function CreateListingPage() {
         if (fp?.dhashBits) formData.append("dhashBits", fp.dhashBits);
         if (fp?.width) formData.append("width", String(fp.width));
         if (fp?.height) formData.append("height", String(fp.height));
-        if (detectedOvr) formData.append("ocrOvr", String(detectedOvr));
 
         const res = await fetch("/api/upload", {
           method: "POST",
@@ -723,23 +705,14 @@ export default function CreateListingPage() {
             <p className="text-xs text-sx-red-text font-medium">{uploadError}</p>
           )}
 
-          {(ocrScanning || ocrAutoFilledFields.length > 0 || linkDataAutoVerified) && (
+          {(ocrAutoFilledFields.length > 0 || linkDataAutoVerified) && (
             <div className="rounded-lg bg-sx-green-tint border border-sx-green-border px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-sx-green-text font-semibold">
-                {ocrScanning ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                    <span>Scanning screenshot for OVR, Playstyle, Link status &amp; Players...</span>
-                  </>
-                ) : (
-                  <>
-                    <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                    <span>
-                      Auto-detected &amp; verified unique photo:{" "}
-                      <strong className="text-sx-ink">{ocrAutoFilledFields.join(" · ")}</strong>
-                    </span>
-                  </>
-                )}
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  Auto-detected from caption:{" "}
+                  <strong className="text-sx-ink">{ocrAutoFilledFields.join(" · ")}</strong>
+                </span>
               </div>
               {linkDataAutoVerified && (
                 <span className="px-2 py-0.5 rounded-full bg-sx-green text-white text-[10px] font-bold">

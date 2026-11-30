@@ -29,8 +29,17 @@ export function SupportHubWidget() {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
+  const setSupportOpen = (nextOpen: boolean) => {
+    setOpen(nextOpen);
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent("efm:support-widget-toggled", { detail: { open: nextOpen } })
+      );
+    }
+  };
+
   useEffect(() => {
-    const closeSupportWidget = () => setOpen(false);
+    const closeSupportWidget = () => setSupportOpen(false);
     window.addEventListener("efm:close-support-widget", closeSupportWidget);
     return () => window.removeEventListener("efm:close-support-widget", closeSupportWidget);
   }, []);
@@ -38,11 +47,11 @@ export function SupportHubWidget() {
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key === "Escape") setSupportOpen(false);
     };
     const onMouseDown = (e: MouseEvent) => {
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
-        setOpen(false);
+        setSupportOpen(false);
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -96,7 +105,7 @@ export function SupportHubWidget() {
     if (nextOpen) {
       window.dispatchEvent(new Event("efm:close-mobile-menu"));
     }
-    setOpen(nextOpen);
+    setSupportOpen(nextOpen);
   };
 
   return (

@@ -267,7 +267,7 @@ for (const theme of ["light", "dark"] as ThemeMode[]) {
   });
 }
 
-test("Interactive upgrades & TOC jump links behave accurately", async ({ page }) => {
+test("Interactive upgrades — homepage, browse & wanted flows behave accurately", async ({ page }) => {
   if (process.env.PLAYWRIGHT_BASE_URL) {
     test.slow();
   }
@@ -277,6 +277,9 @@ test("Interactive upgrades & TOC jump links behave accurately", async ({ page })
   const homeRes = await gotoAuditRoute(page, "/");
   expect(homeRes?.status(), "Unexpected status on /").toBeLessThan(400);
   await expect(page.locator("footer")).toBeVisible();
+  await expect(page.locator('[data-search-hydrated="1"]').first()).toBeAttached({
+    timeout: 15000,
+  });
   const heroSearch = page.getByRole("combobox", { name: "Search squads by player, OVR, or coach" });
   await expect(heroSearch).toBeVisible();
   await heroSearch.fill("gullit ios under 3k 3200+ swap");
@@ -398,6 +401,13 @@ test("Interactive upgrades & TOC jump links behave accurately", async ({ page })
   await expect(
     page.getByPlaceholder("e.g. Looking for 3200+ OVR with Blitz Curler Son + Vieira")
   ).toHaveValue(/iOS.*3200\+ OVR.*Gullit.*3,000/);
+});
+
+test("Interactive upgrades — pricing, escrow, legal, footer & safety routes behave accurately", async ({ page }) => {
+  if (process.env.PLAYWRIGHT_BASE_URL) {
+    test.slow();
+  }
+  await applyThemeBeforeLoad(page, "light");
 
   // 1. Live Fee & Payout Calculator on /pricing
   const pricingRes = await gotoAuditRoute(page, "/pricing");
@@ -473,6 +483,13 @@ test("Interactive upgrades & TOC jump links behave accurately", async ({ page })
   await expect(page.getByRole("heading", { name: "Page or Squad Not Found" })).toBeVisible();
   await expect(page.getByText("Browse verified listings")).toBeVisible();
   await expect(page.getByText("Check 07.../01... numbers")).toBeVisible();
+});
+
+test("Interactive upgrades — compare, listing detail, checkout & order 404 flows behave accurately", async ({ page }) => {
+  if (process.env.PLAYWRIGHT_BASE_URL) {
+    test.slow();
+  }
+  await applyThemeBeforeLoad(page, "light");
 
   // 7. Seller create-listing shows honest review notice (no "Goes live immediately") & compare page preset works
   const compareRouteRes = await gotoAuditRoute(page, "/compare");

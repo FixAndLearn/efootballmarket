@@ -6,6 +6,7 @@ import { Listing } from "@/types/database";
 import { ListingCard } from "@/components/marketplace/ListingCard";
 import { QuickInspectDrawer } from "@/components/marketplace/QuickInspectDrawer";
 import { SaveSearchAlertButton } from "@/components/marketplace/SaveSearchAlertButton";
+import { HomeMarketTiersStrip } from "@/components/home/HomeMarketTiersStrip";
 import { useFavoriteStatuses } from "@/hooks/useFavoriteStatuses";
 import { useCompareSquads } from "@/lib/compare/compareStore";
 import {
@@ -15,6 +16,7 @@ import {
   MarketTierTabId,
 } from "@/lib/home/homepageInsights";
 import {
+  countHiddenDuplicatesByPrimary,
   groupDuplicateReposts,
   matchesListingFacet,
 } from "@/lib/marketplace/listingFilters";
@@ -200,28 +202,14 @@ export function HomeSquadCatalog({
     [filteredRaw]
   );
 
-  const duplicateCountByPrimaryId = useMemo(() => {
-    const counts = new Map<string, number>();
-    if (duplicateGroup.hiddenDuplicates.length === 0) return counts;
-    const sigOf = (item: Listing) =>
-      [
-        item.seller_id || "",
-        (item.title || "").trim().toLowerCase().replace(/\s+/g, " "),
-        Number(item.overall_team_strength || 0),
-        Math.round(Number(item.price || 0)),
-        item.platform || "",
-      ].join("|");
-    const hiddenBySig = new Map<string, number>();
-    for (const dup of duplicateGroup.hiddenDuplicates) {
-      const s = sigOf(dup);
-      hiddenBySig.set(s, (hiddenBySig.get(s) || 0) + 1);
-    }
-    for (const p of duplicateGroup.primary) {
-      const c = hiddenBySig.get(sigOf(p)) || 0;
-      if (c > 0) counts.set(p.id, c);
-    }
-    return counts;
-  }, [duplicateGroup]);
+  const duplicateCountByPrimaryId = useMemo(
+    () =>
+      countHiddenDuplicatesByPrimary(
+        duplicateGroup.primary,
+        duplicateGroup.hiddenDuplicates
+      ),
+    [duplicateGroup]
+  );
 
   const filteredAll = showDuplicates ? filteredRaw : duplicateGroup.primary;
 
@@ -280,55 +268,13 @@ export function HomeSquadCatalog({
 
   return (
     <div className="space-y-4 sm:space-y-5 min-w-0 max-w-full">
-      {/* Live Market Tiers (100% computed from real DB rows) */}
-      {marketTiers.length > 0 && (
-        <div
-          role="group"
-          aria-label="Live market price tiers"
-          className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3"
-        >
-          {marketTiers.map((tier) => {
-            const targetTab = mapTierToTab(tier.id);
-            const isSelected = activeTab === targetTab;
-            return (
-              <button
-                key={tier.id}
-                type="button"
-                aria-pressed={isSelected}
-                onClick={() =>
-                  handleSelectTab(isSelected ? "all" : targetTab)
-                }
-                className={`text-left p-3 sm:p-3.5 rounded-xl border transition-colors cursor-pointer ${
-                  isSelected
-                    ? "bg-sx-green-tint border-sx-green-border"
-                    : "bg-sx-subtle hover:bg-sx-stone border-sx-border hover:border-sx-border-strong"
-                }`}
-              >
-                <span className="flex items-center justify-between gap-2 w-full">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-sx-muted truncate">
-                    {tier.title}
-                  </span>
-                  <span
-                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold shrink-0 ${
-                      isSelected
-                        ? "bg-sx-green text-white"
-                        : "bg-sx-canvas border border-sx-border text-sx-ink"
-                    }`}
-                  >
-                    {tier.count}
-                  </span>
-                </span>
-                <span className="block text-sm sm:text-base font-extrabold font-mono text-sx-ink mt-1">
-                  {tier.headlineStat}
-                </span>
-                <span className="block text-[11px] text-sx-muted mt-0.5 truncate">
-                  {tier.sublabel}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      )}
+      <HomeMarketTiersStrip
+        tiers={marketTiers}
+        activeTab={activeTab}
+        mapTierToTab={mapTierToTab}
+        onSelectTab={handleSelectTab}
+        allTabId="all"
+      />
 
       {/* Filter Pills + Zero-Latency Client Sort */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">

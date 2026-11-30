@@ -112,7 +112,7 @@ function SellerVerificationContent() {
         <ArrowLeft className="h-4 w-4" /> Seller dashboard
       </Link>
 
-      <section className="relative overflow-hidden rounded-3xl border border-sx-green-border bg-gradient-to-br from-sx-green-tint/70 via-pitch-surface to-pitch-card p-5 shadow-xl sm:p-8">
+      <section className="relative overflow-hidden rounded-3xl border border-sx-green-border bg-gradient-to-br from-sx-green-tint via-pitch-surface to-pitch-card p-5 shadow-xl sm:p-8">
         <div className="pointer-events-none absolute -right-10 -top-10 h-56 w-56 rounded-full bg-sx-green-tint blur-3xl" />
         <div className="relative flex items-start gap-4">
           <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-sx-green-border bg-sx-green-tint text-sx-green-text">

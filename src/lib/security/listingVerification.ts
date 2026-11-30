@@ -107,27 +107,12 @@ export function extractStrengthFromText(text: string): number | null {
 }
 
 /**
- * Optional OCR. Skip spawning heavy node workers inside serverless Vercel lambdas
- * (the browser performs live Tesseract OCR pre-upload, and sharp perceptual hashes
- * enforce screenshot uniqueness on the server).
+ * Optional OCR hook. Server verification relies on deterministic SHA-256 +
+ * perceptual hash duplicate blocking and queues unverified screenshots for
+ * admin review rather than spawning heavy WASM workers.
  */
-async function tryOcr(buffer: Buffer): Promise<string | null> {
-  if (process.env.VERCEL === "1" || process.env.DISABLE_SERVER_OCR === "1") {
-    return null;
-  }
-  try {
-    const dynamicRequire = eval("require") as NodeRequire;
-    const tesseract = dynamicRequire("tesseract.js");
-    const timeoutPromise = new Promise<null>((resolve) =>
-      setTimeout(() => resolve(null), 3000)
-    );
-    const recognizePromise = tesseract
-      .recognize(buffer, "eng")
-      .then((res: any) => (typeof res?.data?.text === "string" ? res.data.text : null));
-    return await Promise.race([recognizePromise, timeoutPromise]);
-  } catch {
-    return null;
-  }
+async function tryOcr(_buffer: Buffer): Promise<string | null> {
+  return null;
 }
 
 /**

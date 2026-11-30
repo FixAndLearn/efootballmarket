@@ -141,9 +141,9 @@ export async function POST(
       );
     }
 
-    if (order.status !== "completed") {
+    if (order.status !== "completed" && order.status !== "recall_window") {
       return NextResponse.json(
-        { error: "Seller ratings can only be submitted once the order is completed." },
+        { error: "Seller ratings unlock once you confirm squad handover (recall hold or completed)." },
         { status: 400 }
       );
     }

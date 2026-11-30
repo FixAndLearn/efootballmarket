@@ -1,6 +1,5 @@
 "use client";
 
-import { AdBanner } from "@/components/common/AdBanner";
 import { Button } from "@/components/ui/Button";
 import { useAuth } from "@/hooks/useAuth";
 import { getCategoryLabel } from "@/lib/data/editorialGuides";
@@ -455,12 +454,6 @@ export function NewsFeedClient({
           )}
         </div>
       )}
-
-      <AdBanner
-        slot="news_feed_bottom"
-        format="horizontal"
-        hasContent={filteredArticles.length >= 4}
-      />
     </div>
   );
 }

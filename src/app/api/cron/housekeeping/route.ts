@@ -83,7 +83,7 @@ export async function GET(req: NextRequest) {
       const { data: deliveredOrders, error: deliveredErr } = await supabase
         .from("orders")
         .select("id, buyer_id, seller_id, order_number")
-        .eq("status", "seller_delivered");
+        .in("status", ["seller_delivered", "buyer_reviewing"]);
 
       if (deliveredErr) {
         results.errors.push(`Step 1 order fetch error: ${deliveredErr.message}`);

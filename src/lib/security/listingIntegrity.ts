@@ -90,7 +90,7 @@ export async function checkListingIntegrity(
 }
 
 /**
- * Image reuse across listings. Runs on the hashes produced at upload time.
+ * Image reuse across listings. Runs against the unified listing_image_fingerprints store.
  */
 export async function checkImageReuse(
   client: SupabaseClient,
@@ -100,10 +100,10 @@ export async function checkImageReuse(
   if (hashes.length === 0) return [];
 
   const { data: others, error } = await client
-    .from("listing_fingerprints")
-    .select("listing_id, seller_id, image_hashes")
+    .from("listing_image_fingerprints")
+    .select("listing_id, seller_id, sha256_hash, phash_bits")
+    .not("listing_id", "is", null)
     .neq("listing_id", listingId)
-    .not("image_hashes", "is", null)
     .limit(500);
 
   if (error || !others) return [];
@@ -111,31 +111,28 @@ export async function checkImageReuse(
   const parseHash = (value: string) => {
     if (value.startsWith("exact:")) return { kind: "exact", value: value.slice(6) };
     if (value.startsWith("phash:")) return { kind: "perceptual", value: value.slice(6) };
-    // Legacy rows stored bare 64-bit perceptual hashes.
     return { kind: "perceptual", value };
   };
 
   const flags: IntegrityFlag[] = [];
   for (const other of others) {
-    const theirs: string[] = other.image_hashes ?? [];
     for (const mineValue of hashes) {
       const mine = parseHash(mineValue);
-      for (const theirValue of theirs) {
-        const theirsHash = parseHash(theirValue);
-        const reused = mine.kind === "exact" && theirsHash.kind === "exact"
-          ? mine.value === theirsHash.value
-          : mine.kind === "perceptual" && theirsHash.kind === "perceptual"
-            ? hashDistance(mine.value, theirsHash.value) <= NEAR_DUPLICATE_DISTANCE
-            : false;
-        if (reused) {
-          flags.push({
-            kind: "image_reuse",
-            severity: "review",
-            message:
-              "A screenshot on this listing is already in use on another listing. The same photos usually mean the account is not really being sold twice.",
-          });
-          return flags;
-        }
+      const reused =
+        mine.kind === "exact"
+          ? Boolean(other.sha256_hash && mine.value === other.sha256_hash)
+          : Boolean(
+              other.phash_bits &&
+                hashDistance(mine.value, other.phash_bits) <= NEAR_DUPLICATE_DISTANCE
+            );
+      if (reused) {
+        flags.push({
+          kind: "image_reuse",
+          severity: "review",
+          message:
+            "A screenshot on this listing is already in use on another listing. The same photos usually mean the account is not really being sold twice.",
+        });
+        return flags;
       }
     }
   }

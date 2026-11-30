@@ -2,32 +2,29 @@
 
 import React, { useMemo, useState } from "react";
 import Link from "next/link";
-import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { Listing, Platform } from "@/types/database";
 import {
   ArrowRight,
-  Coins,
-  Eye,
-  Flame,
   LayoutGrid,
-  Lock,
   Repeat2,
   RotateCcw,
   Scale,
   SearchX,
   SlidersHorizontal,
-  Sparkles,
   TableProperties,
   TrendingUp,
   X,
 } from "lucide-react";
 import { getButtonClasses } from "@/components/ui/Button";
 import { ListingCard } from "./ListingCard";
+import { ListingTableView } from "./ListingTableView";
+import {
+  BrowseMatchmakerPanel,
+  type MatchmakerGoal,
+} from "./BrowseMatchmakerPanel";
 import { QuickInspectDrawer } from "./QuickInspectDrawer";
 import { SaveSearchAlertButton } from "./SaveSearchAlertButton";
-import { CompareButton } from "./CompareButton";
-import { AdBanner } from "@/components/common/AdBanner";
 import { useRealtimeListings } from "@/hooks/useRealtimeListings";
 import { useFavoriteStatuses } from "@/hooks/useFavoriteStatuses";
 import {
@@ -37,15 +34,11 @@ import {
 import {
   buildPreFilledWantedHref,
   computeMarketSnapshot,
+  countHiddenDuplicatesByPrimary,
   groupDuplicateReposts,
   type BrowseFacetsSummary,
 } from "@/lib/marketplace/listingFilters";
-import {
-  formatCompactNumber,
-  formatCurrency,
-  formatSmartListingTitle,
-  getShortPlatformLabel,
-} from "@/lib/utils";
+import { formatCurrency, formatSmartListingTitle } from "@/lib/utils";
 
 export interface ListingGridProps {
   listings: Listing[];
@@ -72,8 +65,6 @@ export interface ListingGridProps {
   initialViewMode?: "grid" | "table";
   initialOpenMatchmaker?: boolean;
 }
-
-type MatchmakerGoal = "epics" | "ovr" | "budget" | "swap";
 
 function syncUiParamInUrl(key: "view" | "matchmaker", value: string | null) {
   if (typeof window === "undefined") return;
@@ -148,30 +139,14 @@ export function ListingGrid({
 
   const duplicateGroup = useMemo(() => groupDuplicateReposts(listings), [listings]);
 
-  const duplicateCountByPrimaryId = useMemo(() => {
-    const counts = new Map<string, number>();
-    if (duplicateGroup.hiddenDuplicates.length === 0) return counts;
-
-    const sigOf = (item: Listing) =>
-      [
-        item.seller_id || "",
-        (item.title || "").trim().toLowerCase().replace(/\s+/g, " "),
-        Number(item.overall_team_strength || 0),
-        Math.round(Number(item.price || 0)),
-        item.platform || "",
-      ].join("|");
-
-    const hiddenBySig = new Map<string, number>();
-    for (const dup of duplicateGroup.hiddenDuplicates) {
-      const s = sigOf(dup);
-      hiddenBySig.set(s, (hiddenBySig.get(s) || 0) + 1);
-    }
-    for (const p of duplicateGroup.primary) {
-      const c = hiddenBySig.get(sigOf(p)) || 0;
-      if (c > 0) counts.set(p.id, c);
-    }
-    return counts;
-  }, [duplicateGroup]);
+  const duplicateCountByPrimaryId = useMemo(
+    () =>
+      countHiddenDuplicatesByPrimary(
+        duplicateGroup.primary,
+        duplicateGroup.hiddenDuplicates
+      ),
+    [duplicateGroup]
+  );
 
   const visibleListings = showDuplicates ? listings : duplicateGroup.primary;
   const marketSnapshot = useMemo(() => computeMarketSnapshot(listings), [listings]);
@@ -436,151 +411,17 @@ export function ListingGrid({
 
       {/* Optional 3-Tap Squad Matchmaker Panel */}
       {showMatchmaker && listings.length > 0 && (
-        <div className="rounded-xl bg-sx-subtle border border-sx-green-border p-4 space-y-4">
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <h2 className="text-sm font-bold text-sx-ink font-display">
-                3-Tap Squad Matchmaker
-              </h2>
-              <p className="text-[11px] text-sx-muted">
-                Picks the top 2 live squads from this view matching your device, KES ceiling, and goal.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => toggleMatchmaker(false)}
-              aria-label="Close matchmaker"
-              className="p-1.5 rounded-md text-sx-muted hover:text-sx-ink cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-            <div>
-              <span className="block text-[10.5px] font-bold uppercase tracking-wider text-sx-muted mb-1.5">
-                1. Device
-              </span>
-              <div className="flex flex-wrap gap-1.5">
-                {[
-                  { id: "all" as const, label: "Any" },
-                  { id: "android" as const, label: "Android" },
-                  { id: "ios" as const, label: "iOS" },
-                ].map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => setMatchDevice(opt.id)}
-                    className={`px-2.5 py-1 rounded-full border font-semibold cursor-pointer ${
-                      matchDevice === opt.id
-                        ? "bg-sx-green border-sx-green text-white"
-                        : "bg-sx-canvas border-sx-border text-sx-ink"
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <span className="block text-[10.5px] font-bold uppercase tracking-wider text-sx-muted mb-1.5">
-                2. Max Budget
-              </span>
-              <div className="flex flex-wrap gap-1.5">
-                {[1500, 3000, 5000, 15000].map((cap) => (
-                  <button
-                    key={cap}
-                    type="button"
-                    onClick={() => setMatchBudget(cap)}
-                    className={`px-2.5 py-1 rounded-full border font-mono font-semibold cursor-pointer ${
-                      matchBudget === cap
-                        ? "bg-sx-green border-sx-green text-white"
-                        : "bg-sx-canvas border-sx-border text-sx-ink"
-                    }`}
-                  >
-                    {cap >= 15000 ? "All" : `<=${cap / 1000}K`}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <span className="block text-[10.5px] font-bold uppercase tracking-wider text-sx-muted mb-1.5">
-                3. Priority
-              </span>
-              <div className="flex flex-wrap gap-1.5">
-                {[
-                  { id: "epics" as const, label: "Most Epics" },
-                  { id: "ovr" as const, label: "Highest OVR" },
-                  { id: "budget" as const, label: "Lowest KES" },
-                  { id: "swap" as const, label: "Swap Open" },
-                ].map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => setMatchGoal(opt.id)}
-                    className={`px-2.5 py-1 rounded-full border font-semibold cursor-pointer ${
-                      matchGoal === opt.id
-                        ? "bg-sx-green border-sx-green text-white"
-                        : "bg-sx-canvas border-sx-border text-sx-ink"
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          {matchmakerPicks.length > 0 && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
-              {matchmakerPicks.map((pick, idx) => {
-                const epics =
-                  (pick.epic_players_count || 0) + (pick.big_time_players_count || 0);
-                return (
-                  <div
-                    key={pick.id}
-                    className="rounded-xl bg-sx-canvas border border-sx-border p-3 flex items-center justify-between gap-3"
-                  >
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex items-center gap-1.5 text-[10.5px] font-mono font-bold text-sx-green-text uppercase">
-                        <span>Match #{idx + 1}</span>
-                        <span>&middot;</span>
-                        <span>{getShortPlatformLabel(pick.platform)}</span>
-                      </div>
-                      <p className="text-xs font-bold text-sx-ink truncate">
-                        {formatSmartListingTitle(pick)}
-                      </p>
-                      <p className="text-[11px] font-mono text-sx-muted">
-                        {pick.overall_team_strength} OVR &middot; {epics} Epics &middot;{" "}
-                        {pick.coin_balance || 0} Coins &middot;{" "}
-                        <strong className="text-sx-ink">
-                          {formatCurrency(pick.price, pick.currency)}
-                        </strong>
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => setQuickInspectListing(pick)}
-                        className="px-2.5 py-1.5 rounded-lg bg-sx-subtle border border-sx-border hover:border-sx-green text-[11px] font-bold text-sx-ink cursor-pointer"
-                      >
-                        Peek
-                      </button>
-                      <Link
-                        href={`/listings/${pick.id}`}
-                        className="px-2.5 py-1.5 rounded-lg bg-sx-green text-white text-[11px] font-bold"
-                      >
-                        Inspect
-                      </Link>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
+        <BrowseMatchmakerPanel
+          matchDevice={matchDevice}
+          onChangeDevice={setMatchDevice}
+          matchBudget={matchBudget}
+          onChangeBudget={setMatchBudget}
+          matchGoal={matchGoal}
+          onChangeGoal={setMatchGoal}
+          picks={matchmakerPicks}
+          onClose={() => toggleMatchmaker(false)}
+          onQuickInspect={(sq) => setQuickInspectListing(sq)}
+        />
       )}
 
       {listings.length === 0 ? (
@@ -652,146 +493,10 @@ export function ListingGrid({
           )}
         </div>
       ) : viewMode === "table" ? (
-        <div className="space-y-4">
-          <div className="overflow-x-auto rounded-xl border border-sx-border bg-sx-canvas">
-            <table className="w-full min-w-[780px] border-collapse text-left text-xs">
-              <thead>
-                <tr className="border-b border-sx-border bg-sx-subtle text-[11px] font-mono uppercase tracking-wider text-sx-muted">
-                  <th className="p-3">Squad</th>
-                  <th className="p-3">Device</th>
-                  <th className="p-3">OVR</th>
-                  <th className="p-3">Epics</th>
-                  <th className="p-3">Coins</th>
-                  <th className="p-3">Konami ID</th>
-                  <th className="p-3">Ask (KES)</th>
-                  <th className="p-3 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-sx-border">
-                {visibleListings.map((listing) => {
-                  const thumb =
-                    listing.images?.find((img) => img.is_primary)?.image_url ||
-                    listing.images?.[0]?.image_url;
-                  const canOptimize =
-                    Boolean(thumb) &&
-                    (thumb!.startsWith("/") ||
-                      thumb!.includes(".supabase.co") ||
-                      thumb!.includes("images.unsplash.com"));
-                  const epics =
-                    (listing.epic_players_count || 0) +
-                    (listing.big_time_players_count || 0);
-                  const title = formatSmartListingTitle(listing);
-                  const isUnlinked = listing.konami_id_status === "unlinked";
-                  return (
-                    <tr
-                      key={listing.id}
-                      className="hover:bg-sx-subtle/70 transition-colors"
-                    >
-                      <td className="p-3 max-w-[260px]">
-                        <div className="flex items-center gap-2.5">
-                          <div className="relative w-12 h-9 rounded-md overflow-hidden bg-sx-stone border border-sx-border shrink-0">
-                            {thumb ? (
-                              <Image
-                                src={thumb}
-                                alt=""
-                                fill
-                                sizes="48px"
-                                unoptimized={!canOptimize}
-                                className="object-cover"
-                              />
-                            ) : (
-                              <span className="w-full h-full flex items-center justify-center text-[10px] font-mono font-bold text-sx-muted">
-                                {listing.overall_team_strength}
-                              </span>
-                            )}
-                          </div>
-                          <div className="min-w-0">
-                            <Link
-                              href={`/listings/${listing.id}`}
-                              className="font-bold text-sx-ink hover:text-sx-green-text line-clamp-1"
-                            >
-                              {title}
-                            </Link>
-                            <span className="inline-flex flex-wrap items-center gap-1.5 text-[11px] text-sx-muted truncate">
-                              <span>{listing.manager_name || "Manager unlisted"}</span>
-                              {listing.allows_swap && (
-                                <span
-                                  title={listing.swap_preferences || "Open to squad trade-in"}
-                                  className="text-sx-green-text font-semibold"
-                                >
-                                  &middot; Swap Open
-                                </span>
-                              )}
-                              {Number(listing.views_count || 0) >= 180 && (
-                                <span className="inline-flex items-center gap-0.5 text-sx-amber-text font-semibold">
-                                  <Flame className="w-3 h-3" />
-                                  {formatCompactNumber(Number(listing.views_count))} views
-                                </span>
-                              )}
-                            </span>
-                          </div>
-                        </div>
-                      </td>
-                      <td className="p-3 font-semibold text-sx-ink whitespace-nowrap">
-                        {getShortPlatformLabel(listing.platform)}
-                      </td>
-                      <td className="p-3 font-mono font-bold text-sx-green-text whitespace-nowrap">
-                        {listing.overall_team_strength}
-                      </td>
-                      <td className="p-3 font-mono text-sx-ink whitespace-nowrap">
-                        <span className="inline-flex items-center gap-1">
-                          <Sparkles className="w-3 h-3 text-sx-amber-text" />
-                          {epics}
-                        </span>
-                      </td>
-                      <td className="p-3 font-mono text-sx-ink whitespace-nowrap">
-                        <span className="inline-flex items-center gap-1">
-                          <Coins className="w-3 h-3 text-sx-amber-text" />
-                          {formatCompactNumber(listing.coin_balance || 0)}
-                        </span>
-                      </td>
-                      <td className="p-3 whitespace-nowrap">
-                        <span
-                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10.5px] font-semibold ${
-                            isUnlinked
-                              ? "bg-sx-green-tint border-sx-green-border text-sx-green-text"
-                              : "bg-sx-subtle border-sx-border text-sx-ink"
-                          }`}
-                        >
-                          <Lock className="w-2.5 h-2.5" />
-                          <span>{isUnlinked ? "Unlinked" : "Changeable"}</span>
-                        </span>
-                      </td>
-                      <td className="p-3 font-mono font-extrabold text-sx-ink whitespace-nowrap">
-                        {formatCurrency(listing.price, listing.currency)}
-                      </td>
-                      <td className="p-3 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => setQuickInspectListing(listing)}
-                            aria-label={`Quick peek ${title}`}
-                            className="h-8 px-2.5 rounded-full border border-sx-border bg-sx-subtle hover:border-sx-green text-[11px] font-bold text-sx-ink inline-flex items-center gap-1 cursor-pointer"
-                          >
-                            <Eye className="w-3 h-3" />
-                            <span>Peek</span>
-                          </button>
-                          <CompareButton listing={listing} variant="pill" />
-                          <Link
-                            href={`/listings/${listing.id}`}
-                            className="h-8 px-3 rounded-full bg-sx-green text-white text-[11px] font-bold inline-flex items-center"
-                          >
-                            Buy
-                          </Link>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
+        <ListingTableView
+          listings={visibleListings}
+          onQuickInspect={(sq) => setQuickInspectListing(sq)}
+        />
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
           {visibleListings.map((listing, index) => (
@@ -809,11 +514,6 @@ export function ListingGrid({
                 }
                 onQuickInspect={(sq) => setQuickInspectListing(sq)}
               />
-              {index === 5 && visibleListings.length > 6 && (
-                <div className="col-span-full">
-                  <AdBanner slot="browse_in_feed_grid" format="in-feed" hasContent={true} />
-                </div>
-              )}
             </React.Fragment>
           ))}
         </div>

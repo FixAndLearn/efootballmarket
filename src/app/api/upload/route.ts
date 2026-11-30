@@ -121,7 +121,7 @@ export async function POST(req: NextRequest) {
       try {
         const adminDb = createAdminClient();
 
-        // 1. Check listing_image_fingerprints (upload vault)
+        // Check unified listing_image_fingerprints (includes backfilled legacy squad hashes)
         const { data: recentPrints } = await adminDb
           .from("listing_image_fingerprints")
           .select(
@@ -159,49 +159,6 @@ export async function POST(req: NextRequest) {
               },
               { status: 409 }
             );
-          }
-        }
-
-        // 2. Also compare against legacy listing_fingerprints (11 existing squads)
-        const { data: legacyRows } = await adminDb
-          .from("listing_fingerprints")
-          .select("seller_id, image_hashes, listing:listings(status)")
-          .not("image_hashes", "is", null)
-          .limit(400);
-
-        for (const legacy of legacyRows || []) {
-          const listingRel = Array.isArray((legacy as any).listing)
-            ? (legacy as any).listing[0]
-            : (legacy as any).listing;
-          const isSold = listingRel?.status === "sold";
-          if (legacy.seller_id === user.id && !isSold) continue;
-
-          for (const tagged of (legacy.image_hashes as string[]) || []) {
-            if (tagged === `exact:${sha256Hash}`) {
-              return NextResponse.json(
-                {
-                  error:
-                    "Duplicate Screenshot Blocked: This screenshot already exists on another eFootballMarket listing.",
-                  code: "DUPLICATE_SCREENSHOT",
-                },
-                { status: 409 }
-              );
-            }
-            const bits = tagged.startsWith("phash:")
-              ? tagged.slice(6)
-              : /^[01]{64}$/.test(tagged)
-                ? tagged
-                : null;
-            if (bits && serverPhash && hashDistance(bits, serverPhash) <= NEAR_DUPLICATE_DISTANCE) {
-              return NextResponse.json(
-                {
-                  error:
-                    "Duplicate Screenshot Blocked: This screenshot closely matches an existing squad listing.",
-                  code: "DUPLICATE_SCREENSHOT",
-                },
-                { status: 409 }
-              );
-            }
           }
         }
       } catch (guardErr) {

@@ -7,7 +7,6 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { DetailTabLink } from "@/components/ui/DetailTabLink";
 import { Input } from "@/components/ui/Input";
-import { AdBanner } from "@/components/common/AdBanner";
 import { useAuth } from "@/hooks/useAuth";
 import { isSuperAdminEmail, isUserAdmin } from "@/lib/security/adminAuth";
 import { createClient } from "@/lib/supabase/client";
@@ -49,6 +48,8 @@ import {
 import { calculateTournamentFee } from "@/lib/utils/tournamentFee";
 import { QuietAlertOptIn } from "@/components/common/QuietAlertOptIn";
 import { saveTournamentRegistrationDraft } from "@/lib/tournaments/registrationDraft";
+import { TournamentAuthModal } from "@/components/tournaments/TournamentAuthModal";
+import { TournamentScoreModal } from "@/components/tournaments/TournamentScoreModal";
 
 interface TournamentsPageProps {
   /** Rendered on the server so the cup list is in the HTML, not in a spinner. */
@@ -988,108 +989,12 @@ export default function TournamentsClient({ initialTournaments = [] }: Tournamen
         </div>
       </div>
 
-      {/* Tournament bracket utility screen — ads disabled */}
-      <AdBanner
-        slot="tournaments_bottom"
-        format="horizontal"
-        hasContent={false}
-      />
-
       {/* MODAL 0: Community Membership Required Guard Modal */}
       {isAuthRequiredOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md animate-in fade-in">
-          <div className="w-full max-w-md bg-pitch-surface border border-pitch-border rounded-3xl shadow-2xl overflow-hidden flex flex-col">
-            <div className="p-6 border-b border-pitch-border bg-gradient-to-r from-amber-950/60 via-pitch-card to-pitch-surface flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-2xl bg-sx-amber-tint border border-sx-amber-border text-sx-amber-text flex items-center justify-center">
-                  <Lock className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="text-base font-bold text-sx-ink">Community Registration Required</h3>
-                  <p className="text-xs text-sx-amber-text/90 font-medium">Official Tournament Entry Protocol</p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsAuthRequiredOpen(false)}
-                className="p-1.5 rounded-lg text-sx-muted hover:text-sx-ink hover:bg-sx-stone transition"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="p-6 space-y-5">
-              <div className="space-y-2">
-                <h4 className="text-sm font-bold text-sx-ink font-display">
-                  Only Registered Members Can Join Tournaments
-                </h4>
-                <p className="text-xs text-sx-ink-soft leading-relaxed">
-                  A registered community account ties each entry to a player record and payout contact. The tournament desk reviews and arranges any prize payment manually after the final result.
-                </p>
-              </div>
-
-              {/* Requirement Checklist */}
-              <div className="space-y-2.5 p-4 rounded-2xl bg-pitch-card border border-pitch-border/70 text-xs">
-                <div className="flex items-start gap-2.5 text-sx-ink-soft">
-                  <ShieldCheck className="w-4 h-4 text-sx-green-text shrink-0 mt-0.5" />
-                  <div>
-                    <strong className="text-sx-ink">Fair Play & No Multiple Slots:</strong> One slot per registered community account.
-                  </div>
-                </div>
-                <div className="flex items-start gap-2.5 text-sx-ink-soft">
-                  <Award className="w-4 h-4 text-sx-amber-text shrink-0 mt-0.5" />
-                  <div>
-                    <strong className="text-sx-ink">Manual Prize Payout:</strong> A recorded winner triggers a desk alert; a staff member must arrange any M-Pesa prize payment. Timing varies, and the bracket page does not show payout completion.
-                  </div>
-                </div>
-                <div className="flex items-start gap-2.5 text-sx-ink-soft">
-                  <Swords className="w-4 h-4 text-sx-info-text shrink-0 mt-0.5" />
-                  <div>
-                    <strong className="text-sx-ink">Live Match Rooms:</strong> Direct access to opponents, bracket updates, and score submission.
-                  </div>
-                </div>
-              </div>
-
-              {selectedTourney && (
-                <div className="p-3 rounded-xl bg-sx-subtle border border-sx-border flex items-center justify-between text-xs">
-                  <span className="text-sx-muted truncate max-w-[200px]">
-                    Target: <strong className="text-sx-ink">{selectedTourney.title}</strong>
-                  </span>
-                  <span className="text-sx-amber-text font-bold shrink-0">
-                    Prize: {formatCurrency(selectedTourney.prize_pool_kes, "KES")}
-                  </span>
-                </div>
-              )}
-
-              {/* Action Buttons */}
-              <div className="space-y-2.5 pt-1">
-                <Link
-                  href="/register?redirect=/tournaments"
-                  className="w-full inline-flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-black font-extrabold text-xs shadow-lg shadow-amber-500/20 transition text-center"
-                >
-                  <UserPlus className="w-4 h-4" />
-                  <span>Create Free Account & Join Tournament</span>
-                </Link>
-
-                <Link
-                  href="/login?redirect=/tournaments"
-                  className="w-full inline-flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-pitch-card hover:bg-sx-stone border border-pitch-border text-sx-ink font-bold text-xs transition text-center"
-                >
-                  <LogIn className="w-4 h-4" />
-                  <span>Already Have an Account? Log In</span>
-                </Link>
-
-                <button
-                  type="button"
-                  onClick={() => setIsAuthRequiredOpen(false)}
-                  className="w-full py-2 text-xs text-sx-muted hover:text-sx-muted text-center transition"
-                >
-                  Maybe Later
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
+        <TournamentAuthModal
+          selectedTourney={selectedTourney}
+          onClose={() => setIsAuthRequiredOpen(false)}
+        />
       )}
 
       {/* MODAL 1: Registration Modal */}
@@ -1364,91 +1269,19 @@ export default function TournamentsClient({ initialTournaments = [] }: Tournamen
 
       {/* MODAL 3: Submit / Post Match Score */}
       {isScoreOpen && selectedMatch && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in">
-          <div className="w-full max-w-md bg-pitch-surface border border-pitch-border rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
-            <div className="p-6 border-b border-pitch-border bg-pitch-card/60 flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-sx-amber-tint text-sx-amber-text flex items-center justify-center">
-                  <Swords className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="text-base font-bold text-sx-ink">Post Match Score</h3>
-                  <p className="text-xs text-sx-muted">{selectedMatch.round} | Match #{selectedMatch.match_number}</p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsScoreOpen(false)}
-                className="p-1.5 rounded-lg text-sx-muted hover:text-sx-ink hover:bg-sx-stone"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSubmitScore} className="p-6 overflow-y-auto space-y-4">
-              {scoreError && (
-                <div className="p-3 rounded-xl bg-sx-red-tint border border-sx-red-border text-sx-red-text text-xs">
-                  {scoreError}
-                </div>
-              )}
-
-              <div className="p-4 rounded-2xl bg-pitch-card border border-pitch-border space-y-4">
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-xs font-bold text-sx-ink flex-1 truncate">
-                    {selectedMatch.player1_name}
-                  </span>
-                  <input
-                    type="number"
-                    min="0"
-                    max="99"
-                    value={score1}
-                    onChange={(e) => setScore1(e.target.value)}
-                    className="w-16 px-3 py-2 text-center text-lg font-bold font-mono rounded-xl bg-sx-stone border border-sx-border-strong text-sx-ink focus:outline-none focus:border-amber-500"
-                    required
-                  />
-                </div>
-
-                <div className="flex items-center justify-between gap-3 border-t border-sx-border pt-3">
-                  <span className="text-xs font-bold text-sx-ink flex-1 truncate">
-                    {selectedMatch.player2_name}
-                  </span>
-                  <input
-                    type="number"
-                    min="0"
-                    max="99"
-                    value={score2}
-                    onChange={(e) => setScore2(e.target.value)}
-                    className="w-16 px-3 py-2 text-center text-lg font-bold font-mono rounded-xl bg-sx-stone border border-sx-border-strong text-sx-ink focus:outline-none focus:border-amber-500"
-                    required
-                  />
-                </div>
-              </div>
-
-              <Input
-                label="Konami In-game Match Room Code (Optional)"
-                placeholder="e.g. 9812-4512"
-                value={matchCode}
-                onChange={(e) => setMatchCode(e.target.value)}
-              />
-
-              <div className="text-[11px] text-sx-muted">
-                Note: Submitting this score will automatically advance the winner into the next bracket match. If this is the Grand Final, the winner will be crowned Tournament Champion!
-              </div>
-
-              <div className="pt-2">
-                <Button
-                  type="submit"
-                  variant="gold"
-                  size="lg"
-                  className="w-full font-bold"
-                  isLoading={submittingScore}
-                >
-                  Confirm & Advance Winner
-                </Button>
-              </div>
-            </form>
-          </div>
-        </div>
+        <TournamentScoreModal
+          selectedMatch={selectedMatch}
+          score1={score1}
+          onChangeScore1={setScore1}
+          score2={score2}
+          onChangeScore2={setScore2}
+          matchCode={matchCode}
+          onChangeMatchCode={setMatchCode}
+          scoreError={scoreError}
+          submittingScore={submittingScore}
+          onClose={() => setIsScoreOpen(false)}
+          onSubmit={handleSubmitScore}
+        />
       )}
     </div>
   );
