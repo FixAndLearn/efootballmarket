@@ -358,6 +358,9 @@ test("Interactive upgrades & TOC jump links behave accurately", async ({ page })
 
   const deepMatchmakerRes = await gotoAuditRoute(page, "/browse?matchmaker=1&view=table");
   expect(deepMatchmakerRes?.status(), "Unexpected status on /browse?matchmaker=1&view=table").toBeLessThan(400);
+  await expect(page.locator('[data-filters-hydrated="1"]').first()).toBeAttached({
+    timeout: 15000,
+  });
   if ((await page.locator("table thead").count()) > 0) {
     await expect(page.getByText("1. Device")).toBeVisible();
     await expect(page.locator("table thead")).toBeVisible();

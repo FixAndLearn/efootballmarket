@@ -1405,7 +1405,10 @@ export function DirectCheckoutForm({
         </div>
 
         {/* RIGHT COLUMN (lg:col-span-5): Sticky Squad Summary + Seller Trust + 4-Step Roadmap */}
-        <aside className="lg:col-span-5 space-y-4 lg:sticky lg:top-20">
+        <section
+          aria-label="Squad Order Summary & Escrow Roadmap"
+          className="lg:col-span-5 space-y-4 lg:sticky lg:top-20"
+        >
           {/* Squad & Fee Summary Card */}
           <div className="rounded-2xl bg-sx-canvas border border-sx-border p-4 sm:p-5 space-y-4 shadow-panel">
             <div className="flex items-center gap-3.5">
@@ -1592,7 +1595,7 @@ export function DirectCheckoutForm({
               </li>
             </ol>
           </div>
-        </aside>
+        </section>
       </div>
     </div>
   );
