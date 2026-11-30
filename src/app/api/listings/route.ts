@@ -187,16 +187,15 @@ export async function POST(req: NextRequest) {
     }
 
     // Do not let a suspended account bypass moderation by creating a fresh
-    // listing. Read suspension from the authenticated user's profile before
-    // the service-role profile upsert below.
-    const { data: sellerProfile, error: sellerProfileError } = await supabase
-      .from("profiles")
-      .select("role, is_suspended")
-      .eq("id", user.id)
-      .maybeSingle();
+    // listing. Read suspension & role via SECURITY DEFINER `get_my_profile()`
+    // because restricted profile columns are not directly selectable by `authenticated`.
+    const { data: sellerProfileRows, error: sellerProfileError } = await supabase.rpc("get_my_profile");
     if (sellerProfileError) {
       return NextResponse.json({ error: "Could not verify account status. Please try again." }, { status: 503 });
     }
+    const sellerProfile = Array.isArray(sellerProfileRows)
+      ? sellerProfileRows[0] ?? null
+      : sellerProfileRows ?? null;
     if (sellerProfile?.is_suspended) {
       return NextResponse.json({ error: "Suspended accounts cannot create or publish listings." }, { status: 403 });
     }
@@ -246,12 +245,20 @@ export async function POST(req: NextRequest) {
       console.warn("adminSupabase profile upsert exception:", err.message);
     }
 
-    // Fallback: Provision profile via authenticated user client
+    // Fallback: Provision safe profile columns via authenticated user client
     if (!profileReady) {
       try {
+        const safeUserProfileData = {
+          id: user.id,
+          username: fallbackUsername,
+          first_name: firstName,
+          last_name: lastName,
+          phone_number: phoneNumber,
+          country: "KEN",
+        };
         const { error: userProfileErr } = await supabase
           .from("profiles")
-          .upsert(profileData, { onConflict: "id", ignoreDuplicates: true });
+          .upsert(safeUserProfileData, { onConflict: "id", ignoreDuplicates: true });
 
         if (userProfileErr) {
           console.warn("supabase user profile upsert note:", userProfileErr.message);

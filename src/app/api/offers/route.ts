@@ -72,11 +72,8 @@ export async function GET(req: NextRequest) {
 
     let viewerIsAdmin = false;
     if (viewer) {
-      const { data: profile, error: profileError } = await supabase
-        .from("profiles")
-        .select("role, is_suspended")
-        .eq("id", viewer.id)
-        .maybeSingle();
+      const { data: rpcRow, error: profileError } = await userSupabase.rpc("get_my_profile");
+      const profile = Array.isArray(rpcRow) ? rpcRow[0] ?? null : rpcRow ?? null;
       viewerIsAdmin = Boolean(
         !profileError &&
           profile &&
@@ -462,11 +459,8 @@ export async function PATCH(req: NextRequest) {
     }
 
     const supabase = await getClient();
-    const { data: callerProfile, error: callerProfileError } = await supabase
-      .from("profiles")
-      .select("role, is_suspended, phone_number")
-      .eq("id", user.id)
-      .maybeSingle();
+    const { data: rpcRow, error: callerProfileError } = await userSupabase.rpc("get_my_profile");
+    const callerProfile = Array.isArray(rpcRow) ? rpcRow[0] ?? null : rpcRow ?? null;
     if (callerProfileError || !callerProfile) {
       return NextResponse.json({ error: "Could not verify account status." }, { status: 503 });
     }

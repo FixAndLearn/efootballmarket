@@ -301,7 +301,11 @@ test("Every isUserAdmin call passes is_suspended and SEO 404 guards remain intac
     "src/lib/security/guards.ts",
   ]) {
     const src = readRepoFile(rel);
-    assert.equal(src.includes("is_suspended"), true, `${rel} must check is_suspended`);
+    assert.equal(
+      src.includes("is_suspended") || src.includes("requireAdminContext"),
+      true,
+      `${rel} must check is_suspended`
+    );
   }
 
   const migrationSql = readRepoFile("supabase/migrations/20261129_security_and_integrity_hardening.sql");
@@ -1334,10 +1338,16 @@ test("Admin Control Center overhaul (Phase 1-3 unification, RBAC & UI regression
     "src/app/api/admin/payments/route.ts",
     "src/app/api/admin/reports/route.ts",
     "src/app/api/admin/scammers/route.ts",
+    "src/app/api/admin/seller-verifications/route.ts",
+    "src/app/api/admin/recall-claims/route.ts",
+    "src/app/api/admin/whatsapp-channel/route.ts",
   ]) {
     const src = readRepoFile(routeFile);
     assert.equal(src.includes("requireAdminContext"), true, `${routeFile} must use requireAdminContext`);
   }
+
+  const alertTestSrc = readRepoFile("src/app/api/admin/alert-test/route.ts");
+  assert.equal(alertTestSrc.includes("timingSafeCompare"), true);
 
   const adminLayoutSrc = readRepoFile("src/app/admin/layout.tsx");
   assert.equal(adminLayoutSrc.includes("isSuperAdminEmail"), true);
@@ -1449,6 +1459,21 @@ test("Security, RLS, system_settings wiring, and payment hygiene audit regressio
 
   const passwordPolicySrc = readRepoFile("src/lib/security/passwordPolicy.ts");
   assert.equal(passwordPolicySrc.includes("COMMON_WEAK_PASSWORDS"), true);
+
+  for (const guardedRoute of [
+    "src/app/api/listings/route.ts",
+    "src/app/api/invite/route.ts",
+    "src/app/api/listings/availability/route.ts",
+    "src/app/api/offers/route.ts",
+    "src/services/escrowService.ts",
+  ]) {
+    const src = readRepoFile(guardedRoute);
+    assert.equal(
+      src.includes('rpc("get_my_profile")'),
+      true,
+      `${guardedRoute} must use get_my_profile() instead of direct restricted profile selects`
+    );
+  }
 });
 
 

@@ -1,28 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { isUserAdmin } from "@/lib/security/adminAuth";
-import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
-import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { requireAdminContext } from "@/lib/security/adminApi";
 
 export const dynamic = "force-dynamic";
 
-async function requireAdmin() {
-  const authClient = await createServerSupabaseClient();
-  const { data: { user }, error: authError } = await authClient.auth.getUser();
-  if (authError || !user) return { error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }) };
-  if (!hasServiceRoleKey()) return { error: NextResponse.json({ error: "Verification queue is temporarily unavailable." }, { status: 503 }) };
-
-  const admin = createAdminClient();
-  const { data: profile, error } = await admin.from("profiles").select("role, is_suspended").eq("id", user.id).maybeSingle();
-  if (error || !profile || !isUserAdmin(user.email, profile.role, profile.is_suspended)) {
-    return { error: NextResponse.json({ error: "Forbidden: Admin access required." }, { status: 403 }) };
-  }
-  return { user, admin };
-}
-
 export async function GET(req: NextRequest) {
   try {
-    const auth = await requireAdmin();
+    const auth = await requireAdminContext({ requireServiceRole: true });
     if ("error" in auth) return auth.error;
     const { admin } = auth;
 
@@ -61,7 +45,7 @@ const reviewSchema = z.object({
 
 export async function PATCH(req: NextRequest) {
   try {
-    const auth = await requireAdmin();
+    const auth = await requireAdminContext({ requireServiceRole: true });
     if ("error" in auth) return auth.error;
     const { user, admin } = auth;
     const parsed = reviewSchema.safeParse(await req.json().catch(() => null));

@@ -1,8 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { createServerSupabaseClient } from "@/lib/supabase/server";
-import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
-import { isUserAdmin } from "@/lib/security/adminAuth";
+import { requireAdminContext, writeAdminAuditLog } from "@/lib/security/adminApi";
 
 export const dynamic = "force-dynamic";
 
@@ -16,29 +14,9 @@ export const dynamic = "force-dynamic";
  */
 export async function GET() {
   try {
-    const supabase = await createServerSupabaseClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
-    if (!hasServiceRoleKey()) {
-      return NextResponse.json({ error: "Admin claim queue is temporarily unavailable." }, { status: 503 });
-    }
-    const client = createAdminClient();
-
-    const { data: profile, error: profileError } = await client
-      .from("profiles")
-      .select("role, is_suspended")
-      .eq("id", user.id)
-      .maybeSingle();
-
-    if (profileError || !profile || !isUserAdmin(user.email, profile.role, profile.is_suspended)) {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-    }
+    const auth = await requireAdminContext({ requireServiceRole: true });
+    if ("error" in auth) return auth.error;
+    const client = auth.admin;
 
     const { data: claims, error } = await client
       .from("account_recall_claims")
@@ -69,36 +47,9 @@ const resolveSchema = z.object({
 
 export async function PATCH(req: NextRequest) {
   try {
-    const supabase = await createServerSupabaseClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
-    if (!hasServiceRoleKey()) {
-      return NextResponse.json(
-        {
-          error:
-            "Claim resolution needs the server-only service role key so the ledger RPC can run safely.",
-        },
-        { status: 503 }
-      );
-    }
-
-    const client = createAdminClient();
-
-    const { data: profile, error: profileError } = await client
-      .from("profiles")
-      .select("role, is_suspended")
-      .eq("id", user.id)
-      .maybeSingle();
-
-    if (profileError || !profile || !isUserAdmin(user.email, profile.role, profile.is_suspended)) {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-    }
+    const auth = await requireAdminContext({ requireServiceRole: true });
+    if ("error" in auth) return auth.error;
+    const { user, admin: client } = auth;
 
     const parsed = resolveSchema.safeParse(await req.json());
     if (!parsed.success) {
@@ -120,6 +71,16 @@ export async function PATCH(req: NextRequest) {
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 400 });
     }
+
+    await writeAdminAuditLog(client, {
+      actorId: user.id,
+      actorEmail: user.email,
+      action: outcome === "upheld" ? "RECALL_CLAIM_UPHELD" : "RECALL_CLAIM_REJECTED",
+      resourceType: "account_recall_claims",
+      resourceId: claimId,
+      changes: { outcome, notes },
+      req,
+    });
 
     return NextResponse.json({
       success: true,

@@ -72,11 +72,8 @@ export async function GET(req: NextRequest) {
 
       let authorized = Boolean(viewer && (ping.buyer_id === viewer.id || ping.seller_id === viewer.id));
       if (viewer && !authorized) {
-        const { data: profile } = await supabase
-          .from("profiles")
-          .select("role, is_suspended")
-          .eq("id", viewer.id)
-          .maybeSingle();
+        const { data: rpcRow } = await userSupabase.rpc("get_my_profile");
+        const profile = Array.isArray(rpcRow) ? rpcRow[0] ?? null : rpcRow ?? null;
         authorized = Boolean(profile && isUserAdmin(viewer.email, profile.role, profile.is_suspended));
       }
 
@@ -118,11 +115,10 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ pings: [] }, { status: 401 });
     }
 
-    const { data: viewerProfile, error: viewerProfileError } = await supabase
-      .from("profiles")
-      .select("role, is_suspended")
-      .eq("id", viewer.id)
-      .maybeSingle();
+    const { data: viewerRpcRow, error: viewerProfileError } = await userSupabase.rpc("get_my_profile");
+    const viewerProfile = Array.isArray(viewerRpcRow)
+      ? viewerRpcRow[0] ?? null
+      : viewerRpcRow ?? null;
     const viewerIsAdmin = Boolean(
       !viewerProfileError &&
         viewerProfile &&

@@ -45,11 +45,16 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const { data: profile } = await supabase
-      .from("profiles")
-      .select("first_name, last_name, username, is_suspended")
-      .eq("id", user.id)
-      .maybeSingle();
+    const { data: profileRows, error: profileError } = await supabase.rpc("get_my_profile");
+    if (profileError) {
+      return NextResponse.json(
+        { error: "Could not verify your profile right now. Please try again." },
+        { status: 503 }
+      );
+    }
+    const profile = Array.isArray(profileRows)
+      ? profileRows[0] ?? null
+      : profileRows ?? null;
 
     if (profile?.is_suspended) {
       return NextResponse.json(
@@ -58,8 +63,12 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const metaFirst = String(user.user_metadata?.first_name || "").trim();
+    const metaLast = String(user.user_metadata?.last_name || "").trim();
     const inviterName = profile?.first_name
       ? `${profile.first_name} ${profile.last_name || ""}`.trim()
+      : metaFirst
+      ? `${metaFirst} ${metaLast}`.trim()
       : profile?.username || "eFootball Trader";
     const inviteCode = profile?.username || user.id.slice(0, 8);
 

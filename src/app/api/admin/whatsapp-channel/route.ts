@@ -1,6 +1,5 @@
-import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
-import { createServerSupabaseClient } from "@/lib/supabase/server";
-import { isUserAdmin } from "@/lib/security/adminAuth";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { requireAdminContext } from "@/lib/security/adminApi";
 import { NewsService } from "@/services/newsService";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
@@ -11,36 +10,7 @@ const SITE_URL = (process.env.NEXT_PUBLIC_APP_URL || "https://www.efootballmarke
 const QUEUE_TABLE = "whatsapp_channel_post_queue";
 
 async function requireAdmin() {
-  const authClient = await createServerSupabaseClient();
-  const {
-    data: { user },
-  } = await authClient.auth.getUser();
-
-  if (!user) {
-    return { error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }) };
-  }
-
-  const profileClient = hasServiceRoleKey() ? createAdminClient() : authClient;
-  const { data: profile, error: profileError } = await profileClient
-    .from("profiles")
-    .select("role, is_suspended")
-    .eq("id", user.id)
-    .maybeSingle();
-
-  if (profileError || !profile || !isUserAdmin(user.email, profile.role, profile.is_suspended)) {
-    return { error: NextResponse.json({ error: "Admin access required." }, { status: 403 }) };
-  }
-
-  if (!hasServiceRoleKey()) {
-    return {
-      error: NextResponse.json(
-        { error: "The admin-only queue requires the Supabase service role to be configured." },
-        { status: 503 }
-      ),
-    };
-  }
-
-  return { user, admin: createAdminClient() };
+  return requireAdminContext({ requireServiceRole: true });
 }
 
 function absoluteUrl(path: string): string {

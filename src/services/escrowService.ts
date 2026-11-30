@@ -83,6 +83,16 @@ export class EscrowService {
     }
 
     try {
+      const { data: rpcRow } = await this.supabase.rpc("get_my_profile");
+      const own = Array.isArray(rpcRow) ? rpcRow[0] ?? null : rpcRow ?? null;
+      if (own && own.id === userId && (own.role === "admin" || own.role === "super_admin")) {
+        return true;
+      }
+    } catch {
+      // Fall back to direct profile lookup if called with service role on behalf of another user
+    }
+
+    try {
       const { data: profile } = await this.supabase
         .from("profiles")
         .select("role")
@@ -93,7 +103,7 @@ export class EscrowService {
         return true;
       }
     } catch {
-      // Ignore if profiles doesn't have role column
+      // Ignore if profiles doesn't allow direct role column select
     }
 
     return false;

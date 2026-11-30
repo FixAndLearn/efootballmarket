@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { dispatchAdminAlert } from "@/lib/notifications/adminAlert";
+import { timingSafeCompare } from "@/lib/security/guards";
 import { sendTransactionalEmail } from "@/lib/resend";
 
 export const dynamic = "force-dynamic";
@@ -23,8 +24,9 @@ export const dynamic = "force-dynamic";
 export async function GET(req: NextRequest) {
   const authHeader = req.headers.get("authorization");
   const cronSecret = process.env.CRON_SECRET?.trim();
+  const expectedBearer = cronSecret ? `Bearer ${cronSecret}` : null;
 
-  if (!cronSecret || authHeader !== `Bearer ${cronSecret}`) {
+  if (!expectedBearer || !timingSafeCompare(authHeader, expectedBearer)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
