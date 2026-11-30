@@ -11,6 +11,7 @@ import { dispatchAdminWhatsAppAlert } from "@/lib/notifications/adminAlert";
 import { checkRateLimit } from "@/lib/security/rateLimiter";
 import {
   getClientIp,
+  isValidUuid,
   maskPhoneNumber,
   sanitizeTransactionId,
 } from "@/lib/security/guards";
@@ -44,10 +45,18 @@ export async function GET(req: NextRequest) {
 
     const { searchParams } = new URL(req.url);
     const checkoutRequestId = sanitizeTransactionId(searchParams.get("checkoutRequestId"));
-    const tournamentId = searchParams.get("tournamentId");
+    const rawTournamentId = searchParams.get("tournamentId");
+    const tournamentId = rawTournamentId && isValidUuid(rawTournamentId) ? rawTournamentId : null;
     const userId = searchParams.get("userId");
     const phoneNumber = searchParams.get("phone") || searchParams.get("phoneNumber");
     const forceCheck = searchParams.get("forceCheck") === "true";
+
+    if (rawTournamentId && !tournamentId) {
+      return NextResponse.json(
+        { error: "Invalid tournament ID." },
+        { status: 400, headers: NO_CACHE_HEADERS }
+      );
+    }
 
     const supabase = await createServerSupabaseClient();
     const {
@@ -275,6 +284,9 @@ export async function GET(req: NextRequest) {
         status: "pending",
         resultCode: 100,
         resultDesc: "Waiting for M-Pesa PIN confirmation...",
+        ...(isPaymentOwner && payment?.checkout_request_id
+          ? { checkoutRequestId: payment.checkout_request_id }
+          : {}),
       },
       { headers: NO_CACHE_HEADERS }
     );

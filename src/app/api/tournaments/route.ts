@@ -1,6 +1,6 @@
 import { dispatchAdminWhatsAppAlert } from "@/lib/notifications/adminAlert";
 import { isUserAdmin } from "@/lib/security/adminAuth";
-import { getClientIp, maskPhoneNumber } from "@/lib/security/guards";
+import { getClientIp, isValidUuid, maskPhoneNumber } from "@/lib/security/guards";
 import { checkRateLimit } from "@/lib/security/rateLimiter";
 import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
@@ -195,6 +195,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (!isValidUuid(String(tournament_id))) {
+      return NextResponse.json({ error: "Invalid tournament ID." }, { status: 400 });
+    }
+
     const normalizedPhone = normalizePhoneNumber(phone_number).international;
 
     // Strictly bind registration & wallet deduction to authenticated authUser.id (never body.user_id)
@@ -249,8 +253,8 @@ export async function DELETE(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const id = searchParams.get("id");
 
-    if (!id) {
-      return NextResponse.json({ error: "Tournament ID required." }, { status: 400 });
+    if (!id || !isValidUuid(id)) {
+      return NextResponse.json({ error: "Valid tournament ID required." }, { status: 400 });
     }
 
     const tourney = await TournamentService.getTournamentById(id);
@@ -302,6 +306,7 @@ export async function DELETE(req: NextRequest) {
         { status: 503 }
       );
     }
+    revalidatePublicHomepageCache();
     return NextResponse.json({ success: true, message: "Tournament removed. No refund was issued." });
   } catch (err: any) {
     return NextResponse.json({ error: err.message }, { status: 500 });

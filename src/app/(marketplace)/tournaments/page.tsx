@@ -8,10 +8,17 @@ import type { Tournament } from "@/types/database";
 import TournamentsClient from "./TournamentsClient";
 
 export const metadata: Metadata = {
-  title: "eFootball Kenya Tournaments & Wager Duels",
+  title: "eFootball Kenya Tournaments & 1v1 Wager Duels",
   description:
-    "Join open eFootball tournaments and 1v1 wager duels in Kenya. Escrow-held entry fees, published brackets, and prize payouts through eFootballMarket.",
+    "Join open eFootball tournaments and 1v1 wager duels in Kenya. M-Pesa STK Push or wallet entries, published knockout brackets, and manual prize payouts through eFootballMarket.",
   alternates: { canonical: "https://www.efootballmarket.co.ke/tournaments" },
+  openGraph: {
+    title: "eFootball 1v1 Matches & Paid Clan Tournaments | eFootballMarket Kenya",
+    description:
+      "Join registered-member eFootball knockout brackets or host paid clan tournaments. Entry is confirmed by M-Pesa STK Push or account balance; the tournament desk arranges prizes after final results.",
+    url: "https://www.efootballmarket.co.ke/tournaments",
+    type: "website",
+  },
 };
 
 // Brackets change as people join, so never serve a stale shell.

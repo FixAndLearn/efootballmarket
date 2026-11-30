@@ -34,7 +34,12 @@ export function TournamentScoreModal({
   onSubmit,
 }: TournamentScoreModalProps) {
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="score-modal-title"
+    >
       <div className="w-full max-w-md bg-pitch-surface border border-pitch-border rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
         <div className="p-6 border-b border-pitch-border bg-pitch-card/60 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
@@ -42,7 +47,9 @@ export function TournamentScoreModal({
               <Swords className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-base font-bold text-sx-ink">Post Match Score</h3>
+              <h3 id="score-modal-title" className="text-base font-bold text-sx-ink">
+                Post Match Score
+              </h3>
               <p className="text-xs text-sx-muted">
                 {selectedMatch.round} | Match #{selectedMatch.match_number}
               </p>
@@ -51,7 +58,8 @@ export function TournamentScoreModal({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-sx-muted hover:text-sx-ink hover:bg-sx-stone"
+            aria-label="Close score modal"
+            className="p-1.5 rounded-lg text-sx-muted hover:text-sx-ink hover:bg-sx-stone cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -66,30 +74,34 @@ export function TournamentScoreModal({
 
           <div className="p-4 rounded-2xl bg-pitch-card border border-pitch-border space-y-4">
             <div className="flex items-center justify-between gap-3">
-              <span className="text-xs font-bold text-sx-ink flex-1 truncate">
+              <label htmlFor="score-player-1" className="text-xs font-bold text-sx-ink flex-1 truncate">
                 {selectedMatch.player1_name}
-              </span>
+              </label>
               <input
+                id="score-player-1"
                 type="number"
                 min="0"
                 max="99"
                 value={score1}
                 onChange={(e) => onChangeScore1(e.target.value)}
+                aria-label={`${selectedMatch.player1_name} score`}
                 className="w-16 px-3 py-2 text-center text-lg font-bold font-mono rounded-xl bg-sx-stone border border-sx-border-strong text-sx-ink focus:outline-none focus:border-amber-500"
                 required
               />
             </div>
 
             <div className="flex items-center justify-between gap-3 border-t border-sx-border pt-3">
-              <span className="text-xs font-bold text-sx-ink flex-1 truncate">
+              <label htmlFor="score-player-2" className="text-xs font-bold text-sx-ink flex-1 truncate">
                 {selectedMatch.player2_name}
-              </span>
+              </label>
               <input
+                id="score-player-2"
                 type="number"
                 min="0"
                 max="99"
                 value={score2}
                 onChange={(e) => onChangeScore2(e.target.value)}
+                aria-label={`${selectedMatch.player2_name} score`}
                 className="w-16 px-3 py-2 text-center text-lg font-bold font-mono rounded-xl bg-sx-stone border border-sx-border-strong text-sx-ink focus:outline-none focus:border-amber-500"
                 required
               />

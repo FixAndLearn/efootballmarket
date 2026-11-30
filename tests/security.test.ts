@@ -1257,6 +1257,45 @@ test("Page 2 browse filter validation, tokenizer, API parity, and HTML guards ho
   assert.equal(fs.existsSync(path.join(ROOT, "src/app/seller/page.tsx")), false);
   assert.equal(fs.existsSync(path.join(ROOT, "src/app/seller/orders/page.tsx")), false);
   assert.equal(fs.existsSync(path.join(ROOT, "src/app/seller/orders/[id]/page.tsx")), false);
+
+  // 18. Page 7 (/tournaments, /tournaments/host, /tournaments/register) modularization, STK push hardening & UI guards
+  assert.equal(fs.existsSync(path.join(ROOT, "src/components/tournaments/TournamentAuthModal.tsx")), false);
+  assert.equal(fs.existsSync(path.join(ROOT, "src/lib/tournaments/registrationDraft.ts")), false);
+
+  const tournamentsClientSrc = readRepoFile("src/app/(marketplace)/tournaments/TournamentsClient.tsx");
+  assert.equal(tournamentsClientSrc.includes("isRegisterOpen"), false);
+  assert.equal(tournamentsClientSrc.includes("window.alert"), false);
+  assert.equal(tournamentsClientSrc.includes("alert("), false);
+  assert.equal(tournamentsClientSrc.includes("confirm("), false);
+  assert.equal(tournamentsClientSrc.includes("TournamentCard"), true);
+  assert.equal(tournamentsClientSrc.includes("TournamentBracketView"), true);
+
+  const tournamentCardSrc = readRepoFile("src/components/tournaments/TournamentCard.tsx");
+  assert.equal(tournamentCardSrc.includes("pending payment"), true);
+  assert.equal(tournamentCardSrc.includes("confirmingDeleteId"), true);
+
+  const bracketViewSrc = readRepoFile("src/components/tournaments/TournamentBracketView.tsx");
+  assert.equal(bracketViewSrc.includes("isModerator &&"), true);
+  assert.equal(bracketViewSrc.includes("Update Score (Moderator)"), false);
+
+  const tournamentRegisterSrc = readRepoFile("src/app/(marketplace)/tournaments/register/page.tsx");
+  assert.equal(tournamentRegisterSrc.includes("}, [selectedTourney, user, phone]);"), false);
+  assert.equal(tournamentRegisterSrc.includes("MAX_STK_POLLS"), true);
+  assert.equal(tournamentRegisterSrc.includes("Brian Okibo"), false);
+
+  const tournamentHostSrc = readRepoFile("src/app/(marketplace)/tournaments/host/page.tsx");
+  assert.equal(tournamentHostSrc.includes('htmlFor="host-platform"'), true);
+  assert.equal(tournamentHostSrc.includes('htmlFor="host-max-players"'), true);
+  assert.equal(tournamentHostSrc.includes("⏱"), false);
+
+  const tournamentStkSrc = readRepoFile("src/app/api/tournaments/stkpush/route.ts");
+  assert.equal(tournamentStkSrc.includes("STALE_PENDING_AGE_MS"), true);
+  assert.equal(tournamentStkSrc.includes("claimIdempotencyKey"), true);
+  assert.equal(tournamentStkSrc.includes("isIncomingProviderConfigured"), true);
+  assert.equal(tournamentStkSrc.includes("isValidUuid"), true);
+
+  const tournamentMatchesSrc = readRepoFile("src/app/api/tournaments/matches/route.ts");
+  assert.equal(tournamentMatchesSrc.includes("getParticipantPhoneForAdminAlert"), true);
 });
 
 

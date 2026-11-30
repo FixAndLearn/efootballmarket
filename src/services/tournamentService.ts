@@ -36,7 +36,7 @@ function formatTournament(data: any): Tournament {
     first_place_kes: Number(data.first_place_kes || 0),
     second_place_kes: Number(data.second_place_kes || 0),
     entry_fee_kes: Number(data.entry_fee_kes || 0),
-    matches: (data.matches || []).sort((a: TournamentMatch, b: TournamentMatch) => a.match_number - b.match_number),
+    matches: [...(data.matches || [])].sort((a: TournamentMatch, b: TournamentMatch) => a.match_number - b.match_number),
     participants: data.participants || [],
   };
 }
@@ -964,6 +964,8 @@ export class TournamentService {
             player2_name: match.player2_name,
             player1_friend_id: match.player1_friend_id,
             player2_friend_id: match.player2_friend_id,
+            player1_user_id: match.player1_user_id ?? null,
+            player2_user_id: match.player2_user_id ?? null,
             is_completed: false,
             next_match_id: match.next_match_id,
             next_match_slot: match.next_match_slot,
@@ -1009,6 +1011,8 @@ export class TournamentService {
           player2_name: match.player2_name,
           player1_friend_id: match.player1_friend_id,
           player2_friend_id: match.player2_friend_id,
+          player1_user_id: match.player1_user_id ?? null,
+          player2_user_id: match.player2_user_id ?? null,
           is_completed: false,
           next_match_id: match.next_match_id,
           next_match_slot: match.next_match_slot,
@@ -1133,6 +1137,7 @@ export class TournamentService {
           score1,
           score2,
           winner_name: finalWinner,
+          winner_user_id: winnerUserId,
           is_completed: true,
           match_code: match_code || originalMatch.match_code || null,
           updated_at: now,
@@ -1150,10 +1155,12 @@ export class TournamentService {
         if (nextMatch && originalMatch.next_match_slot === 1) {
           updatePayload.player1_name = finalWinner;
           updatePayload.player1_friend_id = winnerFriendId;
+          updatePayload.player1_user_id = winnerUserId;
         }
         if (nextMatch && originalMatch.next_match_slot === 2) {
           updatePayload.player2_name = finalWinner;
           updatePayload.player2_friend_id = winnerFriendId;
+          updatePayload.player2_user_id = winnerUserId;
         }
         if (Object.keys(updatePayload).length > 0) {
           const { error: nextMatchError } = await supabase
@@ -1168,7 +1175,13 @@ export class TournamentService {
       if (isFinalMatch) {
         const { error: tournamentError } = await supabase
           .from("tournaments")
-          .update({ status: "completed", winner_name: finalWinner, updated_at: now })
+          .update({
+            status: "completed",
+            winner_name: finalWinner,
+            winner_user_id: winnerUserId,
+            winner_gamer_tag: finalWinner,
+            updated_at: now,
+          })
           .eq("id", tournament_id);
         if (tournamentError) throw tournamentError;
       }
@@ -1246,6 +1259,29 @@ export class TournamentService {
       runnerUpFriendId: isChampionCrowned && updatedTourney.second_place_kes > 0 ? runnerUpFriendId : undefined,
       tournament: updatedTourney,
     };
+  }
+
+  /**
+   * Server-side only helper for admin payout desk WhatsApp alerts when public
+   * participant queries omit phone_number.
+   */
+  static async getParticipantPhoneForAdminAlert(
+    tournamentId: string,
+    friendId?: string | null
+  ): Promise<string | undefined> {
+    if (!tournamentId || !friendId || !hasServiceRoleKey()) return undefined;
+    try {
+      const adminSupabase = createAdminClient();
+      const { data } = await adminSupabase
+        .from("tournament_participants")
+        .select("phone_number")
+        .eq("tournament_id", tournamentId)
+        .eq("friend_id", friendId)
+        .maybeSingle();
+      return data?.phone_number || undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   /**

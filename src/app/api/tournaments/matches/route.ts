@@ -4,7 +4,7 @@ import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { isUserAdmin } from "@/lib/security/adminAuth";
 import { checkRateLimit } from "@/lib/security/rateLimiter";
-import { getClientIp } from "@/lib/security/guards";
+import { getClientIp, isValidUuid } from "@/lib/security/guards";
 import { NextRequest, NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
@@ -40,6 +40,10 @@ export async function POST(req: NextRequest) {
         { error: "tournament_id, match_id, scores, and winner_name are required." },
         { status: 400 }
       );
+    }
+
+    if (!isValidUuid(String(tournament_id)) || !isValidUuid(String(match_id))) {
+      return NextResponse.json({ error: "Invalid tournament or match ID." }, { status: 400 });
     }
 
     const safeScore1 = Number(score1);
@@ -111,6 +115,18 @@ export async function POST(req: NextRequest) {
               (participant) => participant.friend_id === result.runnerUpFriendId
             )
           : undefined;
+        const championPhone =
+          champion?.phone_number ||
+          (await TournamentService.getParticipantPhoneForAdminAlert(
+            tourney.id,
+            result.championFriendId
+          ));
+        const runnerUpPhone =
+          runnerUp?.phone_number ||
+          (await TournamentService.getParticipantPhoneForAdminAlert(
+            tourney.id,
+            result.runnerUpFriendId
+          ));
         const runnerUpPrize = result.runnerUpName
           ? ` Runner-up ${result.runnerUpName}: KES ${tourney.second_place_kes}.`
           : "";
@@ -119,8 +135,8 @@ export async function POST(req: NextRequest) {
           eventType: "TOURNAMENT_WINNER_CROWNED",
           listingTitle: tourney.title,
           username: result.championName,
-          buyerPhone: champion?.phone_number,
-          sellerPhone: runnerUp?.phone_number,
+          buyerPhone: championPhone,
+          sellerPhone: runnerUpPhone,
           amount: tourney.first_place_kes,
           details: `Final result recorded. Manually review and arrange first-place prize KES ${tourney.first_place_kes} for ${result.championName}.${runnerUpPrize}`,
         }).catch(() => console.warn("Tournament prize review alert failed."));

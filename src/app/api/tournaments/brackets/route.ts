@@ -1,6 +1,6 @@
 import { isUserAdmin } from "@/lib/security/adminAuth";
 import { checkRateLimit } from "@/lib/security/rateLimiter";
-import { getClientIp } from "@/lib/security/guards";
+import { getClientIp, isValidUuid } from "@/lib/security/guards";
 import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { TournamentService } from "@/services/tournamentService";
@@ -53,8 +53,8 @@ export async function POST(req: NextRequest) {
 
     const body = await req.json();
     const { tournament_id, shuffle = false } = body;
-    if (!tournament_id) {
-      return NextResponse.json({ error: "Tournament ID is required." }, { status: 400 });
+    if (!tournament_id || !isValidUuid(String(tournament_id))) {
+      return NextResponse.json({ error: "Valid tournament ID is required." }, { status: 400 });
     }
 
     const tourney = await TournamentService.getTournamentById(String(tournament_id));

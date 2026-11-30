@@ -9,6 +9,8 @@ const PUBLIC_ROUTES = [
   { path: "/browse", name: "browse" },
   { path: "/news", name: "news" },
   { path: "/tournaments", name: "tournaments" },
+  { path: "/tournaments/host", name: "tournaments-host" },
+  { path: "/tournaments/register", name: "tournaments-register" },
   { path: "/wanted", name: "wanted" },
   { path: "/pricing", name: "pricing" },
   { path: "/contact", name: "contact" },
@@ -594,4 +596,55 @@ test("Interactive upgrades — compare, listing detail, checkout & order 404 flo
   const missingChatRes = await gotoAuditRoute(page, "/orders/00000000-0000-4000-8000-000000000000/chat");
   expect(missingChatRes?.status(), "Missing order chat should return 404").toBe(404);
   await expect(page.getByRole("heading", { name: "Page or Squad Not Found" })).toBeVisible();
+
+  // 12. Page 7 (/tournaments, /tournaments/host, /tournaments/register) interactive flows & contrast
+  const p7Res = await gotoAuditRoute(page, "/tournaments");
+  expect(p7Res?.status(), "Unexpected status on Page 7 (/tournaments)").toBeLessThan(400);
+  await expect(
+    page.getByRole("heading", { name: "1v1 Matches & Knockout Tournaments", level: 1 })
+  ).toBeVisible();
+  const tourneyApiRes = await page.request.get("/api/tournaments");
+  expect(tourneyApiRes.status()).toBe(200);
+  const tourneyApiJson = await tourneyApiRes.json();
+  if (Array.isArray(tourneyApiJson?.tournaments) && tourneyApiJson.tournaments.length > 0) {
+    await expect(page.getByRole("tab", { name: /^1v1 Duels/ })).toBeVisible();
+    await page.getByRole("tab", { name: /^1v1 Duels/ }).click();
+    await page.getByRole("tab", { name: /^All/ }).click();
+    await expect(page.locator("#live-bracket-center")).toBeVisible();
+    // Guest users must never see moderator-only score buttons
+    await expect(page.getByRole("button", { name: "Post Match Result" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /Update Score/i })).toHaveCount(0);
+  }
+  const p7Audit = await auditContrastAndLayout(page);
+  expect(p7Audit.horizontalOverflow, "Page 7 horizontal overflow").toBeLessThanOrEqual(2);
+  expect(p7Audit.lowContrastSamples, "Page 7 contrast").toEqual([]);
+
+  const p7HostRes = await gotoAuditRoute(page, "/tournaments/host?type=tournament");
+  expect(p7HostRes?.status(), "Unexpected status on /tournaments/host").toBeLessThan(400);
+  await expect(
+    page.getByRole("heading", { name: /Host a Community Tournament/i, level: 1 })
+  ).toBeVisible();
+  await expect(page.locator("#host-platform")).toBeVisible();
+  await expect(page.locator("#host-max-players")).toBeVisible();
+  await page.getByRole("button", { name: "KES 500", exact: true }).click();
+  await expect(page.getByText("KES 4,000", { exact: true }).first()).toBeVisible();
+  const p7HostAudit = await auditContrastAndLayout(page);
+  expect(p7HostAudit.horizontalOverflow, "Page 7 host horizontal overflow").toBeLessThanOrEqual(2);
+  expect(p7HostAudit.lowContrastSamples, "Page 7 host contrast").toEqual([]);
+
+  const p7RegRes = await gotoAuditRoute(page, "/tournaments/register");
+  expect(p7RegRes?.status(), "Unexpected status on /tournaments/register").toBeLessThan(400);
+  await expect(
+    page.getByRole("heading", { name: "Lock In Your Match Slot", level: 1 })
+  ).toBeVisible();
+  if (Array.isArray(tourneyApiJson?.tournaments) && tourneyApiJson.tournaments.length > 0) {
+    const tourneyPhoneInput = page.getByPlaceholder("e.g. 0712345678 or 254712345678");
+    if (await tourneyPhoneInput.isVisible().catch(() => false)) {
+      await tourneyPhoneInput.fill("0712345678");
+      await expect(page.getByText(/Ready for M-Pesa STK Push: \+254 712 345 678/)).toBeVisible();
+    }
+  }
+  const p7RegAudit = await auditContrastAndLayout(page);
+  expect(p7RegAudit.horizontalOverflow, "Page 7 register horizontal overflow").toBeLessThanOrEqual(2);
+  expect(p7RegAudit.lowContrastSamples, "Page 7 register contrast").toEqual([]);
 });

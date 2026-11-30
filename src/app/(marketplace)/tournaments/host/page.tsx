@@ -9,7 +9,6 @@ import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import {
-  calculateTournamentFee,
   calculateNetPrizePool,
 } from "@/lib/utils/tournamentFee";
 import {
@@ -19,15 +18,8 @@ import {
   ShieldCheck,
   Clock,
   Crown,
-  Zap,
   AlertCircle,
-  Sparkles,
-  CheckCircle2,
   Lock,
-  UserPlus,
-  LogIn,
-  Check,
-  Share2,
 } from "lucide-react";
 
 function HostTournamentPageInner() {
@@ -361,10 +353,14 @@ function HostTournamentPageInner() {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-semibold text-sx-ink-soft mb-1.5">
+                <label
+                  htmlFor="host-platform"
+                  className="block text-xs font-semibold text-sx-ink-soft mb-1.5"
+                >
                   Platform
                 </label>
                 <select
+                  id="host-platform"
                   className="w-full px-3.5 py-2.5 rounded-xl bg-pitch-card border border-pitch-border text-sx-ink text-xs focus:outline-none focus:border-amber-500"
                   value={platform}
                   onChange={(e: any) => setPlatform(e.target.value)}
@@ -377,7 +373,10 @@ function HostTournamentPageInner() {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-sx-ink-soft mb-1.5">
+                <label
+                  htmlFor="host-max-players"
+                  className="block text-xs font-semibold text-sx-ink-soft mb-1.5"
+                >
                   Total Player Slots
                 </label>
                 {arenaType === "1v1" ? (
@@ -386,6 +385,7 @@ function HostTournamentPageInner() {
                   </div>
                 ) : (
                   <select
+                    id="host-max-players"
                     className="w-full px-3.5 py-2.5 rounded-xl bg-pitch-card border border-pitch-border text-sx-ink text-xs focus:outline-none focus:border-amber-500"
                     value={maxPlayers}
                     onChange={(e) => setMaxPlayers(e.target.value)}
@@ -398,13 +398,31 @@ function HostTournamentPageInner() {
               </div>
             </div>
 
-            <Input
-              label="Match Date &amp; Start Time"
-              placeholder="e.g. Today 8:00 PM EAT (or This Saturday, 8:00 PM)"
-              value={startDate}
-              onChange={(e) => setStartDate(e.target.value)}
-              required
-            />
+            <div className="space-y-2">
+              <Input
+                label="Match Date & Start Time"
+                placeholder="e.g. Today 8:00 PM EAT (or This Saturday, 8:00 PM)"
+                value={startDate}
+                onChange={(e) => setStartDate(e.target.value)}
+                required
+              />
+              <div className="flex flex-wrap items-center gap-1.5">
+                {[
+                  "Tonight 8:00 PM EAT",
+                  "Tomorrow 8:00 PM EAT",
+                  "This Saturday 7:00 PM EAT",
+                ].map((quickTime) => (
+                  <button
+                    key={quickTime}
+                    type="button"
+                    onClick={() => setStartDate(quickTime)}
+                    className="px-2.5 py-1 rounded-full bg-pitch-card hover:bg-sx-stone border border-pitch-border text-[11px] font-medium text-sx-ink-soft hover:text-sx-ink transition cursor-pointer"
+                  >
+                    {quickTime}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
 
           {/* STEP 4: Financial Calculation Card (Fair Tiered Admin Deal) */}
@@ -559,8 +577,9 @@ function HostTournamentPageInner() {
               <label className="block text-xs font-bold text-sx-ink-soft uppercase tracking-wider">
                 3. Match Duration &amp; Rules
               </label>
-              <span className="text-[10px] text-sx-amber-text font-bold font-mono">
-                ⏱12-Minute Match Standard
+              <span className="inline-flex items-center gap-1 text-[10px] text-sx-amber-text font-bold font-mono">
+                <Clock className="w-3.5 h-3.5" />
+                <span>12-Minute Match Standard</span>
               </span>
             </div>
 
@@ -589,7 +608,7 @@ function HostTournamentPageInner() {
                     : "bg-pitch-card border-pitch-border text-sx-muted hover:border-sx-border-strong"
                 }`}
               >
-                <span className="font-bold text-sx-ink block text-xs">⏱12-Min Knockout</span>
+                <span className="font-bold text-sx-ink block text-xs">12-Min Knockout</span>
                 <span className="text-[10px] text-sx-muted block mt-0.5">
                   Extra Time &amp; PK shootout enabled
                 </span>
