@@ -26,6 +26,7 @@ import { ListingCard } from "@/components/marketplace/ListingCard";
 import { FavoriteButton } from "@/components/marketplace/FavoriteButton";
 import { CompareButton } from "@/components/marketplace/CompareButton";
 import {
+  CompareWithLastViewedButton,
   RecentlyViewedRow,
   RecentlyViewedTracker,
 } from "@/components/marketplace/RecentlyViewedRow";
@@ -37,6 +38,10 @@ import { ShareStatusCardButton } from "@/components/marketplace/ShareStatusCardB
 import { ListingEscrowTimeline } from "@/components/marketplace/ListingEscrowTimeline";
 import { ListingSectionNav } from "@/components/marketplace/ListingSectionNav";
 import { groupDuplicateReposts } from "@/lib/marketplace/listingFilters";
+import {
+  computeListingFairValue,
+  computeSquadValueIndex,
+} from "@/lib/marketplace/fairValue";
 import { KonamiTransferChecklistTrigger } from "@/components/escrow/KonamiTransferChecklistModal";
 import { Button } from "@/components/ui/Button";
 import { DetailTabLink } from "@/components/ui/DetailTabLink";
@@ -170,8 +175,10 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
 
   let relatedListings: Listing[] = [];
   let sellerOtherListings: Listing[] = [];
+  let platformPool: Listing[] = [];
   let ovrTopPercent: number | null = null;
   let activeOffersCount = 0;
+  let lastSaleAgeLabel: string | null = null;
 
   try {
     const [relatedResult, sellerResult] = await Promise.all([
@@ -187,7 +194,7 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
         : Promise.resolve({ listings: [], totalCount: 0 }),
     ]);
 
-    const platformPool = groupDuplicateReposts(relatedResult.listings || []).primary;
+    platformPool = groupDuplicateReposts(relatedResult.listings || []).primary;
     const targetPrice = Number(listing.price || 0);
     const targetOvr = Number(listing.overall_team_strength || 3100);
 
@@ -224,22 +231,51 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
     console.error("Error fetching related/seller listings:", err);
   }
 
-  if (listing.status === "published" && hasServiceRoleKey()) {
+  if (hasServiceRoleKey()) {
     try {
       const adminClient = createAdminClient();
-      const { count } = await adminClient
-        .from("listing_offers")
-        .select("id", { count: "exact", head: true })
-        .eq("listing_id", listing.id)
-        .in("status", ["pending", "countered"])
-        .gt("expires_at", new Date().toISOString());
-      if (typeof count === "number" && count > 0) {
-        activeOffersCount = count;
+      const [offerRes, lastOrderRes] = await Promise.all([
+        listing.status === "published"
+          ? adminClient
+              .from("listing_offers")
+              .select("id", { count: "exact", head: true })
+              .eq("listing_id", listing.id)
+              .in("status", ["pending", "countered"])
+              .gt("expires_at", new Date().toISOString())
+          : Promise.resolve({ count: 0 }),
+        listing.seller_id && Number(listing.seller?.completed_sales_count || 0) > 0
+          ? adminClient
+              .from("orders")
+              .select("updated_at")
+              .eq("seller_id", listing.seller_id)
+              .in("status", ["completed", "recall_window"])
+              .order("updated_at", { ascending: false })
+              .limit(1)
+              .maybeSingle()
+          : Promise.resolve({ data: null }),
+      ]);
+
+      if (typeof offerRes.count === "number" && offerRes.count > 0) {
+        activeOffersCount = offerRes.count;
+      }
+
+      const lastTs = lastOrderRes.data?.updated_at
+        ? Date.parse(String(lastOrderRes.data.updated_at))
+        : NaN;
+      if (Number.isFinite(lastTs)) {
+        const days = Math.max(0, Math.floor((Date.now() - lastTs) / 86_400_000));
+        lastSaleAgeLabel =
+          days === 0
+            ? "Last escrow sale today"
+            : `Last escrow sale ${days}d ago`;
       }
     } catch {
-      // non-blocking offer telemetry
+      // non-blocking offer / last-sale telemetry
     }
   }
+
+  const ssrFairValue = computeListingFairValue(listing, platformPool);
+  const valueIndex = computeSquadValueIndex(listing, ssrFairValue);
 
   const isOwner = Boolean(user && listing.seller_id === user.id);
   const konamiStatus = getKonamiIdStatusInfo(listing.konami_id_status);
@@ -417,6 +453,7 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
 
         <div className="flex items-center gap-2 flex-wrap">
           <CompareButton listing={listing} variant="pill" />
+          <CompareWithLastViewedButton currentId={listing.id} />
           <ListingActionsBar
             listingId={listing.id}
             listingTitle={displayTitle}
@@ -468,6 +505,16 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
               <div className="flex items-center gap-2 text-[11px] font-mono text-sx-muted flex-wrap">
                 <span className="px-2 py-0.5 rounded bg-sx-stone border border-sx-border text-sx-ink-soft uppercase">
                   {getPlatformLabel(listing.platform)}
+                </span>
+                <span
+                  title={valueIndex.summary}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border font-bold ${
+                    valueIndex.score >= 70
+                      ? "bg-sx-green-tint border-sx-green-border text-sx-green-text"
+                      : "bg-sx-stone border-sx-border text-sx-ink-soft"
+                  }`}
+                >
+                  <span>Value Index {valueIndex.score}/100 &middot; {valueIndex.grade}</span>
                 </span>
                 {ovrTopPercent !== null && (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-sx-amber-tint border border-sx-amber-border text-sx-amber-text font-bold">
@@ -560,6 +607,14 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
                         {listing.seller.completed_sales_count} buyer-confirmed{" "}
                         {listing.seller.completed_sales_count === 1 ? "sale" : "sales"}
                       </span>
+                      {lastSaleAgeLabel && (
+                        <>
+                          <span>&middot;</span>
+                          <span className="text-sx-green-text font-semibold">
+                            {lastSaleAgeLabel}
+                          </span>
+                        </>
+                      )}
                     </span>
                   )}
                 </div>

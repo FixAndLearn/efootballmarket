@@ -41,7 +41,10 @@ import { computeBrowseFacets,
   type BrowseFacetEntry,
 } from "@/lib/marketplace/listingFilters";
 import { parseEfootballSquadText } from "@/lib/marketplace/screenshotAnalyzer";
-import { computeListingFairValue } from "@/lib/marketplace/fairValue";
+import {
+  computeListingFairValue,
+  computeSquadValueIndex,
+} from "@/lib/marketplace/fairValue";
 import { hashDistance } from "@/lib/security/listingVerification";
 import { savedSearchMatchesListing } from "@/lib/marketplace/savedSearchAlerts";
 import { ListingService } from "@/services/listingService";
@@ -989,12 +992,40 @@ test("Page 2 browse filter validation, tokenizer, API parity, and HTML guards ho
   const dropAlertsSrc = readRepoFile("src/app/api/drop-alerts/route.ts");
   assert.equal(dropAlertsSrc.includes("guest_drop_alerts"), true);
 
-  // 12. Page 3 (/listings/[id]) 20-point upgrades & de-clutter guards
+  // 12. Page 3 (/listings/[id]) 20-point upgrades, de-clutter guards & 3 bonuses
+  const stealIndex = computeSquadValueIndex(
+    {
+      overall_team_strength: 3255,
+      epic_players_count: 25,
+      coin_balance: 900,
+      konami_id_status: "unlinked",
+      screenshot_verified: true,
+    },
+    {
+      askingPriceKes: 1100,
+      fairPriceKes: 3500,
+      fastSaleKes: 3000,
+      maxRecommendedKes: 4100,
+      kesPerEpic: 44,
+      marketMedianKesPerEpic: 175,
+      deltaPercent: -69,
+      verdict: "steal",
+      verdictLabel: "69% Below Market",
+      priceDropPercent: null,
+      sampleSize: 10,
+    }
+  );
+  assert.equal(stealIndex.score >= 85, true);
+  assert.equal(stealIndex.grade, "S-Tier Deal");
+
   const page3Src = readRepoFile("src/app/(marketplace)/listings/[id]/page.tsx");
   assert.equal(page3Src.includes("<FairValueMeter"), true);
   assert.equal(page3Src.includes("<ShareStatusCardButton"), true);
   assert.equal(page3Src.includes("<ListingEscrowTimeline"), true);
   assert.equal(page3Src.includes("<ListingSectionNav"), true);
+  assert.equal(page3Src.includes("<CompareWithLastViewedButton"), true);
+  assert.equal(page3Src.includes("computeSquadValueIndex"), true);
+  assert.equal(page3Src.includes("lastSaleAgeLabel"), true);
   assert.equal(page3Src.includes("showReport={false}"), true);
   assert.equal(page3Src.includes("showQuickBids={true}"), true);
   assert.equal(page3Src.includes("Track Price Drop"), true);

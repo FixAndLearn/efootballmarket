@@ -198,3 +198,71 @@ export function computeListingFairValue(
     sampleSize: nearComps.length,
   };
 }
+
+export interface SquadValueIndexResult {
+  score: number;
+  grade: "S-Tier Deal" | "A-Tier Value" | "Fair Value" | "Collector Tier";
+  summary: string;
+}
+
+/**
+ * Deterministic 0-100 StockX-style Value Index combining market-comp discount,
+ * collective strength, Epic/Coin depth, Konami ID safety, and photo hash verification.
+ */
+export function computeSquadValueIndex(
+  target: {
+    overall_team_strength?: number | null;
+    epic_players_count?: number | null;
+    big_time_players_count?: number | null;
+    coin_balance?: number | null;
+    konami_id_status?: string | null;
+    screenshot_verified?: boolean | null;
+  },
+  analysis: FairValueAnalysis
+): SquadValueIndexResult {
+  // 1. Price vs Market Comps (0 - 42 pts)
+  let pricePts = 26;
+  if (analysis.deltaPercent <= -35) pricePts = 42;
+  else if (analysis.deltaPercent <= -20) pricePts = 38;
+  else if (analysis.deltaPercent <= -10) pricePts = 33;
+  else if (analysis.deltaPercent <= 8) pricePts = 26;
+  else if (analysis.deltaPercent <= 25) pricePts = 20;
+  else pricePts = 14;
+
+  // 2. Collective Strength (0 - 24 pts)
+  const ovr = Number(target.overall_team_strength || 0);
+  let ovrPts = 10;
+  if (ovr >= 3250) ovrPts = 24;
+  else if (ovr >= 3200) ovrPts = 21;
+  else if (ovr >= 3150) ovrPts = 17;
+  else if (ovr >= 3100) ovrPts = 14;
+
+  // 3. Special Cards & Coin Reserve (0 - 22 pts)
+  const epics =
+    Number(target.epic_players_count || 0) +
+    Number(target.big_time_players_count || 0);
+  const coins = Number(target.coin_balance || 0);
+  const epicPts = Math.min(16, Math.round(epics * 0.65));
+  const coinPts = Math.min(6, Math.round(coins / 150));
+
+  // 4. Transfer & Photo Integrity (0 - 12 pts)
+  const konamiPts = target.konami_id_status === "unlinked" ? 7 : 4;
+  const photoPts = target.screenshot_verified ? 5 : 2;
+
+  const score = Math.max(
+    25,
+    Math.min(100, pricePts + ovrPts + epicPts + coinPts + konamiPts + photoPts)
+  );
+
+  let grade: SquadValueIndexResult["grade"] = "Collector Tier";
+  if (score >= 85) grade = "S-Tier Deal";
+  else if (score >= 70) grade = "A-Tier Value";
+  else if (score >= 52) grade = "Fair Value";
+
+  const summary =
+    analysis.verdict === "steal"
+      ? `${analysis.verdictLabel} with ${ovr || "strong"} OVR & ${epics} Epics`
+      : `Balanced score across ${ovr || "squad"} OVR, ${epics} Epics & Konami ID readiness`;
+
+  return { score, grade, summary };
+}
