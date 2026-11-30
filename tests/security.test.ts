@@ -47,6 +47,7 @@ import {
 } from "@/lib/marketplace/fairValue";
 import { hashDistance } from "@/lib/security/listingVerification";
 import { savedSearchMatchesListing } from "@/lib/marketplace/savedSearchAlerts";
+import { normalizePhoneNumber } from "@/lib/utils/phone";
 import { ListingService } from "@/services/listingService";
 
 const ROOT = process.cwd();
@@ -1033,6 +1034,27 @@ test("Page 2 browse filter validation, tokenizer, API parity, and HTML guards ho
   assert.equal(page3Src.includes("groupDuplicateReposts"), true);
   assert.equal(page3Src.includes("Compare Side-by-Side"), true);
   assert.equal(page3Src.includes("AdBanner"), false);
+
+  // 13. Page 4 (/pay/[id]) checkout fixes: self-reservation detection, auto offer detection, manual Till self-serve & E.164 phone checks
+  assert.equal(normalizePhoneNumber("0712 345 678").digits, "254712345678");
+  assert.equal(normalizePhoneNumber("0110 123 456").isValid, true);
+  assert.equal(normalizePhoneNumber("12345").isValid, false);
+
+  const page4Src = readRepoFile("src/app/(marketplace)/pay/[id]/page.tsx");
+  assert.equal(page4Src.includes("isReservedByCurrentUser"), true);
+  assert.equal(page4Src.includes("isReservedByOther"), true);
+  assert.equal(page4Src.includes("autoDetectedOffer"), true);
+  assert.equal(page4Src.includes("computeSquadValueIndex"), true);
+
+  const directCheckoutApiSrc = readRepoFile("src/app/api/payments/direct-checkout/route.ts");
+  assert.equal(directCheckoutApiSrc.includes('paymentMode: z.enum(["stk", "manual"])'), true);
+  assert.equal(directCheckoutApiSrc.includes("manualMode: true"), true);
+
+  const directCheckoutFormSrc = readRepoFile("src/components/marketplace/DirectCheckoutForm.tsx");
+  assert.equal(directCheckoutFormSrc.includes("activePendingOrder"), true);
+  assert.equal(directCheckoutFormSrc.includes('forceCheck: "true"'), true);
+  assert.equal(directCheckoutFormSrc.includes("handleSubmitReceiptCode"), true);
+  assert.equal(directCheckoutFormSrc.includes("What Happens After You Pay"), true);
 });
 
 

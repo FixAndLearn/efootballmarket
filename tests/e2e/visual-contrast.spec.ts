@@ -513,6 +513,24 @@ test("Interactive upgrades & TOC jump links behave accurately", async ({ page })
       const p3Audit = await auditContrastAndLayout(page);
       expect(p3Audit.horizontalOverflow, "Page 3 horizontal overflow").toBeLessThanOrEqual(2);
       expect(p3Audit.lowContrastSamples, "Page 3 contrast").toEqual([]);
+
+      // 10. Page 4 (/pay/[id]) checkout contrast, Value Index, STK phone preview & Manual Till toggle audit
+      const p4Res = await gotoAuditRoute(page, `/pay/${firstId}`);
+      expect(p4Res?.status(), "Unexpected status on Page 4").toBeLessThan(400);
+      await expect(page.getByRole("heading", { name: "Verified Escrow Checkout", level: 1 })).toBeVisible();
+      await expect(page.getByText(/Value Index \d+\/100/)).toBeVisible();
+      await expect(page.getByText("What Happens After You Pay")).toBeVisible();
+      await expect(page.getByText("KES 0 (Free)")).toBeVisible();
+      const phoneInput = page.locator("#checkout-mpesa-phone");
+      await expect(phoneInput).toBeVisible();
+      await phoneInput.fill("0712345678");
+      await expect(page.getByText(/Ready for M-Pesa STK Push: \+254 712 345 678/)).toBeVisible();
+      await page.getByRole("button", { name: "Manual Till 1572931", exact: true }).click();
+      await expect(page.locator("#manual-receipt-code")).toBeVisible();
+      await page.getByRole("button", { name: "Instant STK Push", exact: true }).click();
+      const p4Audit = await auditContrastAndLayout(page);
+      expect(p4Audit.horizontalOverflow, "Page 4 horizontal overflow").toBeLessThanOrEqual(2);
+      expect(p4Audit.lowContrastSamples, "Page 4 contrast").toEqual([]);
     }
   }
 });

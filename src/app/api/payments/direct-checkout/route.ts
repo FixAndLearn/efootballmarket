@@ -20,6 +20,7 @@ const directCheckoutSchema = z.object({
   phoneNumber: z.string().min(9, "Valid Safaricom phone number required"),
   buyerName: z.string().optional(),
   offerId: z.string().optional(),
+  paymentMode: z.enum(["stk", "manual"]).optional().default("stk"),
 });
 
 export async function POST(req: NextRequest) {
@@ -73,7 +74,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { listingId, phoneNumber, buyerName, offerId } = parsed.data;
+    const { listingId, phoneNumber, buyerName, offerId, paymentMode } = parsed.data;
     if (process.env.NODE_ENV === "production" && !hasServiceRoleKey()) {
       return NextResponse.json({ error: "Secure payment processing is temporarily unavailable." }, { status: 503 });
     }
@@ -207,7 +208,8 @@ export async function POST(req: NextRequest) {
     if (suppliedIdempotencyKey.length > 255) {
       return NextResponse.json({ error: "Idempotency key is too long." }, { status: 400 });
     }
-    const idempotencyInput = suppliedIdempotencyKey || `${listingId}:${cleanDigits}:${finalPrice}`;
+    const idempotencyInput =
+      suppliedIdempotencyKey || `${listingId}:${cleanDigits}:${finalPrice}:${paymentMode}`;
     const idempotencyKey = `direct-checkout:${buyerId}:${idempotencyInput}`;
     const idempotencyClaim = await claimIdempotencyKey<any>(idempotencyKey, 300000, 300000);
     if (idempotencyClaim.status === "cached") {
@@ -380,6 +382,40 @@ export async function POST(req: NextRequest) {
         await releaseUnusedClaim();
         return NextResponse.json({ error: "Could not secure escrow for this checkout. No payment was started." }, { status: 503 });
       }
+    }
+
+    if (paymentMode === "manual") {
+      dispatchAdminWhatsAppAlert({
+        eventType: "NEW_ORDER_CREATED",
+        orderId: order.id,
+        orderNumber: order.order_number,
+        listingTitle: listing.title,
+        amount: finalPrice,
+        buyerPhone: internationalPhone,
+      }).catch(() => {});
+
+      const manualPayload = {
+        success: true,
+        manualMode: true,
+        orderId: order.id,
+        orderNumber: order.order_number,
+        totalAmount: finalPrice,
+        checkoutRequestId: "",
+        customerMessage:
+          "30-minute hold locked. Send payment to Buy Goods Till 1572931 and submit your M-Pesa confirmation code below.",
+        tillNumber: "1572931",
+        redirectUrl: `/orders/${order.id}`,
+      };
+
+      await completeIdempotencyKey(
+        idempotencyKey,
+        idempotencyClaim.ownerToken,
+        manualPayload,
+        300000
+      );
+      claimedKey = null;
+
+      return NextResponse.json(manualPayload);
     }
 
     // 6. Trigger M-Pesa STK Push

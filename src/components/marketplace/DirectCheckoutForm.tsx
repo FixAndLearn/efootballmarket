@@ -7,9 +7,16 @@ import Link from "next/link";
 import { WhatsAppIcon } from "@/components/support/WhatsAppSupport";
 import { Button } from "@/components/ui/Button";
 import { DetailTabLink } from "@/components/ui/DetailTabLink";
-import { formatCurrency, formatSmartListingTitle, getPlatformLabel } from "@/lib/utils";
+import {
+  formatCurrency,
+  formatSmartListingTitle,
+  getKonamiIdStatusInfo,
+  getPlatformLabel,
+  getPlaystyleLabel,
+} from "@/lib/utils";
 import { normalizePhoneNumber } from "@/lib/utils/phone";
-import { calculateEscrowCommission } from "@/lib/utils/commission";
+import { getPublicStorefrontPath, sanitizePublicUsername } from "@/lib/security/publicSanitizer";
+import type { SquadValueIndexResult } from "@/lib/marketplace/fairValue";
 import { Listing, ListingOffer } from "@/types/database";
 import {
   ShieldCheck,
@@ -26,13 +33,40 @@ import {
   Tag,
   MessageCircle,
   Share2,
+  Award,
+  RefreshCw,
+  Receipt,
+  BadgeCheck,
 } from "lucide-react";
+
+export interface ActivePendingCheckoutOrder {
+  id: string;
+  order_number: string;
+  total_amount: number;
+  created_at: string;
+  reserved_until: string | null;
+  checkout_request_id?: string | null;
+}
 
 interface DirectCheckoutFormProps {
   listing: Listing;
   currentUserId?: string;
   currentUserPhone?: string;
   currentUserName?: string;
+  activePendingOrder?: ActivePendingCheckoutOrder | null;
+  autoDetectedOffer?: ListingOffer | null;
+  valueIndex?: SquadValueIndexResult | null;
+  fairValueLabel?: string | null;
+}
+
+function formatHoldRemaining(reservedUntilIso?: string | null, nowMs?: number): string | null {
+  if (!reservedUntilIso || !nowMs) return null;
+  const targetMs = Date.parse(reservedUntilIso);
+  if (!Number.isFinite(targetMs) || targetMs <= nowMs) return null;
+  const totalSeconds = Math.floor((targetMs - nowMs) / 1000);
+  const mins = Math.floor(totalSeconds / 60);
+  const secs = totalSeconds % 60;
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
 }
 
 export function DirectCheckoutForm({
@@ -40,28 +74,65 @@ export function DirectCheckoutForm({
   currentUserId,
   currentUserPhone = "",
   currentUserName = "",
+  activePendingOrder = null,
+  autoDetectedOffer = null,
+  valueIndex = null,
+  fairValueLabel = null,
 }: DirectCheckoutFormProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const offerId = searchParams.get("offerId") || searchParams.get("offer");
+  const explicitOfferId = searchParams.get("offerId") || searchParams.get("offer");
+  const offerId = explicitOfferId || null;
 
   const [paymentMethod, setPaymentMethod] = useState<"stk" | "manual">("stk");
   const [phoneNumber, setPhoneNumber] = useState(currentUserPhone);
+  const [phoneTouched, setPhoneTouched] = useState(false);
   const [buyerName, setBuyerName] = useState(currentUserName);
   const [loading, setLoading] = useState(false);
+  const [manualReserving, setManualReserving] = useState(false);
   const [error, setError] = useState("");
   const [copiedField, setCopiedField] = useState<"" | "link" | "till" | "amount">("");
 
-  const [activeOffer, setActiveOffer] = useState<ListingOffer | null>(null);
-  const [counterOfferPending, setCounterOfferPending] = useState<ListingOffer | null>(null);
+  const [activeOffer, setActiveOffer] = useState<ListingOffer | null>(() =>
+    !explicitOfferId && autoDetectedOffer?.status === "accepted" ? autoDetectedOffer : null
+  );
+  const [counterOfferPending, setCounterOfferPending] = useState<ListingOffer | null>(() =>
+    !explicitOfferId && autoDetectedOffer?.status === "countered" ? autoDetectedOffer : null
+  );
   const [acceptingCounter, setAcceptingCounter] = useState(false);
   const [offerLoadComplete, setOfferLoadComplete] = useState(!offerId);
   const [invalidOfferMessage, setInvalidOfferMessage] = useState("");
 
   const [stkStatus, setStkStatus] = useState<"idle" | "polling" | "confirmed" | "failed">("idle");
-  const [checkoutRequestId, setCheckoutRequestId] = useState("");
-  const [createdOrderId, setCreatedOrderId] = useState("");
+  const [checkoutRequestId, setCheckoutRequestId] = useState(
+    activePendingOrder?.checkout_request_id || ""
+  );
+  const [createdOrderId, setCreatedOrderId] = useState(activePendingOrder?.id || "");
+  const [createdOrderNumber, setCreatedOrderNumber] = useState(
+    activePendingOrder?.order_number || ""
+  );
   const [countdown, setCountdown] = useState(60);
+  const [checkingNow, setCheckingNow] = useState(false);
+
+  // Manual Till receipt verification state
+  const [manualReceiptCode, setManualReceiptCode] = useState("");
+  const [receiptSubmitting, setReceiptSubmitting] = useState(false);
+  const [receiptResult, setReceiptResult] = useState<{
+    status: "completed" | "pending_verification";
+    message: string;
+    receiptNumber: string;
+  } | null>(null);
+
+  // Live hold timer for resumed orders
+  const [nowMs, setNowMs] = useState<number>(0);
+  useEffect(() => {
+    if (!activePendingOrder?.reserved_until) return;
+    setNowMs(Date.now());
+    const id = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [activePendingOrder?.reserved_until]);
+
+  const holdCountdown = formatHoldRemaining(activePendingOrder?.reserved_until, nowMs);
 
   // Restore saved checkout draft if guest signed in and returned
   useEffect(() => {
@@ -75,17 +146,20 @@ export function DirectCheckoutForm({
         if (parsed?.buyerName) {
           setBuyerName((prev) => prev || String(parsed.buyerName));
         }
+        if (parsed?.paymentMethod === "manual" || parsed?.paymentMethod === "stk") {
+          setPaymentMethod(parsed.paymentMethod);
+        }
       }
     } catch {
       // ignore storage errors
     }
   }, [listing.id]);
 
+  // Verify explicit ?offerId= when present in query string
   useEffect(() => {
     if (!offerId) {
-      setActiveOffer(null);
-      setInvalidOfferMessage("");
       setOfferLoadComplete(true);
+      setInvalidOfferMessage("");
       return;
     }
 
@@ -100,11 +174,24 @@ export function DirectCheckoutForm({
         const offer = data?.offer;
         const expiresAt = offer?.expires_at ? Date.parse(offer.expires_at) : NaN;
         if (!ok || !offer) {
-          setInvalidOfferMessage("This offer could not be verified. Return to the listing and contact the seller before paying.");
-        } else if (offer.status === "countered" && Number(offer.counter_price) >= 100 && Number.isFinite(expiresAt) && expiresAt > Date.now()) {
+          setInvalidOfferMessage(
+            "This offer could not be verified. Return to the listing or continue at standard ask price."
+          );
+        } else if (
+          offer.status === "countered" &&
+          Number(offer.counter_price) >= 100 &&
+          Number.isFinite(expiresAt) &&
+          expiresAt > Date.now()
+        ) {
           setCounterOfferPending(offer);
-        } else if (offer.status !== "accepted" || !Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
-          setInvalidOfferMessage("This offer is not accepted or has expired. Return to the listing before paying.");
+        } else if (
+          offer.status !== "accepted" ||
+          !Number.isFinite(expiresAt) ||
+          expiresAt <= Date.now()
+        ) {
+          setInvalidOfferMessage(
+            "This offer is not accepted or has expired. Return to the listing before paying."
+          );
         } else {
           setActiveOffer(offer);
           if (offer.buyer_name && offer.buyer_name !== "Buyer") {
@@ -116,7 +203,11 @@ export function DirectCheckoutForm({
         }
       })
       .catch(() => {
-        if (isMounted) setInvalidOfferMessage("This offer could not be verified. Return to the listing and contact the seller before paying.");
+        if (isMounted) {
+          setInvalidOfferMessage(
+            "This offer could not be verified. Return to the listing before paying."
+          );
+        }
       })
       .finally(() => {
         if (isMounted) setOfferLoadComplete(true);
@@ -127,6 +218,7 @@ export function DirectCheckoutForm({
     };
   }, [offerId]);
 
+  // Live STK polling loop
   useEffect(() => {
     if (stkStatus !== "polling" || !checkoutRequestId) return;
 
@@ -136,7 +228,9 @@ export function DirectCheckoutForm({
           clearInterval(timerInterval);
           clearInterval(pollInterval);
           setStkStatus("failed");
-          setError("M-Pesa prompt timed out. Retry STK Push or switch to Manual Till 1572931.");
+          setError(
+            "M-Pesa prompt reached 60s without auto-confirmation. Tap 'Check Payment Status' if you entered your PIN, or submit your M-Pesa code below."
+          );
           return 0;
         }
         return prev - 1;
@@ -160,7 +254,7 @@ export function DirectCheckoutForm({
             if (createdOrderId) {
               router.push(`/orders/${createdOrderId}`);
             }
-          }, 2000);
+          }, 1600);
         } else if (data.status === "failed") {
           clearInterval(pollInterval);
           clearInterval(timerInterval);
@@ -181,15 +275,39 @@ export function DirectCheckoutForm({
   const isOwner = Boolean(currentUserId && currentUserId === listing.seller_id);
   const isAvailable = listing.status === "published";
 
-  const resolvedOfferPrice = activeOffer
-    ? Number(activeOffer.offered_price)
-    : 0;
-  const payablePrice = resolvedOfferPrice > 0 ? resolvedOfferPrice : Number(listing.price);
-  const isDiscounted = Boolean(activeOffer && activeOffer.status === "accepted");
-  const sellerFee = calculateEscrowCommission(payablePrice);
+  const resolvedOfferPrice = activeOffer ? Number(activeOffer.offered_price) : 0;
+  const payablePrice =
+    resolvedOfferPrice > 0 && resolvedOfferPrice < Number(listing.price)
+      ? resolvedOfferPrice
+      : Number(listing.price);
+  const isDiscounted = Boolean(
+    activeOffer &&
+      activeOffer.status === "accepted" &&
+      resolvedOfferPrice > 0 &&
+      resolvedOfferPrice < Number(listing.price)
+  );
+  const activeOfferEffectiveId = activeOffer?.id || undefined;
 
   const primaryImage =
     listing.images?.find((img) => img.is_primary)?.image_url || listing.images?.[0]?.image_url;
+  const sellerUsername = sanitizePublicUsername(listing.seller?.username);
+  const sellerPath =
+    listing.seller?.public_storefront_path ||
+    getPublicStorefrontPath(listing.seller_id, listing.seller?.username);
+  const salesCount = Number(listing.seller?.completed_sales_count || 0);
+  const konamiInfo = getKonamiIdStatusInfo(listing.konami_id_status);
+  const epicsTotal = (listing.epic_players_count || 0) + (listing.big_time_players_count || 0);
+
+  const persistDraft = (nextMethod = paymentMethod) => {
+    try {
+      sessionStorage.setItem(
+        `efm_checkout_draft_${listing.id}`,
+        JSON.stringify({ phoneNumber, buyerName, paymentMethod: nextMethod })
+      );
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   const copyValue = (value: string, key: "link" | "till" | "amount") => {
     if (typeof navigator !== "undefined" && navigator.clipboard) {
@@ -204,7 +322,7 @@ export function DirectCheckoutForm({
     const isInEscrow = listing.status === "in_escrow";
 
     return (
-      <div className="w-full max-w-lg mx-auto p-7 rounded-2xl bg-sx-canvas border border-sx-border text-center space-y-4">
+      <div className="w-full max-w-lg mx-auto p-7 rounded-2xl bg-sx-canvas border border-sx-border text-center space-y-4 shadow-panel">
         <div className="w-12 h-12 rounded-full bg-sx-amber-tint border border-sx-amber-border text-sx-amber-text flex items-center justify-center mx-auto">
           <Lock className="w-5 h-5" />
         </div>
@@ -220,7 +338,7 @@ export function DirectCheckoutForm({
             ? "This squad has already been transferred to a buyer."
             : isInEscrow
             ? "This squad is currently locked in an active escrow order."
-            : "You can share this page's link with buyers on WhatsApp so they can pay directly into Till 1572931."}
+            : "Share this direct checkout link with buyers on WhatsApp so they can pay directly into Till 1572931."}
         </p>
         <div className="pt-2 flex flex-wrap justify-center gap-2.5">
           {!isSold && !isInEscrow && (
@@ -267,7 +385,7 @@ export function DirectCheckoutForm({
 
   if (!isAvailable) {
     return (
-      <div className="w-full max-w-lg mx-auto p-7 rounded-2xl bg-sx-canvas border border-sx-border text-center space-y-4">
+      <div className="w-full max-w-lg mx-auto p-7 rounded-2xl bg-sx-canvas border border-sx-border text-center space-y-4 shadow-panel">
         <div className="w-12 h-12 rounded-full bg-sx-stone border border-sx-border text-sx-muted flex items-center justify-center mx-auto">
           <Lock className="w-5 h-5" />
         </div>
@@ -291,30 +409,29 @@ export function DirectCheckoutForm({
     );
   }
 
-  const returnPath = `/pay/${listing.id}${offerId ? `?offerId=${encodeURIComponent(offerId)}` : ""}`;
+  const resolvedOfferQuery = activeOfferEffectiveId || offerId;
+  const returnPath = `/pay/${listing.id}${
+    resolvedOfferQuery ? `?offerId=${encodeURIComponent(resolvedOfferQuery)}` : ""
+  }`;
   const loginHref = `/login?redirect=${encodeURIComponent(returnPath)}`;
   const registerHref = `/register?redirect=${encodeURIComponent(returnPath)}`;
+
+  const normalizedPhone = normalizePhoneNumber(phoneNumber);
+  const showPhoneFeedback =
+    phoneTouched || phoneNumber.trim().length >= 9;
 
   const handleTriggerPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
-
-    try {
-      sessionStorage.setItem(
-        `efm_checkout_draft_${listing.id}`,
-        JSON.stringify({ phoneNumber, buyerName })
-      );
-    } catch {
-      // ignore storage errors
-    }
+    setPhoneTouched(true);
+    persistDraft("stk");
 
     if (!currentUserId) {
       router.push(loginHref);
       return;
     }
 
-    const norm = normalizePhoneNumber(phoneNumber);
-    if (!norm.isValid) {
+    if (!normalizedPhone.isValid) {
       setError("Enter a valid Kenyan mobile number (e.g. 0712 345 678 or 0110 123 456).");
       return;
     }
@@ -326,9 +443,10 @@ export function DirectCheckoutForm({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           listingId: listing.id,
-          phoneNumber: norm.digits,
+          phoneNumber: normalizedPhone.digits,
           buyerName: buyerName.trim() || "Verified Buyer",
-          offerId: activeOffer?.id,
+          offerId: activeOfferEffectiveId,
+          paymentMode: "stk",
         }),
       });
 
@@ -342,6 +460,7 @@ export function DirectCheckoutForm({
       }
 
       setCreatedOrderId(data.orderId);
+      setCreatedOrderNumber(data.orderNumber || "");
       setCheckoutRequestId(data.checkoutRequestId || "");
       setCountdown(60);
       setStkStatus("polling");
@@ -349,6 +468,177 @@ export function DirectCheckoutForm({
       setError(err.message || "Payment request failed. Please try again.");
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleLockManualOrder = async () => {
+    setError("");
+    persistDraft("manual");
+
+    if (!currentUserId) {
+      router.push(loginHref);
+      return;
+    }
+
+    const fallbackPhone = normalizedPhone.isValid ? normalizedPhone.digits : "";
+    if (!fallbackPhone) {
+      setPhoneTouched(true);
+      setError("Enter your M-Pesa phone number below first so we can tie Till 1572931 receipts to your Order Room.");
+      return;
+    }
+
+    setManualReserving(true);
+    try {
+      const res = await fetch("/api/payments/direct-checkout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          listingId: listing.id,
+          phoneNumber: fallbackPhone,
+          buyerName: buyerName.trim() || "Verified Buyer",
+          offerId: activeOfferEffectiveId,
+          paymentMode: "manual",
+        }),
+      });
+      const data = await res.json();
+      if (res.status === 401 || data.requiresAuth) {
+        router.push(loginHref);
+        return;
+      }
+      if (!res.ok) {
+        throw new Error(data.error || "Could not lock squad hold for Manual Till checkout.");
+      }
+
+      setCreatedOrderId(data.orderId);
+      setCreatedOrderNumber(data.orderNumber || "");
+    } catch (err: any) {
+      setError(err?.message || "Could not lock 30-minute hold. Please try again.");
+    } finally {
+      setManualReserving(false);
+    }
+  };
+
+  const handleManualForceStatusCheck = async () => {
+    if (!createdOrderId && !checkoutRequestId) return;
+    setCheckingNow(true);
+    setError("");
+    try {
+      const params = new URLSearchParams({ forceCheck: "true" });
+      if (checkoutRequestId) params.set("checkoutRequestId", checkoutRequestId);
+      if (createdOrderId) params.set("orderId", createdOrderId);
+      const res = await fetch(`/api/payments/status?${params.toString()}`, {
+        cache: "no-store",
+      });
+      const data = await res.json();
+      if (data.status === "completed" || data.status === "success") {
+        setStkStatus("confirmed");
+        setTimeout(() => {
+          if (createdOrderId) {
+            router.push(`/orders/${createdOrderId}`);
+          }
+        }, 1200);
+      } else if (data.status === "failed") {
+        setStkStatus("failed");
+        setError(data.message || "M-Pesa reports this prompt was cancelled or timed out.");
+      } else {
+        setError(
+          "Provider still shows pending confirmation. If you just entered your M-Pesa PIN, wait 5 seconds and tap Check Status again—or enter your M-Pesa code below."
+        );
+      }
+    } catch {
+      setError("Could not reach payment verification right now. Please retry in a moment.");
+    } finally {
+      setCheckingNow(false);
+    }
+  };
+
+  const handleSubmitReceiptCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError("");
+    setReceiptResult(null);
+
+    if (!currentUserId) {
+      persistDraft("manual");
+      router.push(loginHref);
+      return;
+    }
+
+    const cleanReceipt = manualReceiptCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+    if (!/^[A-Z0-9]{8,12}$/.test(cleanReceipt)) {
+      setError("Enter a valid 8–12 character Safaricom M-Pesa code (e.g. UA82X9K1PQ).");
+      return;
+    }
+
+    let orderIdToVerify = createdOrderId;
+    setReceiptSubmitting(true);
+    try {
+      if (!orderIdToVerify) {
+        const phoneDigits = normalizedPhone.isValid ? normalizedPhone.digits : "";
+        if (!phoneDigits) {
+          setPhoneTouched(true);
+          throw new Error(
+            "Enter the M-Pesa phone number you paid from so we can attach your receipt to your private Order Room."
+          );
+        }
+        const reserveRes = await fetch("/api/payments/direct-checkout", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            listingId: listing.id,
+            phoneNumber: phoneDigits,
+            buyerName: buyerName.trim() || "Verified Buyer",
+            offerId: activeOfferEffectiveId,
+            paymentMode: "manual",
+          }),
+        });
+        const reserveData = await reserveRes.json();
+        if (!reserveRes.ok || !reserveData.orderId) {
+          throw new Error(reserveData.error || "Could not reserve squad order for your receipt.");
+        }
+        orderIdToVerify = reserveData.orderId;
+        setCreatedOrderId(reserveData.orderId);
+        setCreatedOrderNumber(reserveData.orderNumber || "");
+      }
+
+      const verifyRes = await fetch("/api/payments/status", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          orderId: orderIdToVerify,
+          receiptNumber: cleanReceipt,
+          ...(checkoutRequestId ? { checkoutRequestId } : {}),
+        }),
+      });
+      const verifyData = await verifyRes.json();
+      if (!verifyRes.ok) {
+        throw new Error(verifyData.error || "Could not register M-Pesa receipt code.");
+      }
+
+      if (verifyData.status === "completed") {
+        setReceiptResult({
+          status: "completed",
+          receiptNumber: cleanReceipt,
+          message: verifyData.message || "Payment verified upstream and locked in escrow.",
+        });
+        setStkStatus("confirmed");
+        setTimeout(() => {
+          if (orderIdToVerify) {
+            router.push(`/orders/${orderIdToVerify}`);
+          }
+        }, 1200);
+      } else {
+        setReceiptResult({
+          status: "pending_verification",
+          receiptNumber: cleanReceipt,
+          message:
+            verifyData.message ||
+            "Receipt logged to your Order Room and flagged for Till 1572931 verification.",
+        });
+      }
+    } catch (err: any) {
+      setError(err?.message || "Failed to verify M-Pesa code.");
+    } finally {
+      setReceiptSubmitting(false);
     }
   };
 
@@ -367,13 +657,19 @@ export function DirectCheckoutForm({
   )}`;
 
   const whatsappSupportHref = `https://wa.me/254105472373?text=${encodeURIComponent(
-    `Hello eFootballMarket Support, I need assistance checking out "${displayTitle}" (KES ${payablePrice.toLocaleString()}) via Till 1572931.`
+    `Hello eFootballMarket Support, I need assistance checking out "${displayTitle}" (${
+      createdOrderNumber ? `Order ${createdOrderNumber}, ` : ""
+    }KES ${payablePrice.toLocaleString()}) via Till 1572931.`
   )}`;
 
   const handleAcceptCounterAndLock = async () => {
     if (!counterOfferPending) return;
     if (!currentUserId) {
-      router.push(`/login?redirect=${encodeURIComponent(`/pay/${listing.id}?offerId=${encodeURIComponent(counterOfferPending.id)}`)}`);
+      router.push(
+        `/login?redirect=${encodeURIComponent(
+          `/pay/${listing.id}?offerId=${encodeURIComponent(counterOfferPending.id)}`
+        )}`
+      );
       return;
     }
     setAcceptingCounter(true);
@@ -407,19 +703,20 @@ export function DirectCheckoutForm({
           <Tag className="w-5 h-5 shrink-0 mt-0.5" />
           <div className="space-y-1">
             <h2 className="text-base font-extrabold text-sx-ink font-display">
-              Seller Counter-Offer: {formatCurrency(Number(counterOfferPending.counter_price), listing.currency)}
+              Seller Counter-Offer:{" "}
+              {formatCurrency(Number(counterOfferPending.counter_price), listing.currency)}
             </h2>
             <p className="text-xs text-sx-ink-soft leading-relaxed">
-              Original ask was {formatCurrency(listing.price, listing.currency)}. Lock this counter-offer in 1 tap to unlock M-Pesa Till 1572931 checkout at{" "}
+              Original ask was {formatCurrency(listing.price, listing.currency)}. Lock this
+              counter-offer in 1 tap to pay{" "}
               <strong className="font-mono text-sx-ink">
                 {formatCurrency(Number(counterOfferPending.counter_price), listing.currency)}
-              </strong>.
+              </strong>{" "}
+              via M-Pesa Till 1572931 escrow.
             </p>
           </div>
         </div>
-        {error && (
-          <p className="text-xs text-sx-red-text font-semibold">{error}</p>
-        )}
+        {error && <p className="text-xs text-sx-red-text font-semibold">{error}</p>}
         <div className="flex flex-wrap items-center gap-2.5">
           <Button
             type="button"
@@ -429,12 +726,16 @@ export function DirectCheckoutForm({
             onClick={handleAcceptCounterAndLock}
           >
             {currentUserId
-              ? `Accept KES ${Number(counterOfferPending.counter_price).toLocaleString()} & Continue to Pay`
+              ? `Accept KES ${Number(counterOfferPending.counter_price).toLocaleString()} & Continue`
               : "Sign In to Accept Counter & Pay"}
           </Button>
-          <Link href={`/listings/${listing.id}`} className="text-xs font-bold text-sx-muted hover:text-sx-ink underline">
-            Return to Listing
-          </Link>
+          <button
+            type="button"
+            onClick={() => setCounterOfferPending(null)}
+            className="text-xs font-bold text-sx-muted hover:text-sx-ink underline cursor-pointer"
+          >
+            Or pay full ask ({formatCurrency(listing.price, listing.currency)})
+          </button>
         </div>
       </div>
     );
@@ -447,478 +748,851 @@ export function DirectCheckoutForm({
           <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
           <p className="text-sm leading-relaxed">{invalidOfferMessage}</p>
         </div>
-        <Link href={`/listings/${listing.id}`} className="inline-flex text-sm font-bold text-sx-ink underline">
-          Return to the listing
-        </Link>
+        <div className="flex flex-wrap items-center gap-3">
+          <Link href={`/listings/${listing.id}`} className="inline-flex text-sm font-bold text-sx-ink underline">
+            Return to Listing
+          </Link>
+          <Link href={`/pay/${listing.id}`} className="inline-flex text-sm font-bold text-sx-green-text underline">
+            Checkout at Standard Ask ({formatCurrency(listing.price, listing.currency)})
+          </Link>
+        </div>
       </div>
     );
   }
 
   return (
-    <div className="w-full max-w-xl mx-auto space-y-5">
-      {/* Header */}
-      <div className="space-y-1.5">
-        <Link
-          href={`/listings/${listing.id}`}
-          className="inline-flex items-center gap-1 text-xs font-semibold text-sx-muted hover:text-sx-ink transition-colors"
-        >
-          <span>&larr; Back to Squad Details</span>
-        </Link>
-        <div className="flex items-center justify-between gap-3 flex-wrap">
+    <div className="w-full space-y-5">
+      {/* Compact Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+        <div className="space-y-1">
+          <Link
+            href={`/listings/${listing.id}`}
+            className="inline-flex items-center gap-1 text-xs font-semibold text-sx-muted hover:text-sx-ink transition-colors"
+          >
+            <span>&larr; Back to Squad Details</span>
+          </Link>
           <h1 className="text-2xl sm:text-3xl font-extrabold text-sx-ink font-display tracking-tight">
             Verified Escrow Checkout
           </h1>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {valueIndex && (
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-sx-stone border border-sx-border text-xs font-semibold text-sx-ink">
+              <Award className="w-3.5 h-3.5 text-sx-green-text" />
+              <span className="font-mono font-bold">Value Index {valueIndex.score}/100</span>
+              <span className="text-sx-muted">&middot; {valueIndex.grade}</span>
+            </span>
+          )}
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-sx-green-tint border border-sx-green-border text-sx-green-text text-xs font-bold">
             <ShieldCheck className="w-3.5 h-3.5" />
-            <span>Till 1572931</span>
+            <span>Till 1572931 &middot; KES 0 Fee</span>
           </span>
         </div>
-        <p className="text-xs sm:text-sm text-sx-muted">
-          Your payment stays locked in escrow until you inspect the squad in-game and rebind the Konami ID to your own email.
-        </p>
       </div>
 
-      {!currentUserId && (
-        <div className="p-4 rounded-xl bg-sx-green-tint border border-sx-green-border space-y-3">
-          <div className="flex items-start gap-2.5 text-xs text-sx-ink">
-            <Lock className="w-4 h-4 text-sx-green-text shrink-0 mt-0.5" />
+      {/* Active Hold Resume Banner (when buyer owns a live payment_pending reservation) */}
+      {activePendingOrder && (
+        <div className="p-3.5 sm:p-4 rounded-xl bg-sx-green-tint border border-sx-green-border flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5 text-xs">
+            <Clock className="w-4 h-4 text-sx-green-text shrink-0 mt-0.5" />
             <div>
-              <strong className="block font-bold">
-                Step 1: Sign In to Unlock Your Private Escrow Order Room
+              <strong className="font-bold text-sx-ink block">
+                Your Active Checkout Order ({activePendingOrder.order_number})
+                {holdCountdown ? ` · Hold ${holdCountdown} remaining` : ""}
               </strong>
               <span className="text-sx-ink-soft">
-                Your encrypted Konami ID login, password, and 24-hour inspection release button are delivered privately inside your account right after payment.
+                This squad is reserved for you. Retry STK Push, verify your M-Pesa confirmation code, or open your Order Room.
               </span>
             </div>
           </div>
-          <div className="flex flex-wrap gap-2">
-            <Link href={loginHref}>
-              <Button variant="primary" size="sm">
-                Sign In & Continue Here
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {checkoutRequestId && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                isLoading={checkingNow}
+                onClick={handleManualForceStatusCheck}
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Check Status</span>
               </Button>
-            </Link>
-            <Link href={registerHref}>
-              <Button variant="outline" size="sm">
-                Create Free Account
-              </Button>
-            </Link>
-          </div>
-        </div>
-      )}
-
-      {isDiscounted && activeOffer && (
-        <div className="p-3.5 rounded-xl bg-sx-green-tint border border-sx-green-border text-xs text-sx-green-text flex items-start gap-2.5">
-          <Tag className="w-4 h-4 shrink-0 mt-0.5" />
-          <div>
-            <strong className="block font-bold">
-              Accepted Offer Locked ({activeOffer.discount_percentage}% Off)
-            </strong>
-            <span>
-              Seller accepted your offer of KES {activeOffer.offered_price.toLocaleString()}.
-            </span>
-          </div>
-        </div>
-      )}
-
-      {/* Card 1: Squad & Clear Fee Breakdown */}
-      <div className="rounded-xl bg-sx-canvas border border-sx-border p-4 sm:p-5 space-y-4">
-        <div className="flex items-center gap-3.5">
-          <div className="relative w-20 h-16 rounded-lg bg-sx-stone border border-sx-border overflow-hidden shrink-0">
-            {primaryImage ? (
-              <Image
-                src={primaryImage}
-                alt={displayTitle}
-                fill
-                sizes="80px"
-                unoptimized
-                className="object-cover"
-              />
-            ) : (
-              <div className="w-full h-full flex items-center justify-center text-sx-green-text">
-                <ShieldCheck className="w-5 h-5" />
-              </div>
             )}
+            <Link href={`/orders/${activePendingOrder.id}`}>
+              <Button variant="primary" size="sm">
+                <span>Order Room</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </Button>
+            </Link>
           </div>
-          <div className="min-w-0 flex-1 space-y-1">
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="px-2 py-0.5 rounded bg-sx-stone border border-sx-border text-[10px] font-bold uppercase text-sx-ink">
-                {getPlatformLabel(listing.platform)}
-              </span>
-              <span className="px-2 py-0.5 rounded bg-sx-green-tint text-sx-green-text text-[10px] font-mono font-bold">
-                {listing.overall_team_strength} OVR
+        </div>
+      )}
+
+      {/* Accepted Offer Auto-Applied Banner */}
+      {isDiscounted && activeOffer && (
+        <div className="p-3.5 rounded-xl bg-sx-green-tint border border-sx-green-border text-xs text-sx-green-text flex items-center justify-between gap-3 flex-wrap">
+          <div className="flex items-start gap-2.5">
+            <Tag className="w-4 h-4 shrink-0 mt-0.5" />
+            <div>
+              <strong className="block font-bold">
+                Accepted Offer Applied ({activeOffer.discount_percentage}% Off)
+              </strong>
+              <span>
+                You pay KES {activeOffer.offered_price.toLocaleString()} instead of{" "}
+                {formatCurrency(listing.price, listing.currency)}.
               </span>
             </div>
-            <h2 className="text-sm sm:text-base font-bold text-sx-ink line-clamp-1 font-display">
-              {displayTitle}
-            </h2>
           </div>
-          <Link
-            href={`/listings/${listing.id}`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-xs font-semibold text-sx-green-text hover:underline shrink-0 inline-flex items-center gap-1"
-          >
-            <span>Inspect</span>
-            <ExternalLink className="w-3 h-3" />
-          </Link>
-        </div>
-
-        <div className="rounded-lg bg-sx-stone border border-sx-border p-3.5 space-y-2 text-xs">
-          <div className="flex justify-between text-sx-muted">
-            <span>Squad Ask Price</span>
-            <span
-              className={
-                isDiscounted
-                  ? "line-through text-sx-muted font-mono"
-                  : "text-sx-ink font-semibold font-mono"
-              }
-            >
-              {formatCurrency(listing.price, listing.currency)}
+          {!offerId && (
+            <span className="px-2 py-0.5 rounded bg-sx-canvas border border-sx-green-border text-[10px] font-bold uppercase tracking-wider">
+              Auto-Detected
             </span>
-          </div>
+          )}
+        </div>
+      )}
 
-          {isDiscounted && activeOffer && (
-            <div className="flex justify-between text-sx-green-text font-semibold">
-              <span>Accepted Offer Savings</span>
-              <span className="font-mono">
-                - {formatCurrency(Number(listing.price) - activeOffer.offered_price, listing.currency)}
-              </span>
+      {/* Mobile Compact Squad Strip (visible < lg so Payment Terminal stays above the fold) */}
+      <div className="lg:hidden rounded-xl bg-sx-canvas border border-sx-border p-3.5 flex items-center gap-3">
+        <div className="relative w-16 h-12 rounded-lg bg-sx-stone border border-sx-border overflow-hidden shrink-0">
+          {primaryImage ? (
+            <Image
+              src={primaryImage}
+              alt={displayTitle}
+              fill
+              sizes="64px"
+              unoptimized
+              className="object-cover"
+            />
+          ) : (
+            <div className="w-full h-full flex items-center justify-center text-sx-green-text">
+              <ShieldCheck className="w-4 h-4" />
             </div>
           )}
-
-          <div className="flex justify-between text-sx-muted">
-            <span>Buyer Escrow Fee (24h Inspection)</span>
-            <span className="text-sx-green-text font-bold font-mono">KES 0 (Free)</span>
-          </div>
-
-          <div className="pt-2.5 border-t border-sx-border flex justify-between items-baseline">
-            <span className="text-xs font-bold uppercase tracking-wider text-sx-ink">
-              Total You Pay
-            </span>
-            <span className="text-2xl font-extrabold text-sx-ink font-display font-mono">
-              {formatCurrency(payablePrice, listing.currency)}
-            </span>
-          </div>
-          <p className="text-[11px] text-sx-muted pt-0.5">
-            Note: The {formatCurrency(sellerFee, "KES")} platform commission (5%, capped KES 50–500) is deducted from the seller&apos;s payout—never added to your bill.
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="text-xs font-bold text-sx-ink line-clamp-1 font-display">{displayTitle}</p>
+          <p className="text-[11px] text-sx-muted">
+            {getPlatformLabel(listing.platform)} &middot; {listing.overall_team_strength} OVR &middot;{" "}
+            {epicsTotal > 0 ? `${epicsTotal} Epics · ` : ""}
+            @{sellerUsername}
           </p>
+        </div>
+        <div className="text-right shrink-0">
+          <span className="block text-[10px] text-sx-muted uppercase font-bold">Total</span>
+          <span className="text-base font-extrabold font-mono text-sx-green-text">
+            {formatCurrency(payablePrice, listing.currency)}
+          </span>
         </div>
       </div>
 
-      {/* Card 2: Mobile Payment Method Tabs OR Live Polling */}
-      {stkStatus === "idle" || stkStatus === "failed" ? (
-        <div className="rounded-xl bg-sx-canvas border border-sx-border overflow-hidden">
-          {/* Mode Tabs */}
-          <div className="grid grid-cols-2 border-b border-sx-border bg-sx-stone p-1 gap-1">
-            <button
-              type="button"
-              onClick={() => setPaymentMethod("stk")}
-              className={`py-2.5 px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                paymentMethod === "stk"
-                  ? "bg-sx-canvas text-sx-ink shadow-sm border border-sx-border"
-                  : "text-sx-muted hover:text-sx-ink"
-              }`}
-            >
-              Instant STK Push
-            </button>
-            <button
-              type="button"
-              onClick={() => setPaymentMethod("manual")}
-              className={`py-2.5 px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                paymentMethod === "manual"
-                  ? "bg-sx-canvas text-sx-ink shadow-sm border border-sx-border"
-                  : "text-sx-muted hover:text-sx-ink"
-              }`}
-            >
-              Manual Till 1572931
-            </button>
-          </div>
-
-          {paymentMethod === "stk" ? (
-            <form onSubmit={handleTriggerPayment} className="p-5 sm:p-6 space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-sx-ink mb-1.5">
-                  Safaricom M-Pesa Phone Number <span className="text-sx-red-text">*</span>
-                </label>
-                <input
-                  type="tel"
-                  inputMode="tel"
-                  autoComplete="tel"
-                  placeholder="0712 345 678 or 0110 123 456"
-                  value={phoneNumber}
-                  onChange={(e) => setPhoneNumber(e.target.value)}
-                  required
-                  className="w-full h-12 px-4 rounded-lg bg-sx-stone border border-sx-border-strong focus:bg-sx-canvas focus:border-sx-ink text-sx-ink placeholder:text-sx-muted text-base font-mono focus:outline-none transition-colors"
-                />
-                <div className="mt-1.5 text-[11px]">
-                  {phoneNumber.trim().length >= 9 ? (
-                    normalizePhoneNumber(phoneNumber).isValid ? (
-                      <span className="text-sx-green-text font-semibold inline-flex items-center gap-1">
-                        <Check className="w-3.5 h-3.5" />
-                        Ready for STK Push: {normalizePhoneNumber(phoneNumber).international}
-                      </span>
-                    ) : (
-                      <span className="text-sx-amber-text">
-                        Enter a 10-digit 07... or 01... Kenyan mobile number
-                      </span>
-                    )
-                  ) : (
-                    <span className="text-sx-muted">
-                      An automatic PIN prompt for Till 1572931 will pop up on this phone.
-                    </span>
-                  )}
+      {/* Main 2-Column Checkout Grid */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* LEFT COLUMN (lg:col-span-7): Payment Terminal */}
+        <div className="lg:col-span-7 space-y-4">
+          {!currentUserId && (
+            <div className="p-4 rounded-xl bg-sx-green-tint border border-sx-green-border flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5 text-xs text-sx-ink">
+                <Lock className="w-4 h-4 text-sx-green-text shrink-0 mt-0.5" />
+                <div>
+                  <strong className="block font-bold">
+                    Step 1: Sign In to Unlock Your Order Room
+                  </strong>
+                  <span className="text-sx-ink-soft">
+                    Encrypted Konami ID credentials and your 24h inspection release button appear inside your account after payment.
+                  </span>
                 </div>
               </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-sx-ink mb-1.5">
-                  Your Name or WhatsApp Handle <span className="text-sx-muted font-normal">(Optional)</span>
-                </label>
-                <input
-                  type="text"
-                  autoComplete="name"
-                  placeholder="e.g. Kevin M."
-                  value={buyerName}
-                  onChange={(e) => setBuyerName(e.target.value)}
-                  className="w-full h-11 px-3.5 rounded-lg bg-sx-stone border border-sx-border-strong focus:bg-sx-canvas focus:border-sx-ink text-sx-ink placeholder:text-sx-muted text-sm focus:outline-none transition-colors"
-                />
+              <div className="flex flex-wrap gap-2 shrink-0">
+                <Link href={loginHref}>
+                  <Button variant="primary" size="sm">
+                    Sign In
+                  </Button>
+                </Link>
+                <Link href={registerHref}>
+                  <Button variant="outline" size="sm">
+                    Create Account
+                  </Button>
+                </Link>
               </div>
-
-              {error && (
-                <div className="p-3.5 rounded-lg bg-sx-red-tint border border-sx-red-border text-sx-red-text text-xs space-y-2">
-                  <div className="flex items-start gap-2">
-                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                    <span>{error}</span>
-                  </div>
-                  {stkStatus === "failed" && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setError("");
-                        setPaymentMethod("manual");
-                      }}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md bg-sx-canvas border border-sx-border-strong text-sx-ink font-semibold hover:border-sx-ink transition-colors cursor-pointer"
-                    >
-                      <span>Pay Manually via Till 1572931 Instead &rarr;</span>
-                    </button>
-                  )}
-                </div>
-              )}
-
-              <Button
-                type="submit"
-                variant="primary"
-                size="lg"
-                className="w-full h-12 text-sm sm:text-base font-bold rounded-lg"
-                disabled={loading || (Boolean(offerId) && !offerLoadComplete)}
-                isLoading={loading}
-              >
-                <Smartphone className="w-4 h-4" />
-                <span>
-                  {currentUserId
-                    ? `Pay ${formatCurrency(payablePrice, listing.currency)} via M-Pesa`
-                    : `Sign In & Pay ${formatCurrency(payablePrice, listing.currency)} via M-Pesa`}
-                </span>
-              </Button>
-            </form>
-          ) : (
-            <div className="p-5 sm:p-6 space-y-4 text-xs">
-              <p className="text-sx-ink-soft leading-relaxed">
-                Paying from another phone or SIM Toolkit? Send the exact amount to our verified Buy Goods Till and message support with your M-Pesa code to lock the order immediately:
-              </p>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="p-3.5 rounded-lg bg-sx-stone border border-sx-border flex items-center justify-between">
-                  <div>
-                    <span className="text-[10px] uppercase font-bold text-sx-muted block">
-                      Buy Goods Till Number
-                    </span>
-                    <span className="text-lg font-extrabold font-mono text-sx-ink">1572931</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => copyValue("1572931", "till")}
-                    className="px-3 py-1.5 rounded-md bg-sx-canvas border border-sx-border-strong text-sx-ink font-semibold hover:border-sx-ink inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    {copiedField === "till" ? <Check className="w-3.5 h-3.5 text-sx-green-text" /> : <Copy className="w-3.5 h-3.5" />}
-                    <span>{copiedField === "till" ? "Copied" : "Copy"}</span>
-                  </button>
-                </div>
-
-                <div className="p-3.5 rounded-lg bg-sx-stone border border-sx-border flex items-center justify-between">
-                  <div>
-                    <span className="text-[10px] uppercase font-bold text-sx-muted block">
-                      Exact Amount (KES)
-                    </span>
-                    <span className="text-lg font-extrabold font-mono text-sx-green-text">
-                      {payablePrice.toLocaleString()}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => copyValue(String(payablePrice), "amount")}
-                    className="px-3 py-1.5 rounded-md bg-sx-canvas border border-sx-border-strong text-sx-ink font-semibold hover:border-sx-ink inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    {copiedField === "amount" ? <Check className="w-3.5 h-3.5 text-sx-green-text" /> : <Copy className="w-3.5 h-3.5" />}
-                    <span>{copiedField === "amount" ? "Copied" : "Copy"}</span>
-                  </button>
-                </div>
-              </div>
-
-              <ol className="list-decimal pl-5 space-y-1 text-sx-muted leading-relaxed">
-                <li>Open <strong>M-Pesa</strong> &rarr; <strong>Lipa Na M-Pesa</strong> &rarr; <strong>Buy Goods and Services</strong>.</li>
-                <li>Enter Till Number <strong className="text-sx-ink">1572931</strong> and Amount <strong className="text-sx-ink">KES {payablePrice.toLocaleString()}</strong>.</li>
-                <li>Tap below to send your M-Pesa receipt code on WhatsApp if paying without STK Push.</li>
-              </ol>
-
-              <a
-                href={`https://wa.me/254105472373?text=${encodeURIComponent(
-                  `Hello eFootballMarket Support, I have paid KES ${payablePrice.toLocaleString()} to Buy Goods Till 1572931 for "${formatSmartListingTitle(listing)}" (ID: ${listing.id.slice(0, 8)}). My M-Pesa receipt code is: `
-                )}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-full h-11 rounded-lg bg-sx-green hover:bg-sx-green-hover text-white font-bold inline-flex items-center justify-center gap-2 transition-colors"
-              >
-                <MessageCircle className="w-4 h-4" />
-                <span>Confirm Manual Till Receipt on WhatsApp</span>
-              </a>
             </div>
           )}
 
-          {/* Share & Help Footer Bar */}
-          <div className="px-5 py-3.5 bg-sx-subtle border-t border-sx-border flex flex-wrap items-center justify-between gap-2 text-xs">
-            <a
-              href={whatsappSupportHref}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 font-semibold text-sx-green-text hover:underline"
-            >
-              <MessageCircle className="w-3.5 h-3.5" />
-              <WhatsAppIcon className="w-3.5 h-3.5 inline" />
-              <span>Checkout Help</span>
-            </a>
-
-            <div className="flex items-center gap-3">
-              <a
-                href={whatsappShareHref}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 text-sx-muted hover:text-sx-ink font-medium"
-              >
-                <Share2 className="w-3.5 h-3.5" />
-                <span>WhatsApp</span>
-              </a>
-              <button
-                type="button"
-                onClick={() => copyValue(shareUrl, "link")}
-                className="inline-flex items-center gap-1 text-sx-muted hover:text-sx-ink font-medium cursor-pointer"
-              >
-                {copiedField === "link" ? (
-                  <Check className="w-3.5 h-3.5 text-sx-green-text" />
-                ) : (
-                  <Copy className="w-3.5 h-3.5" />
-                )}
-                <span>{copiedField === "link" ? "Copied" : "Copy Link"}</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      ) : (
-        /* Live STK Push Polling State */
-        <div className="p-6 sm:p-8 rounded-xl bg-sx-canvas border border-sx-green-border space-y-5 text-center">
-          {stkStatus === "confirmed" ? (
-            <div className="space-y-4">
-              <div className="w-14 h-14 rounded-full bg-sx-green-tint border border-sx-green-border text-sx-green-text flex items-center justify-center mx-auto">
-                <CheckCircle2 className="w-8 h-8" />
-              </div>
-              <div className="space-y-1">
-                <h3 className="text-xl font-bold text-sx-ink font-display">
-                  M-Pesa Escrow Funded
-                </h3>
-                <p className="text-xs text-sx-muted">
-                  Secured in Safaricom Till 1572931. Opening your Order Room...
-                </p>
-              </div>
-              {createdOrderId && (
-                <Link href={`/orders/${createdOrderId}`}>
-                  <Button variant="primary" size="lg" className="w-full mt-2">
-                    <span>Open Order Room</span>
-                    <ArrowRight className="w-4 h-4" />
-                  </Button>
-                </Link>
-              )}
-            </div>
-          ) : (
-            <div className="space-y-5">
-              <div className="w-14 h-14 rounded-full bg-sx-amber-tint border border-sx-amber-border text-sx-amber-text flex items-center justify-center mx-auto animate-pulse">
-                <Smartphone className="w-7 h-7" />
-              </div>
-
-              <div className="space-y-1">
-                <h3 className="text-lg font-bold text-sx-ink font-display">
-                  Check Your Phone ({countdown}s)
-                </h3>
-                <p className="text-xs text-sx-muted">
-                  STK prompt sent to <strong className="text-sx-ink font-mono">{phoneNumber}</strong> for{" "}
-                  <strong className="text-sx-green-text font-mono">
-                    {formatCurrency(payablePrice, listing.currency)}
-                  </strong>
-                  .
-                </p>
-              </div>
-
-              <div className="p-4 rounded-lg bg-sx-stone border border-sx-border text-xs text-left space-y-1.5">
-                <div className="flex items-center gap-1.5 text-sx-ink font-bold">
-                  <Clock className="w-3.5 h-3.5 text-sx-green-text" />
-                  <span>Confirm on handset:</span>
-                </div>
-                <ol className="list-decimal pl-4 space-y-1 text-sx-ink-soft">
-                  <li>Unlock your Safaricom phone screen.</li>
-                  <li>Confirm Buy Goods Till <strong>1572931</strong> and amount <strong>KES {payablePrice.toLocaleString()}</strong>.</li>
-                  <li>Enter your M-Pesa PIN and press OK.</li>
-                </ol>
-              </div>
-
-              <div className="flex items-center justify-center gap-2 text-xs text-sx-muted">
-                <Loader2 className="w-4 h-4 animate-spin text-sx-green-text" />
-                <span>Waiting for M-Pesa callback...</span>
-              </div>
-
-              <div className="pt-2 flex flex-wrap items-center justify-center gap-4 text-xs">
+          {stkStatus === "idle" || stkStatus === "failed" ? (
+            <div className="rounded-2xl bg-sx-canvas border border-sx-border overflow-hidden shadow-panel">
+              {/* Mode Tabs */}
+              <div className="grid grid-cols-2 border-b border-sx-border bg-sx-stone p-1 gap-1">
                 <button
                   type="button"
                   onClick={() => {
-                    setStkStatus("idle");
-                    setPaymentMethod("manual");
+                    setPaymentMethod("stk");
+                    persistDraft("stk");
                   }}
-                  className="text-sx-green-text font-semibold hover:underline cursor-pointer"
+                  className={`py-2.5 px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                    paymentMethod === "stk"
+                      ? "bg-sx-canvas text-sx-ink shadow-sm border border-sx-border"
+                      : "text-sx-muted hover:text-sx-ink"
+                  }`}
                 >
-                  Didn&apos;t get prompt? Pay Manually via Till 1572931
+                  Instant STK Push
                 </button>
                 <button
                   type="button"
-                  onClick={() => setStkStatus("idle")}
-                  className="text-sx-muted hover:text-sx-ink underline cursor-pointer"
+                  onClick={() => {
+                    setPaymentMethod("manual");
+                    persistDraft("manual");
+                  }}
+                  className={`py-2.5 px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                    paymentMethod === "manual"
+                      ? "bg-sx-canvas text-sx-ink shadow-sm border border-sx-border"
+                      : "text-sx-muted hover:text-sx-ink"
+                  }`}
                 >
-                  Change Number
+                  Manual Till 1572931
                 </button>
               </div>
+
+              {paymentMethod === "stk" ? (
+                <form onSubmit={handleTriggerPayment} className="p-5 sm:p-6 space-y-4">
+                  <div>
+                    <label
+                      htmlFor="checkout-mpesa-phone"
+                      className="block text-xs font-semibold text-sx-ink mb-1.5"
+                    >
+                      Safaricom / M-Pesa Phone Number <span className="text-sx-red-text">*</span>
+                    </label>
+                    <input
+                      id="checkout-mpesa-phone"
+                      type="tel"
+                      inputMode="tel"
+                      autoComplete="tel"
+                      placeholder="0712 345 678 or 0110 123 456"
+                      value={phoneNumber}
+                      onChange={(e) => setPhoneNumber(e.target.value)}
+                      onBlur={() => setPhoneTouched(true)}
+                      required
+                      className="w-full h-12 px-4 rounded-lg bg-sx-stone border border-sx-border-strong focus:bg-sx-canvas focus:border-sx-ink text-sx-ink placeholder:text-sx-muted text-base font-mono focus:outline-none transition-colors"
+                    />
+                    <div className="mt-1.5 text-[11px]">
+                      {showPhoneFeedback && phoneNumber.trim().length > 0 ? (
+                        normalizedPhone.isValid ? (
+                          <span className="text-sx-green-text font-semibold inline-flex items-center gap-1">
+                            <Check className="w-3.5 h-3.5" />
+                            Ready for M-Pesa STK Push: {normalizedPhone.display}
+                          </span>
+                        ) : (
+                          <span className="text-sx-amber-text">
+                            Enter a 10-digit 07... or 01... Kenyan mobile number (or +254...)
+                          </span>
+                        )
+                      ) : (
+                        <span className="text-sx-muted">
+                          An automatic PIN prompt for Buy Goods Till 1572931 will appear on this phone.
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="checkout-buyer-name"
+                      className="block text-xs font-semibold text-sx-ink mb-1.5"
+                    >
+                      Your Name or Gamer Tag{" "}
+                      <span className="text-sx-muted font-normal">(Optional)</span>
+                    </label>
+                    <input
+                      id="checkout-buyer-name"
+                      type="text"
+                      autoComplete="name"
+                      placeholder="e.g. Kevin M."
+                      value={buyerName}
+                      onChange={(e) => setBuyerName(e.target.value)}
+                      className="w-full h-11 px-3.5 rounded-lg bg-sx-stone border border-sx-border-strong focus:bg-sx-canvas focus:border-sx-ink text-sx-ink placeholder:text-sx-muted text-sm focus:outline-none transition-colors"
+                    />
+                  </div>
+
+                  {error && (
+                    <div className="p-3.5 rounded-lg bg-sx-red-tint border border-sx-red-border text-sx-red-text text-xs space-y-2.5">
+                      <div className="flex items-start gap-2">
+                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                        <span>{error}</span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {(checkoutRequestId || createdOrderId) && (
+                          <button
+                            type="button"
+                            onClick={handleManualForceStatusCheck}
+                            disabled={checkingNow}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md bg-sx-canvas border border-sx-border-strong text-sx-ink font-semibold hover:border-sx-ink transition-colors cursor-pointer"
+                          >
+                            <RefreshCw className={`w-3.5 h-3.5 ${checkingNow ? "animate-spin" : ""}`} />
+                            <span>Check Status Now</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setError("");
+                            setPaymentMethod("manual");
+                            persistDraft("manual");
+                          }}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md bg-sx-canvas border border-sx-border-strong text-sx-ink font-semibold hover:border-sx-ink transition-colors cursor-pointer"
+                        >
+                          <span>Use Manual Till 1572931 &rarr;</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    size="lg"
+                    className="w-full h-12 text-sm sm:text-base font-bold rounded-lg"
+                    disabled={loading || (Boolean(offerId) && !offerLoadComplete)}
+                    isLoading={loading}
+                  >
+                    <Smartphone className="w-4 h-4" />
+                    <span>
+                      {currentUserId
+                        ? `Pay ${formatCurrency(payablePrice, listing.currency)} via M-Pesa`
+                        : `Sign In & Pay ${formatCurrency(payablePrice, listing.currency)}`}
+                    </span>
+                  </Button>
+                </form>
+              ) : (
+                <div className="p-5 sm:p-6 space-y-4 text-xs">
+                  <p className="text-sx-ink-soft leading-relaxed">
+                    Paying from another phone or SIM Toolkit? Lock your 30-minute hold first, send the exact amount to Buy Goods Till <strong>1572931</strong>, and paste your M-Pesa confirmation code right below.
+                  </p>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="p-3.5 rounded-lg bg-sx-stone border border-sx-border flex items-center justify-between">
+                      <div>
+                        <span className="text-[10px] uppercase font-bold text-sx-muted block">
+                          Buy Goods Till Number
+                        </span>
+                        <span className="text-lg font-extrabold font-mono text-sx-ink">1572931</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => copyValue("1572931", "till")}
+                        className="px-3 py-1.5 rounded-md bg-sx-canvas border border-sx-border-strong text-sx-ink font-semibold hover:border-sx-ink inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        {copiedField === "till" ? (
+                          <Check className="w-3.5 h-3.5 text-sx-green-text" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" />
+                        )}
+                        <span>{copiedField === "till" ? "Copied" : "Copy"}</span>
+                      </button>
+                    </div>
+
+                    <div className="p-3.5 rounded-lg bg-sx-stone border border-sx-border flex items-center justify-between">
+                      <div>
+                        <span className="text-[10px] uppercase font-bold text-sx-muted block">
+                          Exact Amount (KES)
+                        </span>
+                        <span className="text-lg font-extrabold font-mono text-sx-green-text">
+                          {payablePrice.toLocaleString()}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => copyValue(String(payablePrice), "amount")}
+                        className="px-3 py-1.5 rounded-md bg-sx-canvas border border-sx-border-strong text-sx-ink font-semibold hover:border-sx-ink inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        {copiedField === "amount" ? (
+                          <Check className="w-3.5 h-3.5 text-sx-green-text" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" />
+                        )}
+                        <span>{copiedField === "amount" ? "Copied" : "Copy"}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="manual-mpesa-phone"
+                      className="block text-xs font-semibold text-sx-ink mb-1"
+                    >
+                      Your M-Pesa Phone Number
+                    </label>
+                    <input
+                      id="manual-mpesa-phone"
+                      type="tel"
+                      inputMode="tel"
+                      autoComplete="tel"
+                      placeholder="0712 345 678"
+                      value={phoneNumber}
+                      onChange={(e) => setPhoneNumber(e.target.value)}
+                      onBlur={() => setPhoneTouched(true)}
+                      className="w-full h-11 px-3.5 rounded-lg bg-sx-stone border border-sx-border-strong focus:bg-sx-canvas focus:border-sx-ink text-sx-ink placeholder:text-sx-muted text-sm font-mono focus:outline-none transition-colors"
+                    />
+                  </div>
+
+                  {!createdOrderId ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="md"
+                      className="w-full"
+                      isLoading={manualReserving}
+                      onClick={handleLockManualOrder}
+                    >
+                      <Lock className="w-3.5 h-3.5" />
+                      <span>
+                        {currentUserId
+                          ? "Step 1: Reserve Squad (30-Min Exclusive Hold)"
+                          : "Step 1: Sign In to Reserve Squad Hold"}
+                      </span>
+                    </Button>
+                  ) : (
+                    <div className="p-3 rounded-lg bg-sx-green-tint border border-sx-green-border text-sx-green-text flex items-center justify-between gap-2">
+                      <span className="font-semibold">
+                        Order <strong>{createdOrderNumber || `#${createdOrderId.slice(0, 8)}`}</strong> locked for you
+                      </span>
+                      <Link
+                        href={`/orders/${createdOrderId}`}
+                        className="font-bold underline shrink-0"
+                      >
+                        Open Order Room &rarr;
+                      </Link>
+                    </div>
+                  )}
+
+                  <form onSubmit={handleSubmitReceiptCode} className="space-y-2.5 pt-1 border-t border-sx-border">
+                    <label
+                      htmlFor="manual-receipt-code"
+                      className="block text-xs font-semibold text-sx-ink"
+                    >
+                      Already paid Till 1572931? Enter M-Pesa Confirmation Code
+                    </label>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        id="manual-receipt-code"
+                        type="text"
+                        placeholder="e.g. UA82X9K1PQ"
+                        value={manualReceiptCode}
+                        onChange={(e) => setManualReceiptCode(e.target.value.toUpperCase())}
+                        maxLength={14}
+                        className="flex-1 h-11 px-3.5 rounded-lg bg-sx-stone border border-sx-border-strong focus:bg-sx-canvas focus:border-sx-ink text-sx-ink placeholder:text-sx-muted text-sm font-mono uppercase tracking-wider focus:outline-none"
+                      />
+                      <Button
+                        type="submit"
+                        variant="primary"
+                        size="md"
+                        isLoading={receiptSubmitting}
+                        className="shrink-0 h-11"
+                      >
+                        <Receipt className="w-4 h-4" />
+                        <span>Verify Receipt</span>
+                      </Button>
+                    </div>
+                  </form>
+
+                  {error && (
+                    <div className="p-3 rounded-lg bg-sx-red-tint border border-sx-red-border text-sx-red-text text-xs flex items-start gap-2">
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                      <span>{error}</span>
+                    </div>
+                  )}
+
+                  {receiptResult && (
+                    <div className="p-3.5 rounded-lg bg-sx-green-tint border border-sx-green-border text-xs space-y-2">
+                      <p className="font-bold text-sx-ink">
+                        Receipt <span className="font-mono">{receiptResult.receiptNumber}</span>{" "}
+                        {receiptResult.status === "completed" ? "Confirmed" : "Submitted for Verification"}
+                      </p>
+                      <p className="text-sx-ink-soft leading-relaxed">{receiptResult.message}</p>
+                      {createdOrderId && (
+                        <Link
+                          href={`/orders/${createdOrderId}`}
+                          className="inline-flex items-center gap-1 font-bold text-sx-green-text underline"
+                        >
+                          <span>Go to Escrow Order Room</span>
+                          <ArrowRight className="w-3.5 h-3.5" />
+                        </Link>
+                      )}
+                    </div>
+                  )}
+
+                  <a
+                    href={`https://wa.me/254105472373?text=${encodeURIComponent(
+                      `Hello eFootballMarket Support, I have paid KES ${payablePrice.toLocaleString()} to Buy Goods Till 1572931 for "${displayTitle}" (${
+                        createdOrderNumber ? `Order ${createdOrderNumber}, ` : ""
+                      }ID: ${listing.id.slice(0, 8)}). My M-Pesa receipt code is: ${manualReceiptCode || ""}`
+                    )}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full h-11 rounded-lg bg-sx-stone hover:bg-sx-subtle border border-sx-border-strong text-sx-ink font-bold inline-flex items-center justify-center gap-2 transition-colors"
+                  >
+                    <MessageCircle className="w-4 h-4 text-sx-green-text" />
+                    <span>Also Send Receipt on WhatsApp (Fast Desk Check)</span>
+                  </a>
+                </div>
+              )}
+
+              {/* Share & Help Footer Bar */}
+              <div className="px-5 py-3.5 bg-sx-subtle border-t border-sx-border flex flex-wrap items-center justify-between gap-2 text-xs">
+                <a
+                  href={whatsappSupportHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 font-semibold text-sx-green-text hover:underline"
+                >
+                  <WhatsAppIcon className="w-3.5 h-3.5 inline" />
+                  <span>Checkout Help</span>
+                </a>
+
+                <div className="flex items-center gap-3">
+                  <a
+                    href={whatsappShareHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-sx-muted hover:text-sx-ink font-medium"
+                  >
+                    <Share2 className="w-3.5 h-3.5" />
+                    <span>WhatsApp</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => copyValue(shareUrl, "link")}
+                    className="inline-flex items-center gap-1 text-sx-muted hover:text-sx-ink font-medium cursor-pointer"
+                  >
+                    {copiedField === "link" ? (
+                      <Check className="w-3.5 h-3.5 text-sx-green-text" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                    <span>{copiedField === "link" ? "Copied" : "Copy Link"}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : (
+            /* Live STK Push Polling State */
+            <div className="p-6 sm:p-8 rounded-2xl bg-sx-canvas border border-sx-green-border space-y-5 text-center shadow-panel">
+              {stkStatus === "confirmed" ? (
+                <div className="space-y-4">
+                  <div className="w-14 h-14 rounded-full bg-sx-green-tint border border-sx-green-border text-sx-green-text flex items-center justify-center mx-auto">
+                    <CheckCircle2 className="w-8 h-8" />
+                  </div>
+                  <div className="space-y-1">
+                    <h3 className="text-xl font-bold text-sx-ink font-display">
+                      M-Pesa Escrow Funded
+                    </h3>
+                    <p className="text-xs text-sx-muted">
+                      Secured in Safaricom Till 1572931. Opening your Escrow Order Room...
+                    </p>
+                  </div>
+                  {createdOrderId && (
+                    <Link href={`/orders/${createdOrderId}`}>
+                      <Button variant="primary" size="lg" className="w-full mt-2">
+                        <span>Open Order Room</span>
+                        <ArrowRight className="w-4 h-4" />
+                      </Button>
+                    </Link>
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-5">
+                  <div className="w-14 h-14 rounded-full bg-sx-amber-tint border border-sx-amber-border text-sx-amber-text flex items-center justify-center mx-auto animate-pulse">
+                    <Smartphone className="w-7 h-7" />
+                  </div>
+
+                  <div className="space-y-1">
+                    <h3 className="text-lg font-bold text-sx-ink font-display">
+                      Check Your Phone ({countdown}s)
+                    </h3>
+                    <p className="text-xs text-sx-muted">
+                      STK prompt sent to{" "}
+                      <strong className="text-sx-ink font-mono">{phoneNumber}</strong> for{" "}
+                      <strong className="text-sx-green-text font-mono">
+                        {formatCurrency(payablePrice, listing.currency)}
+                      </strong>
+                      {createdOrderNumber ? ` (${createdOrderNumber})` : ""}.
+                    </p>
+                  </div>
+
+                  <div className="p-4 rounded-lg bg-sx-stone border border-sx-border text-xs text-left space-y-1.5">
+                    <div className="flex items-center gap-1.5 text-sx-ink font-bold">
+                      <Clock className="w-3.5 h-3.5 text-sx-green-text" />
+                      <span>Confirm on handset:</span>
+                    </div>
+                    <ol className="list-decimal pl-4 space-y-1 text-sx-ink-soft">
+                      <li>Unlock your Safaricom phone screen.</li>
+                      <li>
+                        Confirm Buy Goods Till <strong>1572931</strong> and amount{" "}
+                        <strong>KES {payablePrice.toLocaleString()}</strong>.
+                      </li>
+                      <li>Enter your M-Pesa PIN and press OK.</li>
+                    </ol>
+                  </div>
+
+                  <div className="flex items-center justify-center gap-2 text-xs text-sx-muted">
+                    <Loader2 className="w-4 h-4 animate-spin text-sx-green-text" />
+                    <span>Waiting for M-Pesa callback...</span>
+                  </div>
+
+                  {error && (
+                    <p className="text-xs text-sx-amber-text font-medium">{error}</p>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-center gap-2.5">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      isLoading={checkingNow}
+                      onClick={handleManualForceStatusCheck}
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>I Entered PIN — Check Status</span>
+                    </Button>
+                    {createdOrderId && (
+                      <Link href={`/orders/${createdOrderId}`}>
+                        <Button variant="ghost" size="sm">
+                          <span>Open Order Room</span>
+                          <ArrowRight className="w-3.5 h-3.5" />
+                        </Button>
+                      </Link>
+                    )}
+                  </div>
+
+                  <div className="pt-2 border-t border-sx-border flex flex-wrap items-center justify-center gap-4 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStkStatus("idle");
+                        setError("");
+                        setPaymentMethod("manual");
+                        persistDraft("manual");
+                      }}
+                      className="text-sx-green-text font-semibold hover:underline cursor-pointer"
+                    >
+                      Enter M-Pesa Receipt / Pay Manually Till 1572931
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStkStatus("idle");
+                        setError("");
+                      }}
+                      className="text-sx-muted hover:text-sx-ink underline cursor-pointer"
+                    >
+                      Change Number
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
-        </div>
-      )}
 
-      {/* Crisp 1-Line Protection Summary (Detailed Rules Open in New Tab) */}
-      <div className="px-4 py-3 rounded-xl bg-sx-subtle border border-sx-border text-xs text-sx-muted flex flex-wrap items-center justify-between gap-2">
-        <span className="inline-flex items-center gap-1.5">
-          <Lock className="w-3.5 h-3.5 text-sx-green-text shrink-0" />
-          <span>
-            <strong className="text-sx-ink">24h Buyer Check:</strong> Seller paid only after you verify Clean ID in-game.
-          </span>
-        </span>
-        <DetailTabLink href="/dispute-policy">
-          Refund &amp; Publisher Rules
-        </DetailTabLink>
+          {/* Crisp Single Protection & Publisher Policy Strip */}
+          <div className="px-4 py-3 rounded-xl bg-sx-subtle border border-sx-border text-xs text-sx-muted flex flex-wrap items-center justify-between gap-2 leading-relaxed">
+            <span className="inline-flex items-start gap-1.5">
+              <Lock className="w-3.5 h-3.5 text-sx-green-text shrink-0 mt-0.5" />
+              <span>
+                <strong className="text-sx-ink">24h Buyer Protection:</strong> Payment sits in Till 1572931 while you verify stats and bind your email in-game. Konami terms restrict account transfers.
+              </span>
+            </span>
+            <DetailTabLink href="/dispute-policy">
+              Refund &amp; Publisher Rules
+            </DetailTabLink>
+          </div>
+        </div>
+
+        {/* RIGHT COLUMN (lg:col-span-5): Sticky Squad Summary + Seller Trust + 4-Step Roadmap */}
+        <aside className="lg:col-span-5 space-y-4 lg:sticky lg:top-20">
+          {/* Squad & Fee Summary Card */}
+          <div className="rounded-2xl bg-sx-canvas border border-sx-border p-4 sm:p-5 space-y-4 shadow-panel">
+            <div className="flex items-center gap-3.5">
+              <div className="relative w-20 h-16 rounded-xl bg-sx-stone border border-sx-border overflow-hidden shrink-0">
+                {primaryImage ? (
+                  <Image
+                    src={primaryImage}
+                    alt={displayTitle}
+                    fill
+                    sizes="80px"
+                    unoptimized
+                    className="object-cover"
+                  />
+                ) : (
+                  <div className="w-full h-full flex items-center justify-center text-sx-green-text">
+                    <ShieldCheck className="w-5 h-5" />
+                  </div>
+                )}
+              </div>
+              <div className="min-w-0 flex-1 space-y-1">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="px-2 py-0.5 rounded bg-sx-stone border border-sx-border text-[10px] font-bold uppercase text-sx-ink">
+                    {getPlatformLabel(listing.platform)}
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-sx-green-tint text-sx-green-text text-[10px] font-mono font-bold">
+                    {listing.overall_team_strength} OVR
+                  </span>
+                  {fairValueLabel && (
+                    <span className="px-2 py-0.5 rounded bg-sx-stone border border-sx-border text-[10px] font-semibold text-sx-ink">
+                      {fairValueLabel}
+                    </span>
+                  )}
+                </div>
+                <h2 className="text-sm sm:text-base font-bold text-sx-ink line-clamp-2 font-display leading-snug">
+                  {displayTitle}
+                </h2>
+              </div>
+            </div>
+
+            {/* Key Verification Specs */}
+            <div className="flex flex-wrap gap-1.5 text-[11px]">
+              <span
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border font-semibold ${
+                  listing.konami_id_status === "unlinked"
+                    ? "bg-sx-green-tint border-sx-green-border text-sx-green-text"
+                    : "bg-sx-amber-tint border-sx-amber-border text-sx-amber-text"
+                }`}
+              >
+                <BadgeCheck className="w-3 h-3" />
+                <span>{konamiInfo.label}</span>
+              </span>
+              {epicsTotal > 0 && (
+                <span className="px-2 py-0.5 rounded-md bg-sx-stone border border-sx-border font-mono font-semibold text-sx-ink">
+                  {epicsTotal} Epics/BT
+                </span>
+              )}
+              {listing.coin_balance > 0 && (
+                <span className="px-2 py-0.5 rounded-md bg-sx-stone border border-sx-border font-mono font-semibold text-sx-ink">
+                  {listing.coin_balance.toLocaleString()} Coins
+                </span>
+              )}
+              <span className="px-2 py-0.5 rounded-md bg-sx-stone border border-sx-border font-medium text-sx-muted">
+                {getPlaystyleLabel(listing.primary_playstyle)}
+              </span>
+            </div>
+
+            {/* Seller Row */}
+            <div className="flex items-center justify-between gap-2 py-2.5 border-y border-sx-border text-xs">
+              <div className="min-w-0">
+                <span className="text-sx-muted">Seller: </span>
+                <Link
+                  href={sellerPath}
+                  className="font-bold text-sx-ink hover:text-sx-green-text hover:underline"
+                >
+                  @{sellerUsername}
+                </Link>
+                <span className="ml-2 text-[11px] font-semibold text-sx-green-text">
+                  {salesCount > 0 ? `· Proven (${salesCount} Escrow Sales)` : "· Escrow Protected"}
+                </span>
+              </div>
+              <Link
+                href={`/listings/${listing.id}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-xs font-semibold text-sx-green-text hover:underline shrink-0 inline-flex items-center gap-1"
+              >
+                <span>Inspect</span>
+                <ExternalLink className="w-3 h-3" />
+              </Link>
+            </div>
+
+            {/* Clear Fee Breakdown */}
+            <div className="rounded-xl bg-sx-stone border border-sx-border p-3.5 space-y-2 text-xs">
+              <div className="flex justify-between text-sx-muted">
+                <span>Squad Ask Price</span>
+                <span
+                  className={
+                    isDiscounted
+                      ? "line-through text-sx-muted font-mono"
+                      : "text-sx-ink font-semibold font-mono"
+                  }
+                >
+                  {formatCurrency(listing.price, listing.currency)}
+                </span>
+              </div>
+
+              {isDiscounted && activeOffer && (
+                <div className="flex justify-between text-sx-green-text font-semibold">
+                  <span>Accepted Offer Discount</span>
+                  <span className="font-mono">
+                    - {formatCurrency(Number(listing.price) - activeOffer.offered_price, listing.currency)}
+                  </span>
+                </div>
+              )}
+
+              <div className="flex justify-between text-sx-muted">
+                <span>Buyer Escrow Fee (24h Inspection)</span>
+                <span className="text-sx-green-text font-bold font-mono">KES 0 (Free)</span>
+              </div>
+
+              <div className="pt-2.5 border-t border-sx-border flex justify-between items-baseline">
+                <span className="text-xs font-bold uppercase tracking-wider text-sx-ink">
+                  Total You Pay
+                </span>
+                <span className="text-2xl font-extrabold text-sx-ink font-display font-mono">
+                  {formatCurrency(payablePrice, listing.currency)}
+                </span>
+              </div>
+              <p className="text-[11px] text-sx-muted pt-0.5">
+                100% of your payment stays held safely inside Till 1572931 until you confirm the Clean ID handover in-game.
+              </p>
+            </div>
+          </div>
+
+          {/* 4-Step What Happens Next Card */}
+          <div className="rounded-2xl bg-sx-canvas border border-sx-border p-4 sm:p-5 space-y-3">
+            <h3 className="text-xs font-mono font-bold uppercase tracking-wider text-sx-muted">
+              What Happens After You Pay
+            </h3>
+            <ol className="space-y-2.5 text-xs">
+              <li className="flex items-start gap-2.5">
+                <span className="w-5 h-5 rounded-full bg-sx-green-tint border border-sx-green-border text-sx-green-text font-mono font-bold text-[10px] flex items-center justify-center shrink-0 mt-0.5">
+                  1
+                </span>
+                <div>
+                  <strong className="text-sx-ink font-semibold block">Escrow Locks Instantly</strong>
+                  <span className="text-sx-muted">
+                    Squad comes off public market immediately; private Order Room opens.
+                  </span>
+                </div>
+              </li>
+              <li className="flex items-start gap-2.5">
+                <span className="w-5 h-5 rounded-full bg-sx-stone border border-sx-border text-sx-ink font-mono font-bold text-[10px] flex items-center justify-center shrink-0 mt-0.5">
+                  2
+                </span>
+                <div>
+                  <strong className="text-sx-ink font-semibold block">12h Vault Handover SLA</strong>
+                  <span className="text-sx-muted">
+                    Seller encrypts the Konami ID &amp; password inside your Order Room.
+                  </span>
+                </div>
+              </li>
+              <li className="flex items-start gap-2.5">
+                <span className="w-5 h-5 rounded-full bg-sx-stone border border-sx-border text-sx-ink font-mono font-bold text-[10px] flex items-center justify-center shrink-0 mt-0.5">
+                  3
+                </span>
+                <div>
+                  <strong className="text-sx-ink font-semibold block">24h In-Game Inspection</strong>
+                  <span className="text-sx-muted">
+                    Bind your personal Gmail, verify OVR/Epics/Coins, and confirm zero Google Play link.
+                  </span>
+                </div>
+              </li>
+              <li className="flex items-start gap-2.5">
+                <span className="w-5 h-5 rounded-full bg-sx-stone border border-sx-border text-sx-ink font-mono font-bold text-[10px] flex items-center justify-center shrink-0 mt-0.5">
+                  4
+                </span>
+                <div>
+                  <strong className="text-sx-ink font-semibold block">Release or 100% Refund</strong>
+                  <span className="text-sx-muted">
+                    Seller gets paid only when you confirm delivery—or dispute for an M-Pesa refund.
+                  </span>
+                </div>
+              </li>
+            </ol>
+          </div>
+        </aside>
       </div>
     </div>
   );
