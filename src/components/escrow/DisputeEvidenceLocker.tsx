@@ -149,19 +149,19 @@ export function DisputeEvidenceLocker({ order, currentUserId }: DisputeEvidenceL
   );
 
   return (
-    <div className="bg-pitch-surface border border-pitch-border rounded-2xl p-6 shadow-xl space-y-6">
+    <div className="bg-sx-canvas border border-sx-border rounded-2xl p-6 shadow-panel space-y-6">
       {/* Dispute Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-pitch-border/60 pb-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-sx-border pb-4">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-xl bg-sx-red-tint border border-sx-red-border flex items-center justify-center text-sx-red-text shrink-0">
             <ShieldAlert className="w-5 h-5" />
           </div>
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <h3 className="text-base font-bold text-sx-ink">Escrow Dispute Evidence Locker</h3>
               <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded border ${
                 isPostRelease
-                  ? "bg-sx-amber-tint border-amber-700 text-sx-amber-text"
+                  ? "bg-sx-amber-tint border-sx-amber-border text-sx-amber-text"
                   : "bg-sx-red-tint border-sx-red-border text-sx-red-text"
               }`}>
                 {isPostRelease ? "Post-Release Dispute" : "Pre-Release Dispute"}
@@ -190,7 +190,7 @@ export function DisputeEvidenceLocker({ order, currentUserId }: DisputeEvidenceL
             <ShieldAlert className="w-4 h-4 text-sx-amber-text shrink-0" />
             <span>Post-Release Dispute Review</span>
           </div>
-          <p className="text-[11px] text-sx-amber-text/90 leading-relaxed">
+          <p className="text-[11px] text-sx-ink-soft leading-relaxed">
             This dispute was raised after the order was completed. Opening a post-release dispute does not automatically hold seller funds or reverse an M-Pesa transfer already sent. Moderators review the evidence; any reimbursement is a separate manual decision.
           </p>
         </div>
@@ -198,7 +198,7 @@ export function DisputeEvidenceLocker({ order, currentUserId }: DisputeEvidenceL
 
       {/* Primary Dispute Summary */}
       {dispute && (
-        <div className="p-4 rounded-xl bg-pitch-card/70 border border-pitch-border space-y-2 text-xs">
+        <div className="p-4 rounded-xl bg-sx-subtle border border-sx-border space-y-2 text-xs">
           <div className="flex items-center justify-between text-sx-muted">
             <span>
               Dispute Reason:{" "}
@@ -214,7 +214,7 @@ export function DisputeEvidenceLocker({ order, currentUserId }: DisputeEvidenceL
               Opened {new Date(dispute.created_at).toLocaleDateString()}
             </span>
           </div>
-          <p className="text-sx-ink-soft bg-sx-subtle p-3 rounded-lg border border-sx-border leading-relaxed">
+          <p className="text-sx-ink-soft bg-sx-canvas p-3 rounded-lg border border-sx-border leading-relaxed">
             &ldquo;{dispute.description}&rdquo;
           </p>
         </div>
@@ -230,7 +230,7 @@ export function DisputeEvidenceLocker({ order, currentUserId }: DisputeEvidenceL
         </div>
 
         {evidenceList.length === 0 ? (
-          <div className="p-8 rounded-xl bg-pitch-card/40 border border-pitch-border/60 text-center text-xs text-sx-muted">
+          <div className="p-8 rounded-xl bg-sx-subtle border border-sx-border text-center text-xs text-sx-muted">
             <ImageIcon className="w-8 h-8 text-sx-muted mx-auto mb-2" />
             <p>No proof screenshots attached yet.</p>
             <p className="text-[11px] text-sx-muted mt-1">
@@ -243,7 +243,7 @@ export function DisputeEvidenceLocker({ order, currentUserId }: DisputeEvidenceL
               <div
                 key={idx}
                 onClick={() => setZoomImage(item.url)}
-                className="group relative rounded-xl overflow-hidden border border-pitch-border bg-sx-subtle cursor-zoom-in aspect-[4/3] transition hover:border-amber-400/80 shadow-md"
+                className="group relative rounded-xl overflow-hidden border border-sx-border bg-sx-subtle cursor-zoom-in aspect-[4/3] transition hover:border-sx-amber-border shadow-sm"
               >
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
@@ -276,7 +276,7 @@ export function DisputeEvidenceLocker({ order, currentUserId }: DisputeEvidenceL
       </div>
 
       {/* Upload Additional Proof Box */}
-      <form onSubmit={handleUploadEvidence} className="p-4 rounded-xl bg-pitch-card/80 border border-pitch-border space-y-3">
+      <form onSubmit={handleUploadEvidence} className="p-4 rounded-xl bg-sx-subtle border border-sx-border space-y-3">
         <h4 className="text-xs font-bold text-sx-ink flex items-center gap-1.5">
           <Upload className="w-3.5 h-3.5 text-sx-amber-text" />
           <span>Upload Your Evidence ({userRole})</span>
@@ -304,7 +304,7 @@ export function DisputeEvidenceLocker({ order, currentUserId }: DisputeEvidenceL
               value={evidenceTitle}
               onChange={(e) => setEvidenceTitle(e.target.value)}
               placeholder="e.g. Konami Login Error Screen"
-              className="w-full bg-sx-subtle border border-sx-border-strong rounded-lg px-3 py-2 text-xs text-sx-ink-soft focus:outline-none focus:border-brand-500"
+              className="w-full bg-sx-canvas border border-sx-border-strong rounded-lg px-3 py-2 text-xs text-sx-ink focus:outline-none focus:border-sx-green"
             />
           </div>
 
@@ -322,7 +322,7 @@ export function DisputeEvidenceLocker({ order, currentUserId }: DisputeEvidenceL
         </div>
 
         {previewUrl && (
-          <div className="relative w-32 aspect-[4/3] rounded-lg overflow-hidden border border-pitch-border">
+          <div className="relative w-32 aspect-[4/3] rounded-lg overflow-hidden border border-sx-border">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={previewUrl} alt="Preview" className="w-full h-full object-cover" />
             <button
@@ -331,7 +331,8 @@ export function DisputeEvidenceLocker({ order, currentUserId }: DisputeEvidenceL
                 setSelectedFile(null);
                 setPreviewUrl(null);
               }}
-              className="absolute top-1 right-1 p-0.5 rounded bg-black/80 text-sx-red-text"
+              aria-label="Remove preview"
+              className="absolute top-1 right-1 p-0.5 rounded bg-black/80 text-white"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -352,7 +353,7 @@ export function DisputeEvidenceLocker({ order, currentUserId }: DisputeEvidenceL
       </form>
 
       {/* WhatsApp Escalation Action */}
-      <div className="pt-2 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-sx-muted border-t border-pitch-border/60">
+      <div className="pt-3 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-sx-muted border-t border-sx-border">
         <p>
           Need urgent mediation? Escrow Director Brian Okibo inspects evidence directly on WhatsApp.
         </p>
@@ -362,9 +363,9 @@ export function DisputeEvidenceLocker({ order, currentUserId }: DisputeEvidenceL
           )}`}
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sx-green-tint hover:bg-sx-green-tint border border-sx-green-border text-sx-green-text font-bold text-xs transition-colors shrink-0"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sx-green-tint hover:bg-sx-stone border border-sx-green-border text-sx-green-text font-bold text-xs transition-colors shrink-0"
         >
-          <MessageCircle className="w-3.5 h-3.5 fill-emerald-400" />
+          <MessageCircle className="w-3.5 h-3.5" />
           <span>Notify Brian on WhatsApp</span>
         </a>
       </div>

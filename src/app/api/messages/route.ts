@@ -1,4 +1,5 @@
 import { detectProhibitedOffPlatformContent } from "@/lib/security/chatFilter";
+import { isUserAdmin } from "@/lib/security/adminAuth";
 import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { MessageService } from "@/services/messageService";

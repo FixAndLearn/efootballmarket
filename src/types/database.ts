@@ -263,6 +263,10 @@ export interface EscrowAccount {
   completed_at: string | null;
   released_at: string | null;
   refunded_at: string | null;
+  initial_release_amount?: number | null;
+  held_amount?: number | null;
+  recall_deadline?: string | null;
+  initial_released_at?: string | null;
   swap_buyer_delivered_at?: string | null;
   swap_seller_confirmed_at?: string | null;
   swap_buyer_confirmed_at?: string | null;

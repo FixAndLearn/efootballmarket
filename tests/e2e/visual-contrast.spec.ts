@@ -550,4 +550,9 @@ test("Interactive upgrades & TOC jump links behave accurately", async ({ page })
       expect(p4Audit.lowContrastSamples, "Page 4 contrast").toEqual([]);
     }
   }
+
+  // 11. Page 6 (/orders/[id] & /orders/[id]/chat) missing order returns clean 404 without crashing
+  const missingOrderRes = await gotoAuditRoute(page, "/orders/00000000-0000-4000-8000-000000000000");
+  expect(missingOrderRes?.status(), "Missing order should return 404").toBe(404);
+  await expect(page.getByRole("heading", { name: "Page or Squad Not Found" })).toBeVisible();
 });

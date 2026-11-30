@@ -1,7 +1,11 @@
 import { EscrowAccount, Listing, Order, Profile } from "@/types/database";
 import { SupabaseClient } from "@supabase/supabase-js";
 import { calculateEscrowCommission } from "@/lib/utils/commission";
-import { PUBLIC_SELLER_PROFILE_SELECT } from "@/lib/security/publicSanitizer";
+import {
+  PUBLIC_SELLER_PROFILE_SELECT,
+  sanitizeListingForPublic,
+  sanitizePublicSellerProfile,
+} from "@/lib/security/publicSanitizer";
 
 export class OrderService {
   constructor(private supabase: SupabaseClient) {}
@@ -135,12 +139,15 @@ export class OrderService {
 
     const listingMap = new Map<string, Listing>();
     for (const l of listingsRes.data || []) {
-      listingMap.set(l.id, l as Listing);
+      listingMap.set(l.id, sanitizeListingForPublic(l as Listing));
     }
 
     const profileMap = new Map<string, Profile>();
     for (const p of profilesRes.data || []) {
-      profileMap.set(p.id, p as Profile);
+      const sanitized = sanitizePublicSellerProfile(p);
+      if (sanitized) {
+        profileMap.set(p.id, sanitized);
+      }
     }
 
     const escrowMap = new Map<string, EscrowAccount>();

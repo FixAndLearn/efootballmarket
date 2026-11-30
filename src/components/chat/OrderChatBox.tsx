@@ -32,6 +32,8 @@ export interface OrderChatBoxProps {
   totalAmount?: number;
   currency?: string;
   fullPage?: boolean;
+  defaultPhone?: string;
+  initialSubmittedReceipt?: string | null;
   onPaymentSuccess?: () => void;
 }
 
@@ -52,6 +54,8 @@ export function OrderChatBox({
   totalAmount,
   currency = "KES",
   fullPage = false,
+  defaultPhone = "",
+  initialSubmittedReceipt = null,
   onPaymentSuccess,
 }: OrderChatBoxProps) {
   const [messages, setMessages] = useState<Message[]>(initialMessages);
@@ -142,7 +146,7 @@ export function OrderChatBox({
   }, [pollMessages]);
 
   const handleCopyOtp = (msgId: string, code: string) => {
-    navigator.clipboard.writeText(code);
+    navigator.clipboard?.writeText(code)?.catch(() => {});
     setCopiedCodeId(msgId);
     setTimeout(() => setCopiedCodeId(null), 2000);
   };
@@ -210,6 +214,11 @@ export function OrderChatBox({
       }
     } catch (err) {
       console.error("Failed to send message:", err);
+      setInputContent(content);
+      setSecurityAlert({
+        message:
+          "Message could not be sent due to a connection issue. Your draft has been restored—please try again.",
+      });
     } finally {
       setSending(false);
     }
@@ -295,7 +304,7 @@ export function OrderChatBox({
           <button
             type="button"
             onClick={() => setIsGuideOpen(true)}
-            className="text-xs text-sx-green-text flex items-center gap-1.5 font-semibold bg-sx-green-tint hover:bg-sx-green-tint/80 border border-sx-green-border px-3 py-1.5 rounded-lg transition-colors cursor-pointer"
+            className="text-xs text-sx-green-text flex items-center gap-1.5 font-semibold bg-sx-green-tint hover:bg-sx-stone border border-sx-green-border px-3 py-1.5 rounded-lg transition-colors cursor-pointer"
           >
             <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
             <span>Handover Guide</span>
@@ -318,7 +327,7 @@ export function OrderChatBox({
       </div>
 
       {/* Spacious Message Stream */}
-      <div className="flex-1 px-4 sm:px-6 py-5 overflow-y-auto space-y-4 bg-sx-canvas/50">
+      <div className="flex-1 px-4 sm:px-6 py-5 overflow-y-auto space-y-4 bg-sx-canvas">
         {messages.map((msg) => {
           const isMe = msg.sender_id === currentUserId;
           const isSystem = msg.message_type === "system";
@@ -505,6 +514,8 @@ export function OrderChatBox({
           orderNumber={orderNumber || ""}
           amount={totalAmount || 0}
           currency={currency}
+          defaultPhone={defaultPhone}
+          initialSubmittedReceipt={initialSubmittedReceipt}
           isOpen={isPaymentModalOpen}
           onClose={() => setIsPaymentModalOpen(false)}
           onSuccess={() => {

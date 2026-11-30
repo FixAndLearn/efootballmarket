@@ -60,7 +60,7 @@ export function CredentialsRevealModal({
   };
 
   const copyToClipboard = (text: string, field: string) => {
-    navigator.clipboard.writeText(text);
+    navigator.clipboard?.writeText(text)?.catch(() => {});
     setCopiedField(field);
     setTimeout(() => setCopiedField(null), 2000);
   };
@@ -68,17 +68,27 @@ export function CredentialsRevealModal({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in">
-      <div className="relative w-full max-w-lg bg-pitch-surface border border-pitch-border rounded-2xl shadow-2xl p-6">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Credentials Vault"
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="relative w-full max-w-lg bg-sx-canvas border border-sx-border rounded-2xl shadow-2xl p-6 max-h-[92vh] overflow-y-auto"
+      >
         <button
           type="button"
           onClick={onClose}
+          aria-label="Close Vault"
           className="absolute top-4 right-4 text-sx-muted hover:text-sx-ink transition-colors"
         >
           <X className="w-5 h-5" />
         </button>
 
-        <div className="flex items-center gap-3 mb-5 border-b border-pitch-border/60 pb-4">
+        <div className="flex items-center gap-3 mb-5 border-b border-sx-border pb-4">
           <div className="w-10 h-10 rounded-xl bg-sx-green-tint border border-sx-green-border flex items-center justify-center text-sx-green-text shrink-0">
             <KeyRound className="w-5 h-5" />
           </div>
@@ -116,7 +126,7 @@ export function CredentialsRevealModal({
         {credentials && (
           <div className="space-y-4">
             {/* Konami Email / Username */}
-            <div className="p-3 rounded-xl bg-pitch-card border border-pitch-border">
+            <div className="p-3 rounded-xl bg-sx-subtle border border-sx-border">
               <div className="flex items-center justify-between mb-1">
                 <span className="text-[11px] font-medium text-sx-muted uppercase">Konami ID / Email</span>
                 <button
@@ -132,7 +142,7 @@ export function CredentialsRevealModal({
             </div>
 
             {/* Konami Password */}
-            <div className="p-3 rounded-xl bg-pitch-card border border-pitch-border">
+            <div className="p-3 rounded-xl bg-sx-subtle border border-sx-border">
               <div className="flex items-center justify-between mb-1">
                 <span className="text-[11px] font-medium text-sx-muted uppercase">Opening Password</span>
                 <button
@@ -149,7 +159,7 @@ export function CredentialsRevealModal({
 
             {/* Backup Codes */}
             {credentials.backupCodes && (
-              <div className="p-3 rounded-xl bg-pitch-card border border-pitch-border">
+              <div className="p-3 rounded-xl bg-sx-subtle border border-sx-border">
                 <div className="flex items-center justify-between mb-1">
                   <span className="text-[11px] font-medium text-sx-muted uppercase">2FA Backup Codes</span>
                   <button
@@ -167,7 +177,7 @@ export function CredentialsRevealModal({
 
             {/* Instructions */}
             {credentials.transferInstructions && (
-              <div className="p-3 rounded-xl bg-pitch-card/60 border border-pitch-border text-xs text-sx-ink-soft">
+              <div className="p-3 rounded-xl bg-sx-stone border border-sx-border text-xs text-sx-ink-soft">
                 <span className="font-semibold block text-sx-ink-soft mb-1">Seller Instructions:</span>
                 <p className="whitespace-pre-line">{credentials.transferInstructions}</p>
               </div>

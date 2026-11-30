@@ -1162,6 +1162,44 @@ test("Page 2 browse filter validation, tokenizer, API parity, and HTML guards ho
   assert.equal(compareWorkspaceSrc.includes("Ask Clan"), true);
   assert.equal(compareWorkspaceSrc.includes("Unlinked Clean IDs"), true);
   assert.equal(compareWorkspaceSrc.includes("window.history.replaceState"), true);
+
+  // 15. Page 6 (/orders/[id] & /orders/[id]/chat) lifecycle completeness, contrast, payment parity & privacy guards
+  const orderServiceSrc = readRepoFile("src/services/orderService.ts");
+  assert.equal(orderServiceSrc.includes("sanitizeListingForPublic"), true);
+  assert.equal(orderServiceSrc.includes("sanitizePublicSellerProfile"), true);
+
+  const page6Src = readRepoFile("src/app/(marketplace)/orders/[id]/page.tsx");
+  assert.equal(page6Src.includes("getKonamiIdStatusInfo"), true);
+  assert.equal(page6Src.includes("sanitizePublicUsername"), true);
+  assert.equal(page6Src.includes("paymentMeta"), true);
+  assert.equal(page6Src.includes("deliveryMeta"), true);
+  assert.equal(page6Src.includes("recallClaim"), true);
+
+  const page6ChatSrc = readRepoFile("src/app/(marketplace)/orders/[id]/chat/page.tsx");
+  assert.equal(page6ChatSrc.includes("sanitizePublicUsername"), true);
+  assert.equal(page6ChatSrc.includes("Confirm Release in Escrow Room"), true);
+
+  const escrowControllerSrc = readRepoFile("src/components/escrow/OrderEscrowController.tsx");
+  assert.equal(escrowControllerSrc.includes('currentStatus === "recall_window"'), true);
+  assert.equal(escrowControllerSrc.includes('currentStatus === "buyer_reviewing"'), true);
+  assert.equal(escrowControllerSrc.includes('currentStatus === "cancelled" || currentStatus === "refunded"'), true);
+  assert.equal(escrowControllerSrc.includes("cancel_unpaid"), true);
+  assert.equal(escrowControllerSrc.includes("EscrowLiveCountdown"), true);
+  assert.equal(escrowControllerSrc.includes("Update / Re-Encrypt Credentials"), true);
+
+  const stepperSrc = readRepoFile("src/components/escrow/EscrowStatusStepper.tsx");
+  assert.equal(stepperSrc.includes("7d Recall Hold"), true);
+  assert.equal(stepperSrc.includes("animate-spin text-sx-ink"), false);
+
+  const receiptModalSrc = readRepoFile("src/components/escrow/EscrowReceiptModal.tsx");
+  assert.equal(receiptModalSrc.includes("recall_window:"), true);
+
+  const mpesaModalSrc = readRepoFile("src/components/payments/MpesaPaymentModal.tsx");
+  assert.equal(mpesaModalSrc.includes("Manual Till"), true);
+  assert.equal(mpesaModalSrc.includes("defaultPhone"), true);
+
+  const messagesApiSrc = readRepoFile("src/app/api/messages/route.ts");
+  assert.equal(messagesApiSrc.includes("isUserAdmin"), true);
 });
 
 

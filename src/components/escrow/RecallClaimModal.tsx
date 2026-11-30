@@ -9,6 +9,7 @@ interface RecallClaimModalProps {
   orderNumber: string;
   open: boolean;
   onClose: () => void;
+  onSubmitted?: () => void;
 }
 
 /**
@@ -24,6 +25,7 @@ export function RecallClaimModal({
   orderNumber,
   open,
   onClose,
+  onSubmitted,
 }: RecallClaimModalProps) {
   const [description, setDescription] = useState("");
   const [konamiReference, setKonamiReference] = useState("");
@@ -51,6 +53,7 @@ export function RecallClaimModal({
         return;
       }
       setDone(true);
+      onSubmitted?.();
     } catch {
       setError("Network error. Try again, or email support@efootballmarket.co.ke.");
     } finally {
