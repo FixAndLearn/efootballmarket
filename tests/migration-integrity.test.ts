@@ -92,9 +92,9 @@ const joined = "33333333-3333-4333-8333-333333333333";
 const report = "44444444-4444-4444-8444-444444444444";
 const article = "55555555-5555-4555-8555-555555555555";
 const sqlFiles = [
-  "20261201120000_trust_safety_operator_integrity.sql",
-  "20261201120500_verified_referral_attribution.sql",
-  "20261201121000_news_view_count_integrity.sql",
+  "20261201175554_trust_safety_operator_integrity.sql",
+  "20261201175609_verified_referral_attribution.sql",
+  "20261201175618_news_view_count_integrity.sql",
 ];
 
 test("draft migrations execute atomically in an isolated PostgreSQL engine and preserve safety invariants", async () => {

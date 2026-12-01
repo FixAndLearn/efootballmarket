@@ -153,7 +153,7 @@ test("referral tokens are signed and time-limited; database credit stays server-
     if (prior === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
     else process.env.SUPABASE_SERVICE_ROLE_KEY = prior;
   }
-  const sql = fs.readFileSync(path.join(process.cwd(), "supabase/migrations/20261201120500_verified_referral_attribution.sql"), "utf8");
+  const sql = fs.readFileSync(path.join(process.cwd(), "supabase/migrations/20261201175609_verified_referral_attribution.sql"), "utf8");
   assert.match(sql, /v_user\.email_confirmed_at IS NULL/);
   assert.match(sql, /auth\.role\(\).*service_role/);
   assert.match(sql, /CREATE UNIQUE INDEX IF NOT EXISTS user_invitations_one_join_per_user_idx/);
