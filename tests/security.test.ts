@@ -1799,7 +1799,7 @@ test("Page 10: auth, support and policy routes use the guarded flows", () => {
   assert.ok(callback.includes('signOut({ scope: "local" })'), "Reject only this OAuth session, not every device");
   assert.ok(callback.includes("if (sessionExchanged) await endExchangedSession()"), "Failed post-exchange validation must clear auth cookies");
   assert.ok(callback.includes("if (redirectedMissingGoogleAccount)"), "Rejected Google sessions must clear auth cookies even when sign-out fails");
-  const trigger = readRepoFile("supabase/migrations/20261201090000_google_oauth_consented_profile_bootstrap.sql");
+  const trigger = readRepoFile("supabase/migrations/20261201081822_google_oauth_consented_profile_bootstrap.sql");
   assert.match(trigger, /IF NEW\.raw_app_meta_data->>'provider' = 'google'[\s\S]*?RETURN NEW;/);
   assert.ok(trigger.indexOf("RETURN NEW;") < trigger.indexOf("INSERT INTO public.profiles"), "A new Google auth user cannot auto-create an app profile");
   const consentApi = readRepoFile("src/app/api/auth/google-consent/route.ts");
