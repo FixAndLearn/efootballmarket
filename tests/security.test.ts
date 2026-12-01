@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import { NextRequest } from "next/server";
 
+import { POST as endLocalSession } from "@/app/api/auth/end-local-session/route";
 import { isSuperAdminEmail, isUserAdmin } from "@/lib/security/adminAuth";
 import { detectProhibitedOffPlatformContent } from "@/lib/security/chatFilter";
 import {
@@ -1776,6 +1778,42 @@ test("Page 10: signup protects public usernames, payout contacts and Google cons
   assert.equal(hostOnlyExpiredSessionCookie("sb-project-ref-auth-token.0", true),
     "sb-project-ref-auth-token.0=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/; SameSite=Lax; Secure");
   assert.throws(() => hostOnlyExpiredSessionCookie("bad; name", true), /Invalid session cookie name/);
+});
+
+test("Page 10: device logout expires both Supabase cookie scopes without calling auth", async () => {
+  const priorUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  process.env.NEXT_PUBLIC_SUPABASE_URL = "https://project-ref.supabase.co";
+  try {
+    const request = new NextRequest("https://www.efootballmarket.co.ke/api/auth/end-local-session", {
+      method: "POST",
+      headers: {
+        Cookie: "sb-project-ref-auth-token.0=part0; sb-project-ref-auth-token.1=part1; " +
+          "sb-project-ref-auth-token-code-verifier=pkce; sb-other-auth-token=keep; " +
+          "efm_remember_device=1; efm_google_signup_consent=1234567890123",
+      },
+    });
+    const response = await endLocalSession(request);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { success: true });
+    assert.match(response.headers.get("Cache-Control") || "", /no-store/);
+    const setCookies = response.headers.getSetCookie();
+    for (const name of [
+      "sb-project-ref-auth-token.0", "sb-project-ref-auth-token.1",
+      "sb-project-ref-auth-token-code-verifier",
+    ]) {
+      const expired = setCookies.filter((header) => header.startsWith(`${name}=`));
+      assert.equal(expired.length, 2, `${name}: expire both host-only and domain-scoped cookies`);
+      assert.ok(expired.some((header) => header.includes("Domain=.efootballmarket.co.ke")));
+      assert.ok(expired.some((header) => !header.includes("Domain=")));
+      assert.ok(expired.every((header) => header.includes("Max-Age=0")));
+    }
+    assert.ok(setCookies.some((header) => header.startsWith("efm_remember_device=")));
+    assert.ok(setCookies.some((header) => header.startsWith("efm_google_signup_consent=")));
+    assert.equal(setCookies.some((header) => header.includes("sb-other-auth-token=")), false);
+  } finally {
+    if (priorUrl === undefined) delete process.env.NEXT_PUBLIC_SUPABASE_URL;
+    else process.env.NEXT_PUBLIC_SUPABASE_URL = priorUrl;
+  }
 });
 
 test("Page 10: auth, support and policy routes use the guarded flows", () => {
