@@ -4,7 +4,9 @@ import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { checkRateLimit } from "@/lib/security/rateLimiter";
 import { getClientIp } from "@/lib/security/guards";
-import { normalizePhoneNumber } from "@/lib/utils/phone";
+import { isKenyanMobileNumber, normalizePhoneNumber } from "@/lib/utils/phone";
+import { isEmailDerivedUsername, isReservedUsername } from "@/lib/profile/username";
+import { canProvisionGoogleProfile } from "@/lib/auth/googleConsent";
 
 export const dynamic = "force-dynamic";
 
@@ -14,14 +16,6 @@ const saveProfileSchema = z.object({
   username: z.string().trim().toLowerCase().regex(/^[a-z0-9_-]{3,24}$/),
   phoneNumber: z.string().trim().max(32).default(""),
 });
-
-const RESERVED_USERNAMES = new Set([
-  "admin", "administrator", "support", "help", "helpdesk", "escrow",
-  "efootballmarket", "efm", "official", "staff", "team", "moderator",
-  "mod", "system", "root", "owner", "seller", "buyer", "payments",
-  "billing", "security", "verify", "verified", "dispute", "customer",
-  "service", "customercare", "marketplace",
-]);
 
 export async function PATCH(req: NextRequest) {
   try {
@@ -45,15 +39,18 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: "Check your name and username, then try again." }, { status: 400 });
     }
     const input = parsed.data;
-    if (RESERVED_USERNAMES.has(input.username)) {
+    if (isReservedUsername(input.username)) {
       return NextResponse.json({ error: "That username is reserved. Please choose another." }, { status: 400 });
+    }
+    if (isEmailDerivedUsername(input.username, user.email)) {
+      return NextResponse.json({ error: "Choose a public username other than your email address." }, { status: 400 });
     }
 
     let phoneNumber = "";
     if (input.phoneNumber) {
       const normalized = normalizePhoneNumber(input.phoneNumber);
-      if (!normalized.isValid || normalized.international.length > 20) {
-        return NextResponse.json({ error: "Enter a valid phone number, such as 0712345678 or +254712345678." }, { status: 400 });
+      if (!isKenyanMobileNumber(input.phoneNumber)) {
+        return NextResponse.json({ error: "Enter a Kenyan mobile number, such as 0712345678 or +254712345678." }, { status: 400 });
       }
       phoneNumber = normalized.international;
     }
@@ -77,6 +74,15 @@ export async function PATCH(req: NextRequest) {
         .eq("id", user.id)
         .maybeSingle();
       if (lookupError) throw lookupError;
+      if (!existing && !canProvisionGoogleProfile(user)) {
+        return NextResponse.json(
+          {
+            code: "GOOGLE_REGISTRATION_REQUIRED",
+            error: "Complete Google registration from the Sign Up page first.",
+          },
+          { status: 403 }
+        );
+      }
 
       const { data: usernameOwner, error: usernameError } = await admin
         .from("profiles")

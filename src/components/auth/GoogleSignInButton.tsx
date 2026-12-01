@@ -10,6 +10,7 @@ interface GoogleSignInButtonProps {
   disabled?: boolean;
   intent?: "signin" | "signup";
   rememberMe?: boolean;
+  consentConfirmed?: boolean;
 }
 
 export function GoogleSignInButton({
@@ -18,6 +19,7 @@ export function GoogleSignInButton({
   disabled = false,
   intent = "signin",
   rememberMe = false,
+  consentConfirmed = false,
 }: GoogleSignInButtonProps) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -35,6 +37,20 @@ export function GoogleSignInButton({
           );
           setLoading(false);
           return;
+        }
+      }
+
+      if (intent === "signup") {
+        if (!consentConfirmed) {
+          throw new Error("Confirm the Terms and that you are at least 18 before signing up.");
+        }
+        const consentResponse = await fetch("/api/auth/google-consent", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ termsAccepted: true, ageConfirmed: true }),
+        });
+        if (!consentResponse.ok) {
+          throw new Error("Could not confirm your registration choices. Please try again.");
         }
       }
 

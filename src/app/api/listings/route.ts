@@ -6,6 +6,7 @@ import { isUserAdmin } from "@/lib/security/adminAuth";
 import { redactAccidentalPii, sanitizePublicUsername } from "@/lib/security/publicSanitizer";
 import { revalidatePublicHomepageCache } from "@/lib/cache/publicHomepageCache";
 import { notifyMatchingSavedSearches } from "@/lib/marketplace/savedSearchAlerts";
+import { canProvisionGoogleProfile } from "@/lib/auth/googleConsent";
 import {
   parseListingFilterParams,
   parseNonNegativeIntParam,
@@ -205,6 +206,9 @@ export async function POST(req: NextRequest) {
       : sellerProfileRows ?? null;
     if (sellerProfile?.is_suspended) {
       return NextResponse.json({ error: "Suspended accounts cannot create or publish listings." }, { status: 403 });
+    }
+    if (!sellerProfile && !canProvisionGoogleProfile(user)) {
+      return NextResponse.json({ error: "Complete Google registration before creating a listing." }, { status: 403 });
     }
     const isAdmin = isUserAdmin(user.email, sellerProfile?.role, sellerProfile?.is_suspended);
 

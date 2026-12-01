@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { WhatsAppIcon } from "@/components/support/WhatsAppSupport";
 import {
-  SUPPORT_WHATSAPP_DIGITS,
+  buildSupportWhatsAppUrl,
+  SUPPORT_EMAIL,
   SUPPORT_WHATSAPP_CHANNEL_URL,
 } from "@/lib/constants/support";
 import Link from "next/link";
@@ -21,13 +22,11 @@ import {
 import { isStandaloneDocPath } from "@/components/legal/StandaloneDocLayout";
 import { normalizeAppPathname } from "@/lib/layout/footerVisibility";
 
-const WHATSAPP_NUMBER =
-  process.env.NEXT_PUBLIC_SUPPORT_WHATSAPP || SUPPORT_WHATSAPP_DIGITS;
-
 export function SupportHubWidget() {
   const pathname = normalizeAppPathname(usePathname());
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
 
   const setSupportOpen = (nextOpen: boolean) => {
     setOpen(nextOpen);
@@ -47,7 +46,10 @@ export function SupportHubWidget() {
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setSupportOpen(false);
+      if (e.key === "Escape") {
+        setSupportOpen(false);
+        triggerRef.current?.focus();
+      }
     };
     const onMouseDown = (e: MouseEvent) => {
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
@@ -95,9 +97,9 @@ export function SupportHubWidget() {
     return null;
   }
 
-  const whatsappHref = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(
+  const whatsappHref = buildSupportWhatsAppUrl(
     "Hello eFootballMarket Support, I need help with a marketplace listing or an active escrow order."
-  )}`;
+  );
 
   const isListingDetail = pathname?.startsWith("/listings/");
 
@@ -118,6 +120,7 @@ export function SupportHubWidget() {
     >
       {open && (
         <div
+          id="support-desk-panel"
           role="dialog"
           aria-label="Services and Support Desk"
           className="mb-3 w-[min(340px,calc(100vw-1.5rem))] rounded-2xl bg-sx-canvas border border-sx-border shadow-xl overflow-hidden"
@@ -136,7 +139,10 @@ export function SupportHubWidget() {
             </div>
             <button
               type="button"
-              onClick={() => setOpen(false)}
+              onClick={() => {
+                setSupportOpen(false);
+                triggerRef.current?.focus();
+              }}
               aria-label="Close support menu"
               className="p-1.5 rounded-md text-sx-muted hover:text-sx-ink hover:bg-sx-elevated transition-colors"
             >
@@ -218,15 +224,18 @@ export function SupportHubWidget() {
               <ExternalLink className="w-3.5 h-3.5 opacity-80" />
             </a>
             <p className="mt-2 text-[11px] text-center text-sx-muted">
-              Email: support@efootballmarket.co.ke
+              Email: {SUPPORT_EMAIL}
             </p>
           </div>
         </div>
       )}
 
       <button
+        ref={triggerRef}
         type="button"
         onClick={toggleSupportWidget}
+        aria-expanded={open}
+        aria-controls={open ? "support-desk-panel" : undefined}
         aria-label={open ? "Close Services and Help Desk" : "Open Services and Help Desk"}
         className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-full bg-sx-contrast hover:bg-sx-contrast-hover text-sx-contrast-fg text-xs font-bold shadow-lg border border-sx-border transition-colors"
       >

@@ -3,15 +3,20 @@ import { Metadata } from "next";
 import Link from "next/link";
 import { StandaloneDocLayout } from "@/components/legal/StandaloneDocLayout";
 import { KonamiIdExplainerVideo } from "@/components/common/KonamiIdExplainerVideo";
+import { getPlatformSettings } from "@/lib/settings/platformSettings";
+import { formatCommissionSchedule } from "@/lib/utils/commission";
 
 export const metadata: Metadata = {
   title: "How Payment Protection & Fees Work",
   description:
-    "Payment protection and fee rules for orders created from published listings and paid through eFootballMarket checkout, including M-Pesa Till 1572931 custody, 12h delivery, 24h check, 80/20 7-day hold, and complete fee schedule.",
+    "Payment protection and current fee rules for published-listing checkout orders, including Till 1572931 custody, seller delivery, buyer inspection, an 80/20 balance split and 7-day hold.",
   alternates: { canonical: "https://www.efootballmarket.co.ke/escrow-guarantee" },
 };
 
-export default function EscrowGuaranteePage() {
+export const revalidate = 60;
+
+export default async function EscrowGuaranteePage() {
+  const { platformFeePercent, escrowInspectionHours } = await getPlatformSettings();
   return (
     <StandaloneDocLayout
       badge="Payment Protection & Fees"
@@ -20,8 +25,8 @@ export default function EscrowGuaranteePage() {
       keyFacts={[
         { value: "Till 1572931", label: "Official M-Pesa Hold" },
         { value: "KES 0", label: "Extra Buyer Fee" },
-        { value: "24 Hours", label: "In-Game Login Check" },
-        { value: "5% (50–500)", label: "Seller Fee Cap (KES)" },
+        { value: `${escrowInspectionHours} Hours`, label: "In-Game Login Check" },
+        { value: formatCommissionSchedule(platformFeePercent), label: "Current Seller Fee" },
       ]}
       sections={[
         { id: "walkthrough", label: "Konami ID Escrow Guide" },
@@ -47,7 +52,7 @@ export default function EscrowGuaranteePage() {
             <strong>Safaricom PLC vs eFootballMarket Kenya:</strong> Safaricom is the licensed payment processor transferring your KES payment to Till 1572931; Safaricom does not manage orders or arbitrate disputes. eFootballMarket holds received funds in its platform settlement account while your order is open.
           </li>
           <li>
-            <strong>Automated vs Manual Desk Actions:</strong> Receipt matching, squad locking, the 12h delivery timer, and the 24h inspection clock run automatically. Seller withdrawal requests and approved refunds under our{" "}
+            <strong>Automated vs Manual Desk Actions:</strong> Receipt matching, squad locking, the 12h delivery timer, and the {escrowInspectionHours}h inspection clock run automatically. Seller withdrawal requests and approved refunds under our{" "}
             <Link href="/dispute-policy" className="font-semibold text-sx-green-text underline">
               Refund &amp; Dispute Policy
             </Link>{" "}
@@ -71,12 +76,12 @@ export default function EscrowGuaranteePage() {
               detail: "Seller has up to 12 hours to submit Konami ID / console credentials inside the AES-256-GCM encrypted Order Room and share the email-change OTP.",
             },
             {
-              stage: "Stage 3 · 24h Buyer Login Check",
-              detail: "Your 24h clock starts only when credentials arrive. Verify permanent cards & Link Data = Not Linked in-game, then rebind email, password & 2FA at my.konami.net.",
+              stage: `Stage 3 · ${escrowInspectionHours}h Buyer Login Check`,
+              detail: `Your ${escrowInspectionHours}h clock starts only when credentials arrive. Verify permanent cards & Link Data = Not Linked in-game, then rebind email, password & 2FA at my.konami.net.`,
             },
             {
               stage: "Stage 4 · 80/20 Release & 7-Day Hold",
-              detail: "Confirming release credits 80% of net seller proceeds right away and locks 20% for 7 days against account recovery; opening a dispute pauses all release for review.",
+              detail: "Confirming release credits 80% of net seller proceeds to the seller's balance; 20% stays held for 7 days. A pre-release dispute pauses balance credit; a timely account-recovery claim freezes the remaining hold.",
             },
           ].map((s) => (
             <div key={s.stage} className="p-4 rounded-xl bg-sx-subtle border border-sx-border space-y-1">
@@ -105,7 +110,7 @@ export default function EscrowGuaranteePage() {
               <tr>
                 <td className="p-3.5 font-semibold text-sx-ink">Marketplace Squads</td>
                 <td className="p-3.5">Listed price (<strong>KES 0</strong> extra fee)</td>
-                <td className="p-3.5"><strong>5%</strong> from seller payout (min <strong>KES 50</strong>, max <strong>KES 500</strong>)</td>
+                <td className="p-3.5"><strong>{formatCommissionSchedule(platformFeePercent)}</strong> from seller proceeds (see <Link href="/pricing" className="underline">live calculator</Link>)</td>
                 <td className="p-3.5">A full refund may be approved after review for non-delivery or an upheld dispute; approved M-Pesa refunds are arranged manually</td>
               </tr>
               <tr>

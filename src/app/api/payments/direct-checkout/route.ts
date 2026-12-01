@@ -12,6 +12,7 @@ import {
 } from "@/lib/security/rateLimiter";
 import { calculateEscrowCommission } from "@/lib/utils/commission";
 import { getPlatformSettings } from "@/lib/settings/platformSettings";
+import { canProvisionGoogleProfile } from "@/lib/auth/googleConsent";
 import { z } from "zod";
 
 export const dynamic = "force-dynamic";
@@ -172,6 +173,9 @@ export async function POST(req: NextRequest) {
         .maybeSingle();
 
       if (!existingProfile) {
+        if (!canProvisionGoogleProfile(user)) {
+          return NextResponse.json({ error: "Complete Google registration before checkout." }, { status: 403 });
+        }
         const cleanId = buyerId.replace(/-/g, "").slice(0, 6);
         const baseName = (
           buyerName?.trim() ||

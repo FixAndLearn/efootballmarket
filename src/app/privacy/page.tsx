@@ -128,7 +128,7 @@ export default function PrivacyPage() {
           5. Infrastructure Sub-Processors, Encryption &amp; Retention
         </h2>
         <p>
-          To deliver reliable marketplace services, strictly scoped data flows over TLS 1.2+/1.3 encrypted channels to our core infrastructure partners: <strong>Supabase</strong> (PostgreSQL database &amp; session auth), <strong>Safaricom M-Pesa / UnifiedPay / Paywave</strong> (KES payment &amp; receipt verification), <strong>Resend</strong> (transactional email alerts), <strong>Vercel</strong> (application hosting), and <strong>Google LLC</strong> (subject to Consent Mode v2 opt-in).
+          To deliver reliable marketplace services, strictly scoped data flows over TLS 1.2+/1.3 encrypted channels to our core infrastructure partners: <strong>Supabase</strong> (PostgreSQL database &amp; session auth), <strong>Safaricom M-Pesa / UnifiedPay / Paywave</strong> (KES payment &amp; receipt verification), <strong>Resend</strong> (transactional email alerts), <strong>Vercel</strong> (application hosting), and <strong>Google LLC</strong> (Google account sign-in when you choose it; analytics and ad scripts require optional consent).
         </p>
         <p>
           <strong>Retention Schedule:</strong> Verified account deletion or anonymization requests are completed within <strong>30 days</strong> provided no open escrow order, unresolved recall claim, or active fraud investigation exists. Statutory M-Pesa escrow receipts, settlement ledgers, and payout records are retained for up to <strong>7 years</strong> to comply with Kenyan accounting, tax, and anti-fraud audit obligations.

@@ -2,6 +2,9 @@ import { Metadata } from "next";
 import Link from "next/link";
 import { WhatsAppIcon } from "@/components/support/WhatsAppSupport";
 import { ShieldCheck, Lock, Smartphone, Scale, Building2 } from "lucide-react";
+import { buildSupportWhatsAppUrl, SUPPORT_EMAIL } from "@/lib/constants/support";
+import { getPlatformSettings } from "@/lib/settings/platformSettings";
+import { formatCommissionSchedule } from "@/lib/utils/commission";
 
 export const metadata: Metadata = {
   title: "About Us — Operator Disclosure & How Funds Are Held",
@@ -12,7 +15,10 @@ export const metadata: Metadata = {
   },
 };
 
-export default function AboutPage() {
+export const revalidate = 60;
+
+export default async function AboutPage() {
+  const { platformFeePercent, escrowInspectionHours } = await getPlatformSettings();
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-12 w-full space-y-10">
       <header className="space-y-3 border-b border-sx-border pb-6">
@@ -23,7 +29,7 @@ export default function AboutPage() {
           A safer way for Kenyan eFootball players to trade squads
         </h1>
         <p className="text-sm sm:text-base text-sx-muted leading-relaxed max-w-3xl">
-          eFootballMarket Kenya provides a structured marketplace for eFootball squad listings, with M-Pesa payment holding (Till 1572931) and a 24-hour buyer login check for orders placed and paid through marketplace checkout. Deals arranged and settled outside the platform are not covered.
+          eFootballMarket Kenya provides a structured marketplace for eFootball squad listings, with M-Pesa payment holding (Till 1572931) and a {escrowInspectionHours}-hour buyer login check for orders placed and paid through marketplace checkout. Deals arranged and settled outside the platform are not covered.
         </p>
       </header>
 
@@ -39,14 +45,14 @@ export default function AboutPage() {
         <ul className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 text-xs">
           <li>
             <span className="text-sx-muted">Official Support Email:</span>{" "}
-            <a href="mailto:support@efootballmarket.co.ke" className="font-semibold text-sx-ink underline">
-              support@efootballmarket.co.ke
+            <a href={`mailto:${SUPPORT_EMAIL}`} className="font-semibold text-sx-ink underline">
+              {SUPPORT_EMAIL}
             </a>
           </li>
           <li>
             <span className="text-sx-muted">Support WhatsApp:</span>{" "}
             <a
-              href="https://wa.me/254105472373"
+              href={buildSupportWhatsAppUrl()}
               target="_blank"
               rel="noopener noreferrer"
               aria-label="Chat with eFootballMarket support on WhatsApp"
@@ -91,7 +97,7 @@ export default function AboutPage() {
             .
           </li>
           <li>
-            <strong>Automated vs Administrator Steps:</strong> STK Push matching, locking the squad, starting the <strong>12-hour seller delivery timer</strong>, and starting the <strong>24-hour buyer inspection timer</strong> (the moment credentials are submitted in the Order Room) run automatically. On release, seller proceeds are credited to the available balance. Sellers request M-Pesa withdrawals separately; withdrawal requests and approved refunds are reviewed and handled manually by the desk. Processing times vary. An order status records a refund decision, not proof that an M-Pesa transfer was sent; check the request status or contact support. Dispute evidence is reviewed by the desk.
+            <strong>Automated vs Administrator Steps:</strong> STK Push matching, locking the squad, starting the <strong>12-hour seller delivery timer</strong>, and starting the <strong>{escrowInspectionHours}-hour buyer inspection timer</strong> (the moment credentials are submitted in the Order Room) run automatically. On release, seller proceeds are credited to the available balance. Sellers request M-Pesa withdrawals separately; withdrawal requests and approved refunds are reviewed and handled manually by the desk. Processing times vary. An order status records a refund decision, not proof that an M-Pesa transfer was sent; check the request status or contact support. Dispute evidence is reviewed by the desk.
           </li>
         </ul>
       </section>
@@ -101,12 +107,12 @@ export default function AboutPage() {
           {
             icon: Smartphone,
             title: "M-Pesa Till 1572931",
-            desc: "Buyers pay KES 0 extra platform fees. Sellers pay a 5% service fee (min KES 50, max KES 500) deducted from net payout upon successful completion.",
+            desc: `Buyers pay KES 0 extra platform fees. The current ${formatCommissionSchedule(platformFeePercent)} seller service fee is deducted from the agreed order price before balance credit.`,
           },
           {
             icon: Lock,
-            title: "24-Hour Login Inspection",
-            desc: "Your 24-hour countdown starts only after the seller submits login details in the Order Room—giving you time to verify permanent cards and Link Data = Not Linked.",
+            title: `${escrowInspectionHours}-Hour Login Inspection`,
+            desc: `Your ${escrowInspectionHours}-hour countdown starts only after the seller submits login details in the Order Room—giving you time to verify permanent cards and Link Data = Not Linked.`,
           },
           {
             icon: ShieldCheck,

@@ -423,6 +423,88 @@ test("Interactive upgrades — homepage, browse & wanted flows behave accurately
   ).toHaveValue(/iOS.*3200\+ OVR.*Gullit.*3,000/);
 });
 
+test("Interactive upgrades — Page 10 guest auth, validation and recovery failures", async ({ page }) => {
+  test.slow();
+  await applyThemeBeforeLoad(page, "light");
+
+  const loginRes = await gotoAuditRoute(page, "/login?redirect=%2F%2Fevil.example");
+  expect(loginRes?.status()).toBeLessThan(400);
+  await expect(page.getByRole("heading", { name: "Sign in to eFootballMarket" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Create Account" }))
+    .toHaveAttribute("href", "/register?redirect=%2Fdashboard%2Fbuyer");
+  await page.getByRole("button", { name: "OTP Code" }).click();
+  await expect(page.getByRole("button", { name: "Send 8-Digit Code" })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Account Email Address" })).toBeVisible();
+
+  const registerRes = await gotoAuditRoute(page, "/register");
+  expect(registerRes?.status()).toBeLessThan(400);
+  const googleSignup = page.getByRole("button", { name: "Sign up with Google" });
+  await expect(googleSignup).toBeDisabled();
+  const consent = page.locator('form input[type="checkbox"]');
+  await consent.nth(0).check();
+  await consent.nth(1).check();
+  await expect(googleSignup).toBeEnabled();
+  // Exercise both consent API responses without starting OAuth or creating a user.
+  const invalidConsent = await page.request.post("/api/auth/google-consent", {
+    data: { termsAccepted: true, ageConfirmed: false },
+    headers: { Origin: new URL(page.url()).origin },
+  });
+  expect(invalidConsent.status()).toBe(400);
+  expect(invalidConsent.headers()["set-cookie"]).toBeUndefined();
+  const acceptedConsent = await page.request.post("/api/auth/google-consent", {
+    data: { termsAccepted: true, ageConfirmed: true },
+    headers: { Origin: new URL(page.url()).origin },
+  });
+  expect(acceptedConsent.status()).toBe(200);
+  expect(acceptedConsent.headers()["set-cookie"]).toContain("HttpOnly");
+  await page.getByRole("textbox", { name: "Full Name" }).fill("Audit Tester");
+  await page.getByRole("textbox", { name: "Username" }).fill("audit-trader");
+  await page.getByRole("textbox", { name: "Email Address" }).fill("audit-guest@example.com");
+  await page.getByRole("textbox", { name: "M-Pesa / WhatsApp Phone Number" }).fill("not-a-phone");
+  await page.locator("#register-password").fill("Unique#Pass2026");
+  await page.getByRole("button", { name: "Create Account" }).click();
+  await expect(page.getByText(/Please enter a valid Kenyan number/)).toBeVisible();
+  await page.getByRole("textbox", { name: "M-Pesa / WhatsApp Phone Number" }).fill("0712345678");
+  await page.getByRole("textbox", { name: "Username" }).fill("support");
+  await page.getByRole("button", { name: "Create Account" }).click();
+  await expect(page.getByText(/staff names and your email address are not allowed/)).toBeVisible();
+  // No account creation or email is sent during this anonymous audit.
+
+  const recoveryRes = await gotoAuditRoute(page, "/auth/callback?error=access_denied&redirect=%2Freset-password");
+  expect(recoveryRes?.status()).toBeLessThan(400);
+  await expect(page).toHaveURL(/\/forgot-password\?message=link-expired/);
+  await expect(page.getByText(/recovery link is invalid or expired/)).toBeVisible();
+  const resetRes = await gotoAuditRoute(page, "/reset-password");
+  expect(resetRes?.status()).toBeLessThan(400);
+  await expect(page.getByRole("button", { name: "Save New Password" })).toBeDisabled();
+});
+
+test("Interactive upgrades — Page 10 support drafts and policy links", async ({ page }) => {
+  test.slow();
+  await applyThemeBeforeLoad(page, "light");
+
+  const contactRes = await gotoAuditRoute(page, "/contact");
+  expect(contactRes?.status()).toBeLessThan(400);
+  await page.getByRole("button", { name: "M-Pesa Withdrawal Status" }).click();
+  await page.getByRole("textbox", { name: /Reference/ }).fill("EFM-1024");
+  await page.getByRole("textbox", { name: /Short summary/ }).fill("Please check my request");
+  const draftHref = await page.getByRole("link", { name: "Open WhatsApp Draft" }).getAttribute("href");
+  expect(draftHref).toBeTruthy();
+  expect(new URL(draftHref!).searchParams.get("text")).toContain("Reference: EFM-1024");
+  expect(new URL(draftHref!).searchParams.get("text")).toContain("Please check my request");
+  const faq = page.getByRole("button", { name: /How do I verify a Clean Konami ID/ });
+  await faq.click();
+  await expect(faq).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByText(/verify Google Play and Apple Game Center/)).toBeVisible();
+
+  const policiesRes = await gotoAuditRoute(page, "/policies");
+  expect(policiesRes?.status()).toBeLessThan(400);
+  await expect(page.getByRole("heading", { name: "Trust, Safety & Policies Hub" })).toBeVisible();
+  await page.getByRole("link", { name: "Open Policy", exact: true }).first().click();
+  await expect(page).toHaveURL(/\/terms$/);
+  await expect(page.getByRole("heading", { name: "Terms of Service", level: 1 })).toBeVisible();
+});
+
 test("Interactive upgrades — pricing, escrow, legal, footer & safety routes behave accurately", async ({ page }) => {
   if (process.env.PLAYWRIGHT_BASE_URL) {
     test.slow();

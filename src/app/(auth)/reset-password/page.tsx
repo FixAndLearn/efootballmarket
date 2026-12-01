@@ -15,23 +15,24 @@ function ResetPasswordForm() {
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [hasRecoverySession, setHasRecoverySession] = useState<boolean | null>(null);
+  const [hasAuthenticatedSession, setHasAuthenticatedSession] = useState<boolean | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState(false);
+  const [signOutFailed, setSignOutFailed] = useState(false);
 
   useEffect(() => {
     let mounted = true;
     const supabase = createClient();
-    supabase.auth.getSession().then(({ data }) => {
-      if (mounted) {
-        setHasRecoverySession(Boolean(data.session));
+    const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
+      if (mounted && (event === "SIGNED_OUT" || session)) {
+        setHasAuthenticatedSession(Boolean(session));
       }
     });
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (mounted && session) {
-        setHasRecoverySession(true);
-      }
+    supabase.auth.getUser().then(({ data, error: userError }) => {
+      if (mounted) setHasAuthenticatedSession(!userError && Boolean(data.user));
+    }).catch(() => {
+      if (mounted) setHasAuthenticatedSession(false);
     });
     return () => {
       mounted = false;
@@ -52,24 +53,35 @@ function ResetPasswordForm() {
       setError("Passwords do not match.");
       return;
     }
+    if (!hasAuthenticatedSession) {
+      setError("Open a fresh recovery link or verify your emailed code before changing your password.");
+      return;
+    }
 
     setLoading(true);
     setError("");
 
     try {
       const supabase = createClient();
-      const { error: updateErr } = await supabase.auth.updateUser({
-        password,
-      });
-
-      if (updateErr) {
-        throw new Error(updateErr.message);
+      const { data, error: updateErr } = await supabase.auth.updateUser({ password });
+      if (updateErr || !data.user) {
+        throw new Error(updateErr?.message || "The password update was not confirmed. Request a fresh recovery link.");
       }
 
+      // The page invites the user to sign in again; do not leave their recovery
+      // session active on a shared device after saying the reset is complete.
+      let couldNotSignOut = false;
+      try {
+        const { error: signOutError } = await supabase.auth.signOut();
+        couldNotSignOut = Boolean(signOutError);
+      } catch {
+        couldNotSignOut = true;
+      }
+      setSignOutFailed(couldNotSignOut);
       setSuccess(true);
-      setTimeout(() => {
-        router.push("/login?message=password-updated");
-      }, 2500);
+      if (!couldNotSignOut) {
+        setTimeout(() => router.push("/login?message=password-updated"), 2500);
+      }
     } catch (err: any) {
       setError(err.message || "Failed to update password. Please request a fresh reset link.");
     } finally {
@@ -86,14 +98,16 @@ function ResetPasswordForm() {
         <div>
           <h2 className="text-2xl font-extrabold text-sx-ink font-display">Password Updated!</h2>
           <p className="text-xs text-sx-muted mt-1.5 leading-relaxed">
-            Your account password has been updated. Redirecting you to sign in...
+            {signOutFailed
+              ? "Your password was updated, but this device could not be signed out automatically. Please sign out from your account before using a shared device."
+              : "Your password was updated and this device was signed out. Redirecting you to sign in..."}
           </p>
         </div>
         <Link
-          href="/login"
+          href={signOutFailed ? "/profile" : "/login"}
           className="w-full inline-flex items-center justify-center gap-1.5 min-h-11 px-6 py-2.5 rounded-full bg-sx-green hover:bg-sx-green-hover text-white text-sm font-bold transition-colors"
         >
-          <span>Sign In Now</span>
+          <span>{signOutFailed ? "Go to Account Settings" : "Sign In Now"}</span>
           <ArrowRight className="w-4 h-4" />
         </Link>
       </div>
@@ -112,11 +126,11 @@ function ResetPasswordForm() {
         </p>
       </div>
 
-      {hasRecoverySession === false && (
+      {hasAuthenticatedSession === false && (
         <div className="p-3.5 rounded-xl bg-sx-amber-tint border border-sx-amber-border text-sx-amber-text text-xs space-y-1.5">
-          <p className="font-bold">Recovery session not detected</p>
+          <p className="font-bold">No active session to update</p>
           <p className="leading-relaxed">
-            Open the password reset link from your email or request a fresh 8-digit code on{" "}
+            Open the password reset link from your email or verify a fresh 8-digit code on{" "}
             <Link href="/forgot-password" className="underline font-bold">
               Forgot Password
             </Link>
@@ -200,7 +214,7 @@ function ResetPasswordForm() {
           size="lg"
           className="w-full font-bold"
           isLoading={loading}
-          disabled={!policy.isValid || !passwordsMatch}
+          disabled={hasAuthenticatedSession !== true || !policy.isValid || !passwordsMatch || loading}
         >
           Save New Password
         </Button>

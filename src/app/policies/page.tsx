@@ -5,6 +5,8 @@ import { ArrowRight, ArrowUpRight, CheckCircle2, ShieldAlert, Wallet, PlayCircle
 import { StandaloneDocLayout } from "@/components/legal/StandaloneDocLayout";
 import { PolicyIcon } from "@/components/legal/PolicyIcon";
 import { SITE_POLICIES } from "@/lib/policies/catalog";
+import { getPlatformSettings } from "@/lib/settings/platformSettings";
+import { formatCommissionSchedule } from "@/lib/utils/commission";
 
 export const metadata: Metadata = {
   title: "Trust, Safety & Policies Hub",
@@ -13,7 +15,10 @@ export const metadata: Metadata = {
   alternates: { canonical: "https://www.efootballmarket.co.ke/policies" },
 };
 
-export default function PoliciesHubPage() {
+export const revalidate = 60;
+
+export default async function PoliciesHubPage() {
+  const { platformFeePercent, escrowInspectionHours } = await getPlatformSettings();
   return (
     <StandaloneDocLayout
       badge="Trust & Policy Center"
@@ -22,8 +27,8 @@ export default function PoliciesHubPage() {
       keyFacts={[
         { value: "7 Policies", label: "Full Marketplace Rulebook" },
         { value: "Till 1572931", label: "Official Payment Hold" },
-        { value: "5% (50–500)", label: "Seller Fee Cap (KES)" },
-        { value: "24h + 7 Days", label: "Check & Recovery Hold" },
+        { value: formatCommissionSchedule(platformFeePercent), label: "Current Seller Fee" },
+        { value: `${escrowInspectionHours}h + 7 Days`, label: "Check & Recovery Hold" },
       ]}
       sections={[
         { id: "policy-directory", label: "1. Complete Policy Directory" },
@@ -150,7 +155,7 @@ export default function PoliciesHubPage() {
                 </td>
               </tr>
               <tr>
-                <td className="p-3.5 font-semibold text-sx-ink">12h Handover &amp; 24h Check</td>
+                <td className="p-3.5 font-semibold text-sx-ink">12h Handover &amp; {escrowInspectionHours}h Check</td>
                 <td className="p-3.5">Credentials unlock in AES-256-GCM vault; buyer verifies Link Data = Not Linked &amp; permanent cards.</td>
                 <td className="p-3.5">
                   <Link href="/escrow-guarantee" className="font-semibold text-sx-green-text hover:underline">
@@ -207,7 +212,7 @@ export default function PoliciesHubPage() {
               <span>Live M-Pesa Fee Calculator</span>
             </div>
             <p className="text-xs text-sx-muted">
-              Calculate exact 5% fee (cap KES 500) &amp; 80/20 payout splits.
+              Calculate the current {platformFeePercent}% seller fee &amp; 80/20 balance splits.
             </p>
           </Link>
 

@@ -26,6 +26,7 @@ import { ShareStorefrontBar } from "@/components/marketplace/ShareStorefrontBar"
 import { SellerReviewsSection } from "@/components/marketplace/SellerReviewsSection";
 import { getVerifiedSellerReviews } from "@/services/reviewService";
 import { getPlatformSettings } from "@/lib/settings/platformSettings";
+import { canProvisionGoogleProfile } from "@/lib/auth/googleConsent";
 import { Button } from "@/components/ui/Button";
 import { Listing, Profile } from "@/types/database";
 
@@ -113,7 +114,7 @@ async function fetchSellerByUsername(rawUsername: string) {
 
       if (ownProfile) {
         seller = ownProfile;
-      } else if (hasServiceRoleKey()) {
+      } else if (hasServiceRoleKey() && canProvisionGoogleProfile(viewer)) {
         const cleanId = viewer.id.replace(/-/g, "").slice(0, 6);
         const autoUsername =
           metaUsername || (emailHandle ? `${emailHandle}_${cleanId}` : `trader_${cleanId}`);

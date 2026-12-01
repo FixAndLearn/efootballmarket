@@ -1,23 +1,27 @@
 import React from "react";
 import { Metadata } from "next";
 import { StandaloneDocLayout } from "@/components/legal/StandaloneDocLayout";
+import { getPlatformSettings } from "@/lib/settings/platformSettings";
 import { CheckCircle2, XCircle } from "lucide-react";
 
 export const metadata: Metadata = {
   title: "Buyer Refund & Dispute Policy",
   description:
-    "Complete Refund & Dispute Policy for eFootballMarket Kenya: 24h inspection window, 7-day 20% post-confirm recovery hold, step-by-step dispute filing, screen-recording evidence checklist, and manual M-Pesa refund dispatch.",
+    "Refund and dispute rules for eFootballMarket Kenya: buyer inspection, 7-day 20% post-confirm recovery hold, step-by-step dispute filing, screen-recording evidence, and manual M-Pesa refund dispatch.",
   alternates: { canonical: "https://www.efootballmarket.co.ke/dispute-policy" },
 };
 
-export default function DisputePolicyPage() {
+export const revalidate = 60;
+
+export default async function DisputePolicyPage() {
+  const { escrowInspectionHours } = await getPlatformSettings();
   return (
     <StandaloneDocLayout
       badge="Refunds & Disputes"
       title="Buyer Refund & Dispute Policy"
       subtitle="Clear rules explaining how checkout escrow holds pause automatically when a problem occurs, when full or partial M-Pesa refunds apply, what screen recording proof resolves claims fastest, and how the 7-day 20% recovery hold protects you after release."
       keyFacts={[
-        { value: "24 Hours", label: "Pre-Release Inspection" },
+        { value: `${escrowInspectionHours} Hours`, label: "Pre-Release Inspection" },
         { value: "20% · 7 Days", label: "Post-Confirm Hold" },
         { value: "12 Hours", label: "Evidence Reply Window" },
         { value: "Manual", label: "M-Pesa Refund Dispatch" },
@@ -39,7 +43,7 @@ export default function DisputePolicyPage() {
         </p>
         <ul className="list-disc pl-5 space-y-2">
           <li>
-            <strong>Stage A — Pre-Delivery &amp; 24-Hour Inspection (100% Held):</strong> While waiting up to 12 hours for logins and during your full <strong>24-hour login inspection</strong>, 100% of your payment stays locked. Tapping <strong>Open Dispute</strong> at any point immediately freezes release until a moderator reviews both sides.
+            <strong>Stage A — Pre-Delivery &amp; {escrowInspectionHours}-Hour Inspection (100% Held):</strong> While waiting up to 12 hours for logins and during your full <strong>{escrowInspectionHours}-hour login inspection</strong>, 100% of your payment stays locked. Tapping <strong>Open Dispute</strong> at any point immediately freezes release until a moderator reviews both sides.
           </li>
           <li>
             <strong>Stage B — Days 1 to 7 After Confirming (20% Recovery Hold):</strong> Once you confirm the account matches and works, <strong>80%</strong> of the net seller proceeds credit to the seller&apos;s balance, while <strong>20% remains frozen with eFootballMarket for 7 days</strong>. If the seller tries to reclaim the Konami ID within 7 days, tapping <strong>Account Recovered?</strong> inside your Order Room freezes that 20% instantly for moderator investigation.
@@ -58,7 +62,7 @@ export default function DisputePolicyPage() {
           <div className="p-5 rounded-2xl bg-sx-green-tint/50 border border-sx-green-border space-y-3">
             <div className="flex items-center gap-2 text-sx-green-text font-bold text-sm font-display">
               <CheckCircle2 className="w-4 h-4 shrink-0" />
-              <span>Full Refund Approved Upon Verification:</span>
+              <span>Full Refund Review If Upheld:</span>
             </div>
             <ul className="space-y-2 text-xs sm:text-[13px] text-sx-ink-soft">
               <li>• <strong>Missed 12h Delivery:</strong> Seller fails to submit logins or share the <code>my.konami.net</code> email-change OTP within 12 hours of payment confirmation.</li>
@@ -78,7 +82,7 @@ export default function DisputePolicyPage() {
               <li>• <strong>Change of Mind:</strong> Deciding you prefer a different playstyle after receiving a squad matching every listed stat and Clean Konami ID rule.</li>
               <li>• <strong>Android vs iOS Coin Wallet Split:</strong> Logging into an Android-listed squad on iPhone (or vice versa) where Konami separates OS coin balances as disclosed in the listing.</li>
               <li>• <strong>Account Altered After Delivery:</strong> Spending coins/GP, releasing players, or performing Legacy Transfers before raising a dispute.</li>
-              <li>• <strong>Uninspected Expiration:</strong> Letting the full 24-hour inspection window pass after valid delivery without inspecting or disputing.</li>
+              <li>• <strong>Uninspected Expiration:</strong> Letting the full {escrowInspectionHours}-hour inspection window pass after valid delivery without inspecting or disputing.</li>
               <li>• <strong>Post-Day-7 Recovery Reports:</strong> Once Day 7 passes cleanly, the held 20% unlocks to the seller; late reports are investigated for account bans and Scammer Check records, though held funds are no longer available.</li>
             </ul>
           </div>

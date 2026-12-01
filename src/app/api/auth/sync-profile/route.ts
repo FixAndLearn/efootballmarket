@@ -4,8 +4,10 @@ import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { checkRateLimit } from "@/lib/security/rateLimiter";
 import { getClientIp } from "@/lib/security/guards";
-import { normalizePhoneNumber } from "@/lib/utils/phone";
+import { isKenyanMobileNumber, normalizePhoneNumber } from "@/lib/utils/phone";
 import { getMissingProfileDetails } from "@/lib/profile/completion";
+import { getSignupUsername } from "@/lib/profile/username";
+import { canProvisionGoogleProfile } from "@/lib/auth/googleConsent";
 import { dispatchAdminWhatsAppAlert } from "@/lib/notifications/adminAlert";
 import { claimIdempotencyKey, completeIdempotencyKey } from "@/lib/security/rateLimiter";
 
@@ -41,23 +43,25 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: "Invalid profile details." }, { status: 400 });
     }
     const input = parsed.data;
+    if (input.phoneNumber && !isKenyanMobileNumber(input.phoneNumber)) {
+      return NextResponse.json(
+        { success: false, error: "Enter a valid Kenyan mobile number (07... or 01...)." },
+        { status: 400 }
+      );
+    }
 
     const meta = user.user_metadata || {};
-    const suppliedUsername = input.username || meta.username || meta.user_name || "";
-    const rawUsername = String(suppliedUsername)
-      .toLowerCase()
-      .replace(/[^a-z0-9_-]/g, "")
-      .slice(0, 24);
-    const emailLocalPart = (user.email?.split("@")[0] || "").toLowerCase();
-    const baseUsername =
-      rawUsername.length >= 3 && rawUsername !== emailLocalPart
-        ? rawUsername
-        : `trader_${user.id.replace(/-/g, "").slice(0, 12)}`;
-    const firstName = (input.firstName || meta.first_name || "Trader").trim();
-    const lastName = (input.lastName ?? meta.last_name ?? "").trim();
-    const rawPhone = (input.phoneNumber || meta.phone_number || "").trim();
-    const normPhone = rawPhone ? normalizePhoneNumber(rawPhone) : null;
-    const phoneNumber = normPhone?.isValid ? normPhone.international : rawPhone || "+254700000000";
+    const baseUsername = getSignupUsername(
+      input.username || meta.username || meta.user_name,
+      user.id,
+      user.email
+    );
+    const firstName = String(input.firstName || meta.first_name || "Trader").trim().slice(0, 60) || "Trader";
+    const lastName = String(input.lastName ?? meta.last_name ?? "").trim().slice(0, 60);
+    const rawPhone = String(input.phoneNumber || meta.phone_number || "").trim();
+    const phoneNumber = isKenyanMobileNumber(rawPhone)
+      ? normalizePhoneNumber(rawPhone).international
+      : "+254700000000";
 
     const serviceRoleConfigured = hasServiceRoleKey();
     const client = serviceRoleConfigured ? createAdminClient() : supabase;
@@ -80,7 +84,19 @@ export async function POST(req: NextRequest) {
     if (existingError) throw existingError;
 
     if (!existing) {
-      if (!hasServiceRoleKey()) {
+      // A new Google identity is not a registered marketplace profile until
+      // the OAuth signup callback records the age/Terms self-attestation.
+      if (!canProvisionGoogleProfile(user)) {
+        return NextResponse.json(
+          {
+            success: false,
+            code: "GOOGLE_REGISTRATION_REQUIRED",
+            error: "Complete Google registration from the Sign Up page first.",
+          },
+          { status: 403 }
+        );
+      }
+      if (!serviceRoleConfigured) {
         return NextResponse.json(
           { success: false, error: "Profile initialization requires server service role configuration." },
           { status: 503 }
@@ -191,7 +207,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      needsProfileCompletion: getMissingProfileDetails(finalProfile).length > 0,
+      needsProfileCompletion: getMissingProfileDetails(finalProfile, user.email).length > 0,
     });
   } catch (err: any) {
     console.warn("Profile sync notice:", err?.message);

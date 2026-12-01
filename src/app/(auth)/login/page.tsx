@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { createClient, setRememberDevicePreference } from "@/lib/supabase/client";
 import { getMissingProfileDetails } from "@/lib/profile/completion";
+import { getPostAuthPath, getSafeRedirectPath, isCompleteEmailCode, isSessionForEmail } from "@/lib/auth/flow";
 import {
   Lock,
   Mail,
@@ -20,19 +21,6 @@ import { AuthBenefitsPanel } from "@/components/auth/AuthBenefitsPanel";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useState, useEffect } from "react";
-
-function getSafeRedirectPath(raw: string | null): string {
-  const cleaned = (raw || "").trim();
-  if (
-    cleaned &&
-    cleaned.startsWith("/") &&
-    !cleaned.startsWith("//") &&
-    !cleaned.includes("\\")
-  ) {
-    return cleaned;
-  }
-  return "/dashboard/buyer";
-}
 
 function getCurrentAppOrigin(): string {
   if (typeof window !== "undefined" && window.location?.origin) {
@@ -108,6 +96,7 @@ function LoginForm() {
     }
 
     let needsProfileCompletion: boolean | null = null;
+    let requiresGoogleSignup = false;
     try {
       const response = await fetch("/api/auth/sync-profile", {
         method: "POST",
@@ -115,11 +104,23 @@ function LoginForm() {
         body: JSON.stringify({}),
       });
       const result = await response.json().catch(() => ({}));
+      requiresGoogleSignup = response.status === 403 && result.code === "GOOGLE_REGISTRATION_REQUIRED";
       if (response.ok && result.success === true && typeof result.needsProfileCompletion === "boolean") {
         needsProfileCompletion = result.needsProfileCompletion;
       }
     } catch {
       // A temporary sync issue should not block otherwise valid sign-in.
+    }
+
+    if (requiresGoogleSignup) {
+      // A Google identity alone is not a marketplace registration. End this
+      // device's session and return to the form with the explicit consent.
+      setRememberDevicePreference(rememberMe);
+      const supabase = createClient({ rememberDevice: rememberMe });
+      const { error: signOutError } = await supabase.auth.signOut({ scope: "local" });
+      if (signOutError) throw new Error("Sign out from this account before completing Google registration.");
+      window.location.assign(`/register?message=google-account-not-found&redirect=${encodeURIComponent(redirect)}`);
+      return;
     }
 
     // If the sync endpoint was unavailable, check the signed-in user's own
@@ -131,18 +132,14 @@ function LoginForm() {
         const { data, error: profileError } = await supabase.rpc("get_my_profile");
         if (!profileError) {
           const ownProfile = Array.isArray(data) ? data[0] : data;
-          needsProfileCompletion = getMissingProfileDetails(ownProfile).length > 0;
+          needsProfileCompletion = getMissingProfileDetails(ownProfile, email).length > 0;
         }
       } catch {
-        // Best-effort check; never lock a user out because a profile check failed.
+        // If neither check completed, guide the user to retry account setup.
       }
     }
 
-    if (needsProfileCompletion) {
-      window.location.assign("/profile?profile_setup=required");
-      return;
-    }
-    window.location.assign(redirect);
+    window.location.assign(getPostAuthPath(redirect, needsProfileCompletion));
   };
 
   const handlePasswordLogin = async (e: React.FormEvent) => {
@@ -160,7 +157,7 @@ function LoginForm() {
     try {
       setRememberDevicePreference(rememberMe);
       const supabase = createClient({ rememberDevice: rememberMe });
-      const { error: authError } = await supabase.auth.signInWithPassword({
+      const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
         email: normalizedEmail,
         password,
       });
@@ -168,17 +165,18 @@ function LoginForm() {
       if (authError) {
         const lowerMsg = authError.message.toLowerCase();
         if (lowerMsg.includes("email not confirmed") || lowerMsg.includes("unconfirmed")) {
-          try {
-            const appOrigin = getCurrentAppOrigin();
-            await supabase.auth.resend({
-              type: "signup",
-              email: normalizedEmail,
-              options: {
-                emailRedirectTo: `${appOrigin}/auth/callback?redirect=${encodeURIComponent(redirect)}`,
-              },
-            });
-          } catch {
-            // Non-blocking
+          const appOrigin = getCurrentAppOrigin();
+          const { error: resendError } = await supabase.auth.resend({
+            type: "signup",
+            email: normalizedEmail,
+            options: {
+              emailRedirectTo: `${appOrigin}/auth/callback?redirect=${encodeURIComponent(redirect)}`,
+            },
+          });
+          if (resendError) {
+            throw new Error(
+              "Your email is not verified, and we could not resend the verification code. Please try again shortly or contact support."
+            );
           }
           setAuthMethod("otp");
           setOtpSent(true);
@@ -201,6 +199,9 @@ function LoginForm() {
           );
         }
         throw new Error(authError.message);
+      }
+      if (!isSessionForEmail(authData.session, normalizedEmail)) {
+        throw new Error("Sign-in did not create a session for this email. Please try again.");
       }
 
       await completeSignInRedirect();
@@ -314,8 +315,8 @@ function LoginForm() {
 
   const handleVerifyOtp = async (codeToVerify?: string) => {
     const token = (codeToVerify || otpCode).trim();
-    if (token.length < 6 || token.length > 8) {
-      setError("Please enter the complete verification code from your email.");
+    if (!isCompleteEmailCode(token)) {
+      setError("Please enter the complete 8-digit code from your email.");
       return;
     }
 
@@ -326,7 +327,7 @@ function LoginForm() {
       const normalizedEmail = email.trim().toLowerCase();
       setRememberDevicePreference(rememberMe);
       const supabase = createClient({ rememberDevice: rememberMe });
-      let { error: verifyErr } = await supabase.auth.verifyOtp({
+      let { data, error: verifyErr } = await supabase.auth.verifyOtp({
         email: normalizedEmail,
         token,
         type: "email",
@@ -338,14 +339,15 @@ function LoginForm() {
           token,
           type: "signup",
         });
-
-        if (!signupFallback.error) {
-          verifyErr = null;
-        }
+        data = signupFallback.data;
+        verifyErr = signupFallback.error;
       }
 
       if (verifyErr) {
         throw new Error(verifyErr.message || "Invalid or expired code. Please check your email and try again.");
+      }
+      if (!isSessionForEmail(data?.session, normalizedEmail)) {
+        throw new Error("Code verified, but no matching sign-in session was created. Request a fresh code or sign in with your password.");
       }
 
       await completeSignInRedirect();
@@ -630,7 +632,7 @@ function LoginForm() {
             size="lg"
             className="w-full font-bold"
             isLoading={verifying}
-            disabled={otpCode.length < 6}
+            disabled={!isCompleteEmailCode(otpCode) || verifying}
           >
             Verify &amp; Sign In
           </Button>

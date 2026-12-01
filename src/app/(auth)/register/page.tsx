@@ -17,24 +17,13 @@ import {
 import { OtpCodeInput } from "@/components/auth/OtpCodeInput";
 import { GoogleSignInButton } from "@/components/auth/GoogleSignInButton";
 import { AuthBenefitsPanel } from "@/components/auth/AuthBenefitsPanel";
-import { normalizePhoneNumber } from "@/lib/utils/phone";
+import { isKenyanMobileNumber, normalizePhoneNumber } from "@/lib/utils/phone";
 import { evaluatePasswordPolicy } from "@/lib/security/passwordPolicy";
+import { getPostAuthPath, getSafeRedirectPath, isCompleteEmailCode, isSessionForEmail } from "@/lib/auth/flow";
+import { isEmailDerivedUsername, isReservedUsername } from "@/lib/profile/username";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useState, useEffect } from "react";
-
-function getSafeRedirectPath(raw: string | null): string {
-  const cleaned = (raw || "").trim();
-  if (
-    cleaned &&
-    cleaned.startsWith("/") &&
-    !cleaned.startsWith("//") &&
-    !cleaned.includes("\\")
-  ) {
-    return cleaned;
-  }
-  return "/dashboard/buyer";
-}
 
 function getCurrentAppOrigin(): string {
   if (typeof window !== "undefined" && window.location?.origin) {
@@ -46,7 +35,7 @@ function getCurrentAppOrigin(): string {
 function RegisterForm() {
   const searchParams = useSearchParams();
   const redirect = getSafeRedirectPath(searchParams.get("redirect"));
-  const refParam = searchParams.get("ref");
+  const refParam = (searchParams.get("ref") || "").trim().replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 32);
   const messageParam = searchParams.get("message");
 
   const [fullName, setFullName] = useState("");
@@ -59,7 +48,11 @@ function RegisterForm() {
   const [ageConfirmed, setAgeConfirmed] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(
-    messageParam === "google-account-not-found"
+    messageParam === "auth-callback-failed"
+      ? "Google sign-up could not complete. Please try again, or register with email."
+      : messageParam === "google-consent-required"
+      ? "Please confirm the Terms and that you are 18 or older before finishing Google sign-up."
+      : messageParam === "google-account-not-found"
       ? "No eFootballMarket profile is set up for that Google account yet. Please use Sign up with Google to finish creating your account."
       : messageParam === "google-profile-check-failed"
       ? "We couldn’t verify your eFootballMarket profile. Please try signing up with Google again in a moment."
@@ -116,7 +109,7 @@ function RegisterForm() {
       // Storage is optional; keep profile sync going.
     }
 
-    let needsProfileCompletion = false;
+    let needsProfileCompletion: boolean | null = null;
     try {
       const response = await fetch("/api/auth/sync-profile", {
         method: "POST",
@@ -124,15 +117,14 @@ function RegisterForm() {
         body: JSON.stringify(payload || {}),
       });
       const result = await response.json().catch(() => ({}));
-      needsProfileCompletion =
-        response.ok && result.success === true && result.needsProfileCompletion === true;
+      if (response.ok && result.success === true && typeof result.needsProfileCompletion === "boolean") {
+        needsProfileCompletion = result.needsProfileCompletion;
+      }
     } catch {
-      // Keep the new session usable if profile sync is temporarily unavailable.
+      // The signed-in user can retry setup from Profile rather than bypassing it.
     }
 
-    window.location.assign(
-      needsProfileCompletion ? "/profile?profile_setup=required" : redirect
-    );
+    window.location.assign(getPostAuthPath(redirect, needsProfileCompletion));
   };
 
   const handleRegister = async (e: React.FormEvent) => {
@@ -162,19 +154,28 @@ function RegisterForm() {
     }
 
     const normalized = normalizePhoneNumber(phoneNumber);
-    if (!normalized.isValid) {
+    if (!isKenyanMobileNumber(phoneNumber)) {
       setError("Please enter a valid Kenyan number (e.g. 0712345678 or +254712345678).");
       setLoading(false);
       return;
     }
 
     const nameParts = fullName.trim().split(/\s+/);
-    const firstName = nameParts[0] || "Trader";
-    const lastName = nameParts.slice(1).join(" ") || "";
-    const cleanUsername = username.toLowerCase().trim().replace(/[^a-z0-9_-]/g, "");
-
-    if (cleanUsername.length < 3) {
-      setError("Username must be at least 3 characters (letters, numbers, underscores).");
+    const firstName = nameParts[0] || "";
+    const lastName = nameParts.slice(1).join(" ");
+    if (!firstName || firstName.length > 60 || lastName.length > 60) {
+      setError("Please enter your name (up to 60 characters for each part).");
+      setLoading(false);
+      return;
+    }
+    const cleanUsername = username.toLowerCase().trim();
+    if (!/^[a-z0-9_-]{3,24}$/.test(cleanUsername)) {
+      setError("Username must be 3–24 characters using letters, numbers, underscores or hyphens.");
+      setLoading(false);
+      return;
+    }
+    if (isReservedUsername(cleanUsername) || isEmailDerivedUsername(cleanUsername, normalizedEmail)) {
+      setError("Choose a different public username; staff names and your email address are not allowed.");
       setLoading(false);
       return;
     }
@@ -226,6 +227,9 @@ function RegisterForm() {
 
       // Case A: Supabase returned an active session immediately (email auto-confirm enabled)
       if (authData.session) {
+        if (!isSessionForEmail(authData.session, normalizedEmail)) {
+          throw new Error("Registration returned a session for a different email. Please sign in again.");
+        }
         await syncProfileAndNavigate({
           username: cleanUsername,
           firstName,
@@ -260,8 +264,8 @@ function RegisterForm() {
 
   const handleVerifyCode = async (codeToVerify?: string) => {
     const token = (codeToVerify || code).trim();
-    if (token.length < 6 || token.length > 8) {
-      setError("Please enter the complete verification code from your email.");
+    if (!isCompleteEmailCode(token)) {
+      setError("Please enter the complete 8-digit code from your email.");
       return;
     }
 
@@ -290,23 +294,26 @@ function RegisterForm() {
       if (verifyErr) {
         throw new Error(verifyErr.message || "Invalid or expired verification code.");
       }
+      if (data?.session && !isSessionForEmail(data.session, normalizedEmail)) {
+        throw new Error("The verification session does not match this email. Please sign in again.");
+      }
 
       if (!data?.session && password) {
-        const { error: passwordSignInError } = await supabase.auth.signInWithPassword({
+        const { data: signInData, error: passwordSignInError } = await supabase.auth.signInWithPassword({
           email: normalizedEmail,
           password,
         });
-        if (passwordSignInError) {
+        if (passwordSignInError || !isSessionForEmail(signInData.session, normalizedEmail)) {
           throw new Error(
             "Your email was verified, but automatic sign-in failed. Please return to Sign In and use your password."
           );
         }
       }
 
-      const { data: verifiedUser } = await supabase.auth.getUser();
-      if (!verifiedUser.user) {
+      const { data: verifiedUser, error: userError } = await supabase.auth.getUser();
+      if (userError || verifiedUser.user?.email?.trim().toLowerCase() !== normalizedEmail) {
         throw new Error(
-          "Your email was verified, but no sign-in session was created. Please use Sign In to continue."
+          "Your email was verified, but no matching sign-in session was created. Please use Sign In to continue."
         );
       }
 
@@ -409,7 +416,7 @@ function RegisterForm() {
           size="lg"
           onClick={() => handleVerifyCode()}
           isLoading={verifying}
-          disabled={code.length < 6 || verifying}
+          disabled={!isCompleteEmailCode(code) || verifying}
           className="w-full font-bold"
         >
           Verify &amp; Start Trading
@@ -493,6 +500,7 @@ function RegisterForm() {
         redirect={redirect}
         label="Sign up with Google"
         intent="signup"
+        consentConfirmed={termsAccepted && ageConfirmed}
         disabled={!termsAccepted || !ageConfirmed}
       />
       {(!termsAccepted || !ageConfirmed) && (

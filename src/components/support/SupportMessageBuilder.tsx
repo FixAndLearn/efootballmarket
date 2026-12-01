@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import { Check, ChevronDown, Copy, Mail, MessageSquareText, Send } from "lucide-react";
 import { WhatsAppIcon } from "@/components/support/WhatsAppSupport";
 import { Button } from "@/components/ui/Button";
+import { buildSupportWhatsAppUrl, SUPPORT_EMAIL } from "@/lib/constants/support";
 
 type TopicId =
   | "active_order"
@@ -50,26 +51,29 @@ const TOPICS: Array<{
   },
 ];
 
-const FAQS = [
-  {
-    q: "My M-Pesa STK Push prompt timed out or failed — what should I do?",
-    a: "Wait 30 seconds and check your M-Pesa SMS inbox before retrying so you do not pay twice. If Safaricom already deducted funds for Till 1572931, check your Order Room or share the M-Pesa receipt code with support right away.",
-  },
-  {
-    q: "When is a seller M-Pesa withdrawal paid out?",
-    a: "After you confirm logins work, 80% enters your Available Balance immediately and 20% stays held for 7 days against account recovery. Withdrawal requests are reviewed and processed manually by our desk; timing varies.",
-  },
-  {
-    q: "How do I verify a Clean Konami ID during the 24-hour check?",
-    a: "In eFootball open Extras -> Support -> Link Data and verify Google Play and Apple Game Center both show Not Linked. Record your first login in one uncut screen video, then bind your own email at my.konami.net before confirming release.",
-  },
-  {
-    q: "How do I appeal a recycled phone number listed on Scammer Check?",
-    a: "Scammer Check appeals are free. Send the phone number and brief proof (such as your SIM registration date or resolved order ID) via email to support@efootballmarket.co.ke or via WhatsApp below.",
-  },
-];
+function getFaqs(inspectionHours: number) {
+  return [
+    {
+      q: "My M-Pesa STK Push prompt timed out or failed — what should I do?",
+      a: "Wait 30 seconds and check your M-Pesa SMS inbox before retrying so you do not pay twice. If Safaricom already deducted funds for Till 1572931, check your Order Room or share the M-Pesa receipt code with support right away.",
+    },
+    {
+      q: "When is a seller M-Pesa withdrawal paid out?",
+      a: "After the buyer confirms and release succeeds, 80% of net seller proceeds credits your Available Balance and 20% stays held for 7 days against account recovery. An M-Pesa withdrawal is a separate request reviewed and processed manually by our desk; timing varies.",
+    },
+    {
+      q: `How do I verify a Clean Konami ID during the ${inspectionHours}-hour check?`,
+      a: "In eFootball open Extras -> Support -> Link Data and verify Google Play and Apple Game Center both show Not Linked. Record your first login in one uncut screen video, then bind your own email at my.konami.net before confirming release.",
+    },
+    {
+      q: "How do I appeal a recycled phone number listed on Scammer Check?",
+      a: "Scammer Check appeals are free. Send the phone number and brief proof (such as your SIM registration date or resolved order ID) via email to support@efootballmarket.co.ke or via WhatsApp below.",
+    },
+  ];
+}
 
-export function SupportMessageBuilder() {
+export function SupportMessageBuilder({ inspectionHours = 24 }: { inspectionHours?: number }) {
+  const faqs = getFaqs(inspectionHours);
   const [topic, setTopic] = useState<TopicId>("active_order");
   const [reference, setReference] = useState("");
   const [note, setNote] = useState("");
@@ -86,8 +90,8 @@ export function SupportMessageBuilder() {
     .filter(Boolean)
     .join("\n");
 
-  const whatsappHref = `https://wa.me/254105472373?text=${encodeURIComponent(assembledMessage)}`;
-  const emailHref = `mailto:support@efootballmarket.co.ke?subject=${encodeURIComponent(
+  const whatsappHref = buildSupportWhatsAppUrl(assembledMessage);
+  const emailHref = `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(
     `[eFootballMarket] ${activeTopic.label}`
   )}&body=${encodeURIComponent(assembledMessage)}`;
 
@@ -114,7 +118,7 @@ export function SupportMessageBuilder() {
             Reach the Nairobi Desk with Exact Context
           </h2>
           <p className="text-xs text-sx-muted">
-            Select your topic and include an order or phone reference for faster resolution. Never share Konami passwords or M-Pesa PINs.
+            Select your topic and include an order reference for faster resolution. Never include Konami passwords, login codes, or M-Pesa PINs. Your draft is only sent when you choose to send it in WhatsApp or email.
           </p>
         </div>
 
@@ -146,6 +150,7 @@ export function SupportMessageBuilder() {
               value={reference}
               onChange={(e) => setReference(e.target.value)}
               placeholder={activeTopic.placeholderRef}
+              maxLength={120}
               className="w-full h-10 px-3 rounded-xl bg-sx-subtle border border-sx-border text-xs text-sx-ink placeholder:text-sx-muted focus:outline-none focus:border-sx-green"
             />
           </label>
@@ -159,6 +164,7 @@ export function SupportMessageBuilder() {
               value={note}
               onChange={(e) => setNote(e.target.value)}
               placeholder="Explain what happened or what you need..."
+              maxLength={1500}
               className="w-full p-3 rounded-xl bg-sx-subtle border border-sx-border text-xs text-sx-ink placeholder:text-sx-muted focus:outline-none focus:border-sx-green"
             />
           </label>
@@ -176,7 +182,7 @@ export function SupportMessageBuilder() {
             className="inline-flex items-center justify-center gap-2 min-h-10 px-4 py-2 rounded-full bg-sx-green hover:bg-sx-green-hover text-white text-xs font-bold transition-colors"
           >
             <WhatsAppIcon className="w-4 h-4 shrink-0" />
-            <span>Send via WhatsApp</span>
+            <span>Open WhatsApp Draft</span>
           </a>
 
           <a
@@ -206,7 +212,7 @@ export function SupportMessageBuilder() {
         </div>
 
         <div className="space-y-2.5">
-          {FAQS.map((faq, idx) => {
+          {faqs.map((faq, idx) => {
             const isOpen = openFaq === idx;
             return (
               <div
@@ -216,6 +222,7 @@ export function SupportMessageBuilder() {
                 <button
                   type="button"
                   aria-expanded={isOpen}
+                  aria-controls={`support-faq-${idx}`}
                   onClick={() => setOpenFaq(isOpen ? null : idx)}
                   className="w-full px-4 py-3 text-left flex items-center justify-between gap-2 text-xs font-bold text-sx-ink hover:bg-sx-stone/50 transition-colors cursor-pointer"
                 >
@@ -226,11 +233,9 @@ export function SupportMessageBuilder() {
                     }`}
                   />
                 </button>
-                {isOpen && (
-                  <div className="px-4 pb-3.5 pt-0.5 text-xs text-sx-muted leading-relaxed border-t border-sx-border/60">
-                    {faq.a}
-                  </div>
-                )}
+                <div id={`support-faq-${idx}`} hidden={!isOpen} className="px-4 pb-3.5 pt-0.5 text-xs text-sx-muted leading-relaxed border-t border-sx-border/60">
+                  {faq.a}
+                </div>
               </div>
             );
           })}

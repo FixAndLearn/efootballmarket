@@ -32,7 +32,7 @@ export default function FraudPreventionPage() {
     >
       <section id="verified-receipts" className="scroll-mt-24 space-y-3">
         <h2 className="text-lg sm:text-xl font-bold text-sx-ink font-display">
-          1. Server-Verified M-Pesa Receipts (Zero Fake SMS Risk)
+          1. Server-Verified M-Pesa Receipts (No Screenshot-Based Confirmation)
         </h2>
         <p>
           Pasted Safaricom confirmation messages or edited screenshots never mark an order as paid on eFootballMarket. Eligible orders move to <strong>Escrow Funded</strong> only after our server-side payment gateway verifies:
@@ -62,7 +62,7 @@ export default function FraudPreventionPage() {
         </h2>
         <ul className="list-disc pl-5 space-y-2">
           <li>
-            <strong>Dual-Link Check:</strong> During your 24-hour inspection, verify <em>Extras &rarr; Support &rarr; Link Data</em> shows both <strong>Google Play</strong> and <strong>Apple ID / Game Center</strong> are <strong>Not Linked</strong>. If either remains linked, tap <strong>Open Dispute</strong> immediately rather than releasing escrow.
+            <strong>Dual-Link Check:</strong> During your buyer inspection window, verify <em>Extras &rarr; Support &rarr; Link Data</em> shows both <strong>Google Play</strong> and <strong>Apple ID / Game Center</strong> are <strong>Not Linked</strong>. If either remains linked, tap <strong>Open Dispute</strong> immediately rather than releasing escrow. Your order room shows the deadline.
           </li>
           <li>
             <strong>7-Day 20% Recovery Reserve:</strong> Holding 20% of the seller&apos;s net proceeds for 7 full days post-confirmation deters post-sale account recalls and ensures funds stay frozen automatically if a recovery claim is opened inside that window.

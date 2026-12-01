@@ -2,31 +2,36 @@ import React from "react";
 import { Metadata } from "next";
 import Link from "next/link";
 import { StandaloneDocLayout } from "@/components/legal/StandaloneDocLayout";
+import { getPlatformSettings } from "@/lib/settings/platformSettings";
+import { formatCommissionSchedule } from "@/lib/utils/commission";
 
 export const metadata: Metadata = {
   title: "Terms of Service",
   description:
-    "Full Terms of Service for eFootballMarket Kenya: marketplace checkout rules, Safaricom M-Pesa Till 1572931 payment holding, Clean Konami ID requirements, 12h delivery, 24h inspection, 80/20 7-day recovery hold, tournaments, and Kenyan law.",
+    "Terms of Service for eFootballMarket Kenya: marketplace checkout, Till 1572931 payment holding, Clean Konami ID requirements, delivery, buyer inspection, seller balance holds, tournaments, and Kenyan law.",
   alternates: { canonical: "https://www.efootballmarket.co.ke/terms" },
 };
 
-export default function TermsPage() {
+export const revalidate = 60;
+
+export default async function TermsPage() {
+  const { platformFeePercent, escrowInspectionHours } = await getPlatformSettings();
   return (
     <StandaloneDocLayout
       badge="Terms of Service"
       title="Terms of Service"
-      subtitle="Complete agreement governing squad listings, M-Pesa Till 1572931 payment holding, Clean Konami ID delivery standards, 24-hour buyer inspections, 80/20 seller payouts, and tournaments on eFootballMarket.co.ke."
+      subtitle={`Agreement governing squad listings, Till 1572931 payment holding, Clean Konami ID delivery, ${escrowInspectionHours}-hour buyer inspections, seller balances, and tournaments on eFootballMarket.co.ke.`}
       keyFacts={[
         { value: "Till 1572931", label: "Official M-Pesa Hold" },
         { value: "KES 0", label: "Added Buyer Fee" },
-        { value: "12h → 24h", label: "Delivery & Login Check" },
+        { value: `12h → ${escrowInspectionHours}h`, label: "Delivery & Login Check" },
         { value: "80% / 20%", label: "Release & 7-Day Hold" },
       ]}
       sections={[
         { id: "marketplace-role", label: "1. Operator & Marketplace Role" },
         { id: "eligibility-badges", label: "2. Eligibility, Accounts & Badges" },
         { id: "clean-konami-rules", label: "3. Clean Konami ID & Accuracy" },
-        { id: "delivery-inspection", label: "4. Payment, 12h Delivery & 24h Check" },
+        { id: "delivery-inspection", label: `4. Payment, 12h Delivery & ${escrowInspectionHours}h Check` },
         { id: "tournament-rules", label: "5. Tournaments & 1v1 Matches" },
         { id: "external-deals", label: "6. Off-Platform Deals & Conduct" },
         { id: "external-governing-law", label: "7. Publisher Rules, Liability & Law" },
@@ -82,7 +87,7 @@ export default function TermsPage() {
                 <strong className="text-sx-ink">EFM Checked:</strong> Our desk reviewed the seller&apos;s contact and witnessed a live demonstration of access to the in-game profile; this is not government-ID verification.
               </li>
               <li>
-                <strong className="text-sx-ink">Important Boundary:</strong> No seller badge guarantees a game account&apos;s permanent contents before handover or eliminates the need for your <strong>24-hour buyer inspection</strong>. Always verify everything in-game during checkout inspection.
+                <strong className="text-sx-ink">Important Boundary:</strong> No seller badge guarantees a game account&apos;s permanent contents before handover or eliminates the need for your <strong>{escrowInspectionHours}-hour buyer inspection</strong>. Always verify everything in-game during checkout inspection.
               </li>
             </ul>
           </li>
@@ -114,7 +119,7 @@ export default function TermsPage() {
 
       <section id="delivery-inspection" className="scroll-mt-24 space-y-3 pt-6 border-t border-sx-border">
         <h2 className="text-lg sm:text-xl font-bold text-sx-ink font-display">
-          4. Payment, 12h Delivery, 24h Inspection &amp; 80/20 Release
+          4. Payment, 12h Delivery, {escrowInspectionHours}h Inspection &amp; 80/20 Release
         </h2>
         <ul className="list-disc pl-5 space-y-2.5">
           <li>
@@ -124,10 +129,10 @@ export default function TermsPage() {
             <strong>Step 2 — Seller Delivery Window (12 Hours):</strong> From payment confirmation, the seller has up to <strong>12 hours</strong> to submit the Konami ID / console credentials inside the AES-256-GCM encrypted Order Room and share the <code>my.konami.net</code> email-change OTP in Order Chat. If the seller misses 12 hours, the buyer may open a dispute or contact support for full refund review.
           </li>
           <li>
-            <strong>Step 3 — Buyer Inspection &amp; Rebinding Window (24 Hours):</strong> Your 24-hour inspection countdown starts only when credentials are delivered. During this window, log in, verify permanent cards, check <em>Extras &rarr; Support &rarr; Link Data = Not Linked</em> for Google/Apple, then immediately change the Konami ID email, password, and 2FA at <code>my.konami.net</code> before confirming.
+            <strong>Step 3 — Buyer Inspection &amp; Rebinding Window ({escrowInspectionHours} Hours):</strong> Your {escrowInspectionHours}-hour inspection countdown starts only when credentials are delivered. During this window, log in, verify permanent cards, check <em>Extras &rarr; Support &rarr; Link Data = Not Linked</em> for Google/Apple, then immediately change the Konami ID email, password, and 2FA at <code>my.konami.net</code> before confirming.
           </li>
           <li>
-            <strong>Step 4 — 80/20 Payout Split &amp; 7-Day Recovery Hold:</strong> When the buyer taps <strong>Confirm &amp; Release</strong> (or 24 hours pass after valid delivery without a dispute), our <strong>5% seller fee (minimum KES 50, capped at KES 500)</strong> is deducted from the agreed price. <strong>80%</strong> of the net seller proceeds credit to the seller&apos;s available balance right away, while the remaining <strong>20% stays held for 7 days</strong> against post-sale Konami account recovery.
+            <strong>Step 4 — 80/20 Balance Split &amp; 7-Day Recovery Hold:</strong> When the buyer taps <strong>Confirm &amp; Release</strong> (or {escrowInspectionHours} hours pass after valid delivery without a dispute), the current seller fee of <strong>{formatCommissionSchedule(platformFeePercent)}</strong> is deducted from the agreed price. <strong>80%</strong> of the net seller proceeds credit to the seller&apos;s available balance right away, while the remaining <strong>20% stays held for 7 days</strong> against post-sale Konami account recovery. A balance credit is not an M-Pesa payout; sellers request withdrawals separately.
           </li>
           <li>
             <strong>Manual M-Pesa Withdrawals &amp; Refunds:</strong> Sellers must submit a separate withdrawal request from Seller Earnings to receive M-Pesa payouts; withdrawals and approved refunds are reviewed and processed manually by our Nairobi desk, and timing varies.

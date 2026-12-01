@@ -20,7 +20,7 @@ export function AuthBenefitsPanel({ mode }: AuthBenefitsPanelProps) {
             : "Trade eFootball squads in Kenya with Till 1572931 payment custody."}
         </h2>
         <p className="text-xs sm:text-sm text-sx-muted leading-relaxed">
-          Every order placed from a published listing and paid through checkout receives structured M-Pesa holding and a 24-hour in-game verification window.
+          Orders placed from published listings and paid through checkout receive structured M-Pesa holding and an in-game inspection window shown in the order room.
         </p>
       </div>
 
@@ -33,7 +33,7 @@ export function AuthBenefitsPanel({ mode }: AuthBenefitsPanelProps) {
           },
           {
             icon: Clock,
-            title: "24-Hour Clean Konami ID Check",
+            title: "Clean Konami ID Buyer Check",
             desc: "Verify permanent Epics, native coins, and Link Data = Not Linked in-game before confirming release.",
           },
           {
@@ -43,7 +43,7 @@ export function AuthBenefitsPanel({ mode }: AuthBenefitsPanelProps) {
           },
           {
             icon: ShieldAlert,
-            title: "Verified Scammer Lookup & Escrow Chat",
+            title: "Scammer Check Lookup & Order Chat",
             desc: "Screen trader phone numbers for free and handle OTP exchanges inside your private Order Room.",
           },
         ].map((item) => {

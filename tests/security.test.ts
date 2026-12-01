@@ -26,6 +26,14 @@ import {
   selectSpotlightSquads,
 } from "@/lib/home/homepageInsights";
 import { evaluatePasswordPolicy } from "@/lib/security/passwordPolicy";
+import { getSafeRedirectPath, getPostAuthPath, isCompleteEmailCode, isSessionForEmail } from "@/lib/auth/flow";
+import {
+  GOOGLE_SIGNUP_CONSENT_MAX_AGE,
+  canProvisionGoogleProfile,
+  isFreshGoogleSignupConsent,
+} from "@/lib/auth/googleConsent";
+import { getSignupUsername, isEmailDerivedUsername, isReservedUsername } from "@/lib/profile/username";
+import { getMissingProfileDetails } from "@/lib/profile/completion";
 import { normalizeAppPathname, shouldShowFooter } from "@/lib/layout/footerVisibility";
 import {
   calculateEscrowCommission,
@@ -52,7 +60,7 @@ import {
 } from "@/lib/marketplace/fairValue";
 import { hashDistance } from "@/lib/security/listingVerification";
 import { savedSearchMatchesListing } from "@/lib/marketplace/savedSearchAlerts";
-import { normalizePhoneNumber } from "@/lib/utils/phone";
+import { isKenyanMobileNumber, normalizePhoneNumber } from "@/lib/utils/phone";
 import { MAX_WANTED_BUDGET_KES, MIN_WANTED_BUDGET_KES, parseWantedBudget } from "@/lib/wanted/budget";
 import {
   buildCompareUrlPath,
@@ -1688,4 +1696,121 @@ test("Page 8/9 edge cases: failed payouts, seller recall hold, and bounded wante
   const wantedModalSrc = readRepoFile("src/components/wanted/WantedRequestModal.tsx");
   assert.equal(wantedModalSrc.includes("min={MIN_WANTED_BUDGET_KES}"), true);
   assert.equal(wantedModalSrc.includes("max={MAX_WANTED_BUDGET_KES}"), true);
+});
+
+test("Page 10: safe auth destinations, numeric OTPs, and matching sessions", () => {
+  const safe = "/orders/123?tab=chat";
+  assert.equal(getSafeRedirectPath(safe), safe);
+  for (const input of [null, "", " https://evil.example", "//evil.example", "/\\evil.example", "/ok\nInjected", "/auth/callback?code=secret", "/api/orders", "a".repeat(2050)]) {
+    assert.equal(getSafeRedirectPath(input), "/dashboard/buyer", `Unsafe redirect: ${String(input)}`);
+  }
+  assert.equal(getPostAuthPath(safe, false), safe);
+  assert.equal(
+    getPostAuthPath(safe, true),
+    "/profile?profile_setup=required&continue=%2Forders%2F123%3Ftab%3Dchat"
+  );
+  assert.equal(getPostAuthPath("//evil.example", null), "/profile?profile_setup=retry&continue=%2Fdashboard%2Fbuyer");
+
+  assert.equal(isCompleteEmailCode("12345678"), true);
+  for (const code of ["123456", "1234567", "123456789", "1234abcd", "", "12 345678"]) {
+    assert.equal(isCompleteEmailCode(code), false);
+  }
+  assert.equal(isSessionForEmail({ user: { email: "TRADER@Example.COM" } }, "trader@example.com"), true);
+  assert.equal(isSessionForEmail(null, "trader@example.com"), false);
+  assert.equal(isSessionForEmail({ user: { email: "other@example.com" } }, "trader@example.com"), false);
+  assert.equal(isSessionForEmail({ user: null }, "trader@example.com"), false);
+});
+
+test("Page 10: signup protects public usernames, payout contacts and Google consent intent", () => {
+  const userId = "11111111-2222-4333-8444-555555555555";
+  assert.equal(getSignupUsername("Good_Trader", userId, "other@example.com"), "good_trader");
+  for (const candidate of ["ADMIN", "support", "efootballmarket", "abc@example.com", " a ", null]) {
+    assert.equal(getSignupUsername(candidate, userId, "abc@example.com"), "trader_111111112222");
+  }
+  assert.equal(isReservedUsername("  Official  "), true);
+  assert.equal(isReservedUsername("regular-trader"), false);
+  assert.equal(isEmailDerivedUsername("janedoe", "Jane.Doe@example.com"), true);
+  assert.equal(isEmailDerivedUsername("othertrader", "Jane.Doe@example.com"), false);
+  assert.equal(getSignupUsername("janedoe", userId, "Jane.Doe@example.com"), "trader_111111112222");
+
+  for (const number of ["0712345678", "0105472373", "+254712345678", "254105472373"]) {
+    assert.equal(isKenyanMobileNumber(number), true, `Expected Kenyan mobile: ${number}`);
+  }
+  for (const number of ["+254312345678", "+256712345678", "1234567890", "0712345678abc", "", "+25470000000"]) {
+    assert.equal(isKenyanMobileNumber(number), false, `Reject non-Kenyan / malformed contact: ${number}`);
+  }
+  assert.deepEqual(getMissingProfileDetails({ first_name: "Jane", username: "jane_254", phone_number: "+256712345678" }), ["phoneNumber"]);
+  assert.deepEqual(getMissingProfileDetails({ first_name: "Jane", username: "janedoe", phone_number: "+254712345678" }, "Jane.Doe@example.com"), ["username"]);
+  assert.deepEqual(getMissingProfileDetails({ first_name: "Jane", username: "unique-jane", phone_number: "+254712345678" }, "Jane.Doe@example.com"), []);
+
+  const now = 1_797_000_000_000;
+  assert.equal(isFreshGoogleSignupConsent(String(now), now), true);
+  assert.equal(isFreshGoogleSignupConsent(String(now - GOOGLE_SIGNUP_CONSENT_MAX_AGE * 1000 + 1), now), true);
+  for (const value of [null, "garbage", String(now + 1), String(now - GOOGLE_SIGNUP_CONSENT_MAX_AGE * 1000)]) {
+    assert.equal(isFreshGoogleSignupConsent(value, now), false);
+  }
+
+  assert.equal(canProvisionGoogleProfile({ app_metadata: { provider: "email" } }), true);
+  assert.equal(canProvisionGoogleProfile({ app_metadata: { provider: "google" } }), false);
+  assert.equal(canProvisionGoogleProfile({ app_metadata: { providers: ["email", "google"] } }), false);
+  assert.equal(canProvisionGoogleProfile({ identities: [{ provider: "google" }] }), false);
+  assert.equal(canProvisionGoogleProfile({ app_metadata: {
+    provider: "google",
+    efm_google_signup_consented_at: "2026-11-29T00:00:00.000Z",
+  } }), true);
+});
+
+test("Page 10: auth, support and policy routes use the guarded flows", () => {
+  const login = readRepoFile("src/app/(auth)/login/page.tsx");
+  const register = readRepoFile("src/app/(auth)/register/page.tsx");
+  const recovery = readRepoFile("src/app/(auth)/forgot-password/page.tsx");
+  const reset = readRepoFile("src/app/(auth)/reset-password/page.tsx");
+  for (const [route, src] of [["login", login], ["register", register], ["recovery", recovery]] as const) {
+    assert.ok(src.includes("isCompleteEmailCode(token)"), `${route} must require a complete OTP`);
+    assert.ok(src.includes("isSessionForEmail"), `${route} must check the resulting session`);
+  }
+  assert.ok(login.includes("if (resendError)"), "Unconfirmed email cannot claim resend succeeded on error");
+  assert.ok(login.includes("getPostAuthPath(redirect, needsProfileCompletion)"));
+  assert.ok(register.includes("getPostAuthPath(redirect, needsProfileCompletion)"));
+  assert.ok(reset.includes("hasAuthenticatedSession !== true"), "An anonymous visitor must not submit a reset");
+  assert.ok(reset.includes("supabase.auth.signOut()"), "A completed reset signs out the recovery session");
+
+  const callback = readRepoFile("src/app/auth/callback/route.ts");
+  assert.ok(callback.includes('redirectTarget !== "/reset-password"'), "Recovery should reach the reset form before profile setup");
+  assert.ok(callback.includes("/forgot-password?message=link-expired"), "Expired links go to recovery, not login");
+  assert.ok(callback.includes("isFreshGoogleSignupConsent"), "New Google profiles require a recent age/terms self-attestation");
+  assert.ok(callback.includes("terms_accepted_at: acceptedAt"));
+  assert.ok(callback.includes("auth.admin.updateUserById(user.id"), "Only the server records new Google consent");
+  assert.ok(callback.includes("authIntent !== \"signup\" || !hasSignupConsent"), "Unknown Google identities cannot sign in and bypass consent");
+  assert.ok(callback.includes('signOut({ scope: "local" })'), "Reject only this OAuth session, not every device");
+  const trigger = readRepoFile("supabase/migrations/20261201090000_google_oauth_consented_profile_bootstrap.sql");
+  assert.match(trigger, /IF NEW\.raw_app_meta_data->>'provider' = 'google'[\s\S]*?RETURN NEW;/);
+  assert.ok(trigger.indexOf("RETURN NEW;") < trigger.indexOf("INSERT INTO public.profiles"), "A new Google auth user cannot auto-create an app profile");
+  const consentApi = readRepoFile("src/app/api/auth/google-consent/route.ts");
+  assert.ok(consentApi.includes("httpOnly: true"));
+  assert.ok(consentApi.includes("input?.termsAccepted !== true || input?.ageConfirmed !== true"));
+  assert.ok(readRepoFile("src/components/auth/GoogleSignInButton.tsx").includes('fetch("/api/auth/google-consent"'));
+  assert.ok(readRepoFile("src/app/api/auth/sync-profile/route.ts").includes("getSignupUsername("));
+  assert.ok(readRepoFile("src/app/api/profile/route.ts").includes("isReservedUsername(input.username)"));
+  for (const route of [
+    "src/app/api/auth/sync-profile/route.ts",
+    "src/app/api/profile/route.ts",
+    "src/app/api/listings/route.ts",
+    "src/app/api/payments/direct-checkout/route.ts",
+    "src/app/(marketplace)/u/[username]/page.tsx",
+  ]) {
+    assert.ok(readRepoFile(route).includes("canProvisionGoogleProfile("), `${route} must not silently provision unconsented Google profiles`);
+  }
+  const profile = readRepoFile("src/app/profile/page.tsx");
+  assert.ok(profile.includes("await finishProfileSetup()"));
+  assert.ok(profile.includes("getSafeRedirectPath(currentUrl.searchParams.get(\"continue\"))"));
+
+  for (const doc of ["about", "contact", "policies", "terms", "dispute-policy", "escrow-guarantee", "pricing"]) {
+    assert.ok(readRepoFile(`src/app/${doc}/page.tsx`).includes("getPlatformSettings"), `${doc} must show the current fee/inspection settings`);
+  }
+  assert.ok(readRepoFile("src/components/support/SupportMessageBuilder.tsx").includes("buildSupportWhatsAppUrl(assembledMessage)"));
+  const feeCalculator = readRepoFile("src/components/pricing/FeeBreakdownCalculator.tsx");
+  assert.equal(feeCalculator.includes("calculate the 5% service fee"), false);
+  assert.ok(feeCalculator.includes("getCommissionCap(feePercent)"), "Cap copy must follow the configured rate");
+  assert.equal(readRepoFile("src/lib/policies/catalog.ts").includes("5% seller fee"), false);
 });

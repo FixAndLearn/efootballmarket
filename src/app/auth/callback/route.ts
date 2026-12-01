@@ -4,6 +4,13 @@ import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { getSupabaseCookieOptions } from "@/lib/supabase/cookieOptions";
 import { getMissingProfileDetails } from "@/lib/profile/completion";
+import { getSafeRedirectPath, getPostAuthPath } from "@/lib/auth/flow";
+import {
+  GOOGLE_SIGNUP_CONSENT_COOKIE,
+  GOOGLE_SIGNUP_CONSENT_METADATA_KEY,
+  isFreshGoogleSignupConsent,
+} from "@/lib/auth/googleConsent";
+import { isKenyanMobileNumber, normalizePhoneNumber } from "@/lib/utils/phone";
 import { dispatchAdminWhatsAppAlert } from "@/lib/notifications/adminAlert";
 import { claimIdempotencyKey, completeIdempotencyKey } from "@/lib/security/rateLimiter";
 
@@ -16,15 +23,7 @@ export async function GET(request: NextRequest) {
   const type = requestUrl.searchParams.get("type");
   const providerError = requestUrl.searchParams.get("error");
   const authIntent = requestUrl.searchParams.get("auth_intent");
-  const next = requestUrl.searchParams.get("redirect") || "/dashboard/buyer";
-
-  const cleanedNext = next.trim();
-  let redirectTarget =
-    cleanedNext.startsWith("/") &&
-    !cleanedNext.startsWith("//") &&
-    !cleanedNext.includes("\\")
-      ? cleanedNext
-      : "/dashboard/buyer";
+  let redirectTarget = getSafeRedirectPath(requestUrl.searchParams.get("redirect"));
   if (type === "recovery") {
     redirectTarget = "/reset-password";
   }
@@ -58,7 +57,11 @@ export async function GET(request: NextRequest) {
   );
 
   const failCallback = () => {
-    const loginUrl = new URL("/login", requestUrl.origin);
+    if (redirectTarget === "/reset-password") {
+      response.headers.set("Location", new URL("/forgot-password?message=link-expired", requestUrl.origin).toString());
+      return;
+    }
+    const loginUrl = new URL(authIntent === "signup" ? "/register" : "/login", requestUrl.origin);
     loginUrl.searchParams.set("message", "auth-callback-failed");
     if (redirectTarget !== "/dashboard/buyer") {
       loginUrl.searchParams.set("redirect", redirectTarget);
@@ -99,10 +102,15 @@ export async function GET(request: NextRequest) {
     let redirectedMissingGoogleAccount = false;
     let googleSignOutFailed = false;
     let googleProfileSetupFailed = false;
-    let profileNeedsCompletion = false;
+    let googleConsentMissing = false;
+    let googleProfileMissing = false;
+    let profileNeedsCompletion: boolean | null = null;
+    const consentValue = cookieStore.get(GOOGLE_SIGNUP_CONSENT_COOKIE)?.value;
+    const hasSignupConsent = isFreshGoogleSignupConsent(consentValue);
 
-    // Profile bootstrap is best-effort and must not turn a successful auth
-    // exchange into an apparent login failure.
+    // Email/legacy auth may retry profile setup. A new Google identity must
+    // instead come from the explicit sign-up flow, even if auth.users already
+    // exists: the database trigger no longer provisions Google profiles.
     try {
       const serviceRoleConfigured = hasServiceRoleKey();
       const profileClient = serviceRoleConfigured ? createAdminClient() : supabase;
@@ -122,14 +130,20 @@ export async function GET(request: NextRequest) {
         profileLookupError = res.error;
       }
 
+      googleProfileMissing = !existingProfile;
       if (!profileLookupError && existingProfile) {
-        profileNeedsCompletion = getMissingProfileDetails(existingProfile).length > 0;
+        profileNeedsCompletion = getMissingProfileDetails(existingProfile, user.email).length > 0;
+      }
+
+      if (isGoogleUser && authIntent === "signup" && !hasSignupConsent) {
+        googleConsentMissing = true;
+        throw new Error("Google signup has no recent age and Terms self-attestation");
       }
 
       if (profileLookupError) {
         console.warn("OAuth profile lookup failed:", profileLookupError.message);
-        if (isGoogleUser && (authIntent === "signin" || authIntent === "signup")) {
-          const { error: signOutError } = await supabase.auth.signOut();
+        if (isGoogleUser) {
+          const { error: signOutError } = await supabase.auth.signOut({ scope: "local" });
           if (signOutError) {
             googleSignOutFailed = true;
             throw signOutError;
@@ -143,11 +157,12 @@ export async function GET(request: NextRequest) {
           response.headers.set("Location", recoveryUrl.toString());
           redirectedMissingGoogleAccount = true;
         }
-      } else if (!existingProfile && isGoogleUser && authIntent === "signin") {
-        // Supabase OAuth can provision the auth identity before our callback.
-        // Do not bootstrap an app profile from the sign-in button: sign the
-        // session out and guide the user through the explicit registration flow.
-        const { error: signOutError } = await supabase.auth.signOut();
+      } else if (!existingProfile && isGoogleUser && (authIntent !== "signup" || !hasSignupConsent)) {
+        // The auth identity can exist even if the user clicked Sign In first.
+        // Never let a magic link or a changed callback query provision an
+        // unconsented Google profile in place of the explicit signup flow.
+        googleConsentMissing = authIntent === "signup";
+        const { error: signOutError } = await supabase.auth.signOut({ scope: "local" });
         if (signOutError) {
           googleSignOutFailed = true;
           throw signOutError;
@@ -161,11 +176,37 @@ export async function GET(request: NextRequest) {
         response.headers.set("Location", registerUrl.toString());
         redirectedMissingGoogleAccount = true;
       } else if (!existingProfile) {
+        if (isGoogleUser) {
+          if (!serviceRoleConfigured) {
+            throw new Error("Google profile setup requires the server service role");
+          }
+          const acceptedAt = new Date(Number(consentValue)).toISOString();
+          // Only the server can write app_metadata. Other profile-creation APIs
+          // reject Google identities without this marker; user_metadata alone
+          // is editable by the user and cannot serve as a consent gate.
+          const { error: metadataError } = await createAdminClient().auth.admin.updateUserById(user.id, {
+            app_metadata: {
+              ...user.app_metadata,
+              [GOOGLE_SIGNUP_CONSENT_METADATA_KEY]: acceptedAt,
+            },
+            user_metadata: {
+              ...user.user_metadata,
+              terms_accepted_at: acceptedAt,
+              age_confirmed_at: acceptedAt,
+            },
+          });
+          if (metadataError) throw metadataError;
+        }
+
         const metadata = user.user_metadata || {};
-        const fullName = metadata.full_name || metadata.name || "";
-        const nameParts = fullName.split(" ");
-        const firstName = metadata.first_name || nameParts[0] || "Trader";
-        const lastName = metadata.last_name || nameParts.slice(1).join(" ") || "";
+        const fullName = String(metadata.full_name || metadata.name || "").trim();
+        const nameParts = fullName.split(/\s+/);
+        const firstName = String(metadata.first_name || nameParts[0] || "Trader").trim().slice(0, 60);
+        const lastName = String(metadata.last_name || nameParts.slice(1).join(" ") || "").trim().slice(0, 60);
+        const rawPhone = String(metadata.phone_number || "");
+        const phoneNumber = isKenyanMobileNumber(rawPhone)
+          ? normalizePhoneNumber(rawPhone).international
+          : "+254700000000";
         // Never derive a public handle from the provider email. A stable ID
         // suffix is unique enough for bootstrapping and can be changed in Profile.
         const baseUsername = `trader_${user.id.replace(/-/g, "").slice(0, 12)}`;
@@ -176,7 +217,7 @@ export async function GET(request: NextRequest) {
             username: baseUsername,
             first_name: firstName,
             last_name: lastName,
-            phone_number: metadata.phone_number || "+254700000000",
+            phone_number: phoneNumber,
             country: "KEN",
             email: user.email || null,
             is_verified_seller: false,
@@ -191,8 +232,8 @@ export async function GET(request: NextRequest) {
         profileNeedsCompletion = getMissingProfileDetails({
           username: baseUsername,
           first_name: firstName,
-          phone_number: metadata.phone_number || "+254700000000",
-        }).length > 0;
+          phone_number: phoneNumber,
+        }, user.email).length > 0;
 
         const { error: roleUpsertError } = await profileClient.from("user_roles").upsert(
           {
@@ -216,7 +257,7 @@ export async function GET(request: NextRequest) {
               eventType: "NEW_USER_REGISTERED",
               username: baseUsername,
               userEmail: user.email || undefined,
-              buyerPhone: metadata.phone_number || "",
+              buyerPhone: phoneNumber === "+254700000000" ? "" : phoneNumber,
             }).catch(() => {});
             await completeIdempotencyKey(
               `reg_alert_sent:${user.id}`,
@@ -231,17 +272,18 @@ export async function GET(request: NextRequest) {
       }
     } catch (profileError) {
       console.warn("OAuth profile bootstrap failed:", profileError);
-      googleProfileSetupFailed = isGoogleUser && authIntent === "signup";
+      profileNeedsCompletion = null;
+      googleProfileSetupFailed = isGoogleUser && (authIntent === "signup" || googleProfileMissing);
     }
 
     if (googleProfileSetupFailed) {
-      const { error: signOutError } = await supabase.auth.signOut();
+      const { error: signOutError } = await supabase.auth.signOut({ scope: "local" });
       if (signOutError) {
         googleSignOutFailed = true;
         throw signOutError;
       }
       const registerUrl = new URL("/register", requestUrl.origin);
-      registerUrl.searchParams.set("message", "google-profile-setup-failed");
+      registerUrl.searchParams.set("message", googleConsentMissing ? "google-consent-required" : "google-profile-setup-failed");
       if (redirectTarget !== "/dashboard/buyer") {
         registerUrl.searchParams.set("redirect", redirectTarget);
       }
@@ -253,19 +295,28 @@ export async function GET(request: NextRequest) {
       throw new Error("Could not safely end the unregistered Google session");
     }
 
-    if (profileNeedsCompletion && !redirectedMissingGoogleAccount) {
-      const profileUrl = new URL("/profile", requestUrl.origin);
-      profileUrl.searchParams.set("profile_setup", "required");
-      if (redirectTarget !== "/dashboard/buyer") {
-        profileUrl.searchParams.set("continue", redirectTarget);
-      }
-      response.headers.set("Location", profileUrl.toString());
+    // A password-recovery exchange must reach its reset form first; profile
+    // completion can be handled after the password is safely changed. Unknown
+    // profile status on other auth links must not silently bypass onboarding.
+    if (!redirectedMissingGoogleAccount && redirectTarget !== "/reset-password") {
+      const destination = getPostAuthPath(redirectTarget, profileNeedsCompletion);
+      response.headers.set("Location", new URL(destination, requestUrl.origin).toString());
     }
   } catch (err) {
     console.warn("Auth callback exchange failed:", err);
     failCallback();
   }
 
+  if (cookieStore.get(GOOGLE_SIGNUP_CONSENT_COOKIE)) {
+    response.cookies.set(GOOGLE_SIGNUP_CONSENT_COOKIE, "", {
+      ...getSupabaseCookieOptions(requestUrl.hostname),
+      httpOnly: true,
+      secure: requestUrl.protocol === "https:",
+      sameSite: "lax",
+      path: "/",
+      maxAge: 0,
+    });
+  }
   response.headers.set("Cache-Control", "no-store");
   return response;
 }

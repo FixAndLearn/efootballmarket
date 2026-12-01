@@ -4,9 +4,11 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { createClient } from "@/lib/supabase/client";
 import { evaluatePasswordPolicy } from "@/lib/security/passwordPolicy";
-import { normalizePhoneNumber } from "@/lib/utils/phone";
+import { isKenyanMobileNumber, normalizePhoneNumber } from "@/lib/utils/phone";
+import { getSafeRedirectPath } from "@/lib/auth/flow";
 import { getPublicStorefrontPath } from "@/lib/security/publicSanitizer";
 import { getMissingProfileDetails } from "@/lib/profile/completion";
+import { isEmailDerivedUsername } from "@/lib/profile/username";
 import {
   User,
   Mail,
@@ -59,6 +61,9 @@ function ProfileContent() {
   const [profileSuccess, setProfileSuccess] = useState("");
   const [profileError, setProfileError] = useState("");
   const [profileSetupReminder, setProfileSetupReminder] = useState(false);
+  const [profileSetupMode, setProfileSetupMode] = useState<"required" | "retry" | null>(null);
+  const [continuePath, setContinuePath] = useState("/dashboard/buyer");
+  const [retryingSetup, setRetryingSetup] = useState(false);
 
   useEffect(() => {
     if (typeof window !== "undefined" && window.location?.origin) {
@@ -67,6 +72,11 @@ function ProfileContent() {
     const currentUrl = new URL(window.location.href);
     const profileSetupState = currentUrl.searchParams.get("profile_setup");
     const setupWasRequested = profileSetupState === "required" || profileSetupState === "retry";
+    if (setupWasRequested) {
+      setProfileSetupMode(profileSetupState === "required" ? "required" : "retry");
+      const destination = getSafeRedirectPath(currentUrl.searchParams.get("continue"));
+      setContinuePath(destination.startsWith("/profile") ? "/dashboard/buyer" : destination);
+    }
     if (profileSetupState) {
       currentUrl.searchParams.delete("profile_setup");
       window.history.replaceState(window.history.state, "", `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`);
@@ -104,7 +114,7 @@ function ProfileContent() {
               : ""
           );
           setIsVerifiedSeller(profile.is_verified_seller || false);
-          setProfileSetupReminder(setupWasRequested && getMissingProfileDetails(profile).length > 0);
+          setProfileSetupReminder(setupWasRequested && getMissingProfileDetails(profile, user.email).length > 0);
         } else {
           const meta = user.user_metadata || {};
           setFirstName(meta.first_name || "");
@@ -119,7 +129,7 @@ function ProfileContent() {
                 first_name: meta.first_name || "",
                 username: meta.username || `trader_${user.id.replace(/-/g, "").slice(0, 12)}`,
                 phone_number: meta.phone_number || "",
-              }).length > 0
+              }, user.email).length > 0
           );
         }
       } catch (err) {
@@ -132,6 +142,39 @@ function ProfileContent() {
     loadUserData();
   }, [router]);
 
+  const finishProfileSetup = async () => {
+    const response = await fetch("/api/auth/sync-profile", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || result.success !== true) {
+      setProfileSetupMode("retry");
+      throw new Error(result.error || "Account setup could not be confirmed. Retry or contact support.");
+    }
+    if (result.needsProfileCompletion !== false) {
+      setProfileSetupMode("required");
+      setProfileSetupReminder(true);
+      throw new Error("Add your name, public username and Kenyan M-Pesa number to finish setup.");
+    }
+    setProfileSetupMode(null);
+    setProfileSetupReminder(false);
+    window.location.assign(continuePath);
+  };
+
+  const handleRetrySetup = async () => {
+    setRetryingSetup(true);
+    setProfileError("");
+    try {
+      await finishProfileSetup();
+    } catch (err: any) {
+      setProfileError(err.message || "Account setup could not be confirmed. Please contact support.");
+    } finally {
+      setRetryingSetup(false);
+    }
+  };
+
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingProfile(true);
@@ -139,25 +182,31 @@ function ProfileContent() {
     setProfileError("");
 
     const normPhone = normalizePhoneNumber(phoneNumber);
-    if (profileSetupReminder && !phoneNumber.trim()) {
+    if (profileSetupMode && !phoneNumber.trim()) {
       setProfileError("Add a Safaricom M-Pesa number to finish setting up your account.");
       setSavingProfile(false);
       return;
     }
-    if (phoneNumber && !normPhone.isValid) {
-      setProfileError("Please enter a valid phone number (e.g. 0712345678 or +254712345678).");
+    if (phoneNumber && !isKenyanMobileNumber(phoneNumber)) {
+      setProfileError("Please enter a Kenyan mobile number (e.g. 0712345678 or +254712345678).");
       setSavingProfile(false);
       return;
     }
 
-    const cleanUsername = username.toLowerCase().trim().replace(/[^a-z0-9_-]/g, "");
+    const cleanUsername = username.toLowerCase().trim();
 
-    // The public storefront is keyed by username, so an empty or 1-2 character
-    // handle would squat the blank slug and break the storefront link forever.
-    if (cleanUsername.length < 3 || cleanUsername.length > 24) {
+    // Never silently strip characters from a public username. A malformed
+    // input must be corrected explicitly before a storefront link is created.
+    if (!/^[a-z0-9_-]{3,24}$/.test(cleanUsername)) {
       setProfileError(
         "Username must be 3 to 24 characters, using letters, numbers, underscores or hyphens."
       );
+      setSavingProfile(false);
+      return;
+    }
+
+    if (isEmailDerivedUsername(cleanUsername, currentEmail)) {
+      setProfileError("Choose a public username other than your email address.");
       setSavingProfile(false);
       return;
     }
@@ -179,8 +228,11 @@ function ProfileContent() {
       }
 
       setUsername(cleanUsername);
-      setProfileSetupReminder(false);
-      setProfileSuccess("Profile settings saved.");
+      if (profileSetupMode) {
+        await finishProfileSetup();
+      } else {
+        setProfileSuccess("Profile settings saved.");
+      }
     } catch (err: any) {
       setProfileError(err.message || "Failed to save profile changes.");
     } finally {
@@ -412,9 +464,20 @@ function ProfileContent() {
             </p>
           </div>
 
+          {profileSetupMode === "retry" && (
+            <div role="alert" className="p-3 rounded-lg border border-sx-amber-border bg-sx-amber-tint text-sx-amber-text text-xs space-y-2">
+              <p>We could not confirm your account setup yet. Review your details or retry before continuing to checkout or listings.</p>
+              <div className="flex flex-wrap gap-3 font-semibold">
+                <button type="button" onClick={handleRetrySetup} disabled={retryingSetup} className="underline disabled:opacity-60">
+                  {retryingSetup ? "Checking setup..." : "Retry account setup"}
+                </button>
+                <Link href="/contact" className="underline">Contact support</Link>
+              </div>
+            </div>
+          )}
           {profileSetupReminder && (
             <div role="alert" className="p-3 rounded-lg border border-sx-amber-border bg-sx-amber-tint text-sx-amber-text text-xs">
-              A few profile details are missing. Add the information you have and save once to finish setting up your account.
+              A few profile details are missing. Add your name, public username, and Kenyan M-Pesa number, then save to finish setting up your account.
             </div>
           )}
 
@@ -465,8 +528,8 @@ function ProfileContent() {
               value={phoneNumber}
               onChange={(e) => setPhoneNumber(e.target.value)}
               leftIcon={<Phone className="w-4 h-4 text-sx-green-text" />}
-              helperText={profileSetupReminder ? "Required to finish account setup; used for M-Pesa checkout and seller payouts" : "Used for STK Push prompts and seller escrow withdrawals"}
-              required={profileSetupReminder}
+              helperText={profileSetupMode ? "Required to finish account setup; used for M-Pesa checkout and seller payouts" : "Used for STK Push prompts and seller escrow withdrawals"}
+              required={Boolean(profileSetupMode)}
             />
 
             <Button type="submit" variant="primary" size="md" className="font-bold" isLoading={savingProfile}>

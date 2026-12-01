@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { ArrowRight, Calculator, Lock, ShieldCheck, Wallet } from "lucide-react";
-import { calculateEscrowCommission } from "@/lib/utils/commission";
+import { calculateEscrowCommission, getCommissionCap } from "@/lib/utils/commission";
 import { Button } from "@/components/ui/Button";
 
 const PRESETS = [1500, 3000, 5000, 10000, 20000];
@@ -35,10 +35,10 @@ export function FeeBreakdownCalculator({
           </div>
           <div>
             <h3 className="text-base font-bold text-sx-ink font-display">
-              Live M-Pesa Fee &amp; Payout Calculator
+              Order Fee &amp; Seller Balance Calculator
             </h3>
             <p className="text-xs text-sx-muted">
-              Enter any squad price (min KES 100) to preview exact buyer cost and 80/20 seller payout.
+              Enter a squad price (min KES 100) to preview buyer cost and the 80/20 seller balance credits. M-Pesa withdrawals are separate.
             </p>
           </div>
         </div>
@@ -85,7 +85,7 @@ export function FeeBreakdownCalculator({
 
         {!isValid && (
           <p className="text-xs text-sx-amber-text font-medium">
-            Enter at least KES 100 to calculate the 5% service fee (KES 50 min, KES 500 cap).
+            Enter at least KES 100 to calculate the current seller fee and balance credits.
           </p>
         )}
       </div>
@@ -108,10 +108,12 @@ export function FeeBreakdownCalculator({
             {isValid ? kes(fee) : "—"}
           </span>
           <span className="text-[10.5px] text-sx-muted block">
-            {feePercent === 5 && clampedPrice >= 10000
-              ? "Capped at KES 500"
-              : clampedPrice > 0 && clampedPrice <= 1000 && feePercent > 0
-              ? "Min floor KES 50"
+            {feePercent <= 0
+              ? "No seller fee"
+              : isValid && fee === getCommissionCap(feePercent)
+              ? `Capped at ${kes(getCommissionCap(feePercent))}`
+              : isValid && fee === 50
+              ? "Minimum fee KES 50"
               : "Deducted from seller"}
           </span>
         </div>
