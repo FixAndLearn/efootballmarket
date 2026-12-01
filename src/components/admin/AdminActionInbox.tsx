@@ -65,8 +65,12 @@ export function AdminActionInbox() {
       const res = await fetch("/api/admin/summary", { cache: "no-store" });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Could not load Action Inbox.");
+      if (!data?.counts || !Array.isArray(data.actionItems) || !Array.isArray(data.recentAuditLogs)) {
+        throw new Error("Incomplete Action Inbox data. Refresh before triaging.");
+      }
       setSummary(data);
     } catch (err: any) {
+      setSummary(null);
       setError(err?.message || "Could not load Action Inbox.");
     } finally {
       setLoading(false);
@@ -173,15 +177,19 @@ export function AdminActionInbox() {
           </div>
           <h2 className="text-xl sm:text-2xl font-extrabold text-sx-ink font-display flex items-center gap-2.5">
             <span>Action Inbox</span>
-            <span
-              className={`text-xs px-2.5 py-0.5 rounded-full border font-mono font-bold ${
-                (summary?.totalActionNeeded ?? 0) > 0
-                  ? "bg-sx-amber-tint text-sx-amber-text border-sx-amber-border"
-                  : "bg-sx-green-tint text-sx-green-text border-sx-green-border"
-              }`}
-            >
-              {summary?.totalActionNeeded ?? 0} pending items
-            </span>
+            {error ? (
+              <span className="text-xs px-2.5 py-0.5 rounded-full border font-mono font-bold bg-sx-red-tint text-sx-red-text border-sx-red-border">Queue unavailable</span>
+            ) : (
+              <span
+                className={`text-xs px-2.5 py-0.5 rounded-full border font-mono font-bold ${
+                  (summary?.totalActionNeeded ?? 0) > 0
+                    ? "bg-sx-amber-tint text-sx-amber-text border-sx-amber-border"
+                    : "bg-sx-green-tint text-sx-green-text border-sx-green-border"
+                }`}
+              >
+                {loading && !summary ? "Checking queues…" : `${summary?.totalActionNeeded ?? 0} pending items`}
+              </span>
+            )}
           </h2>
           <p className="text-xs text-sx-muted mt-0.5">
             Priority tasks across escrow, listings, withdrawals, reports, and trust verification sorted by urgency.
@@ -204,11 +212,12 @@ export function AdminActionInbox() {
 
       {error && (
         <div role="alert" className="rounded-xl border border-sx-red-border bg-sx-red-tint p-3 text-xs text-sx-red-text">
-          {error}
+          {error} Queue counts and audit data are unavailable, not zero. Refresh before triaging.
         </div>
       )}
 
-      {/* Compact 6-card Command Overview */}
+      {!error && <>
+      {/* Command Overview */}
       <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
         {kpiCards.map((card) => {
           const Icon = card.icon;
@@ -358,6 +367,7 @@ export function AdminActionInbox() {
           </div>
         </div>
       </div>
+      </>}
     </div>
   );
 }

@@ -75,18 +75,22 @@ export function AdminSidebar({ userEmail }: AdminSidebarProps) {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [counts, setCounts] = useState<SidebarCounts>(DEFAULT_COUNTS);
   const [totalActionNeeded, setTotalActionNeeded] = useState(0);
+  const [summaryError, setSummaryError] = useState(false);
 
   const loadSummaryCounts = useCallback(async () => {
     try {
       const res = await fetch("/api/admin/summary", { cache: "no-store" });
-      if (!res.ok) return;
+      if (!res.ok) throw new Error("Summary unavailable");
       const data = await res.json();
-      if (data?.counts) {
-        setCounts({ ...DEFAULT_COUNTS, ...data.counts });
-        setTotalActionNeeded(Number(data.totalActionNeeded || 0));
-      }
+      if (!data?.counts || typeof data.totalActionNeeded !== "number") throw new Error("Incomplete summary");
+      setCounts({ ...DEFAULT_COUNTS, ...data.counts });
+      setTotalActionNeeded(data.totalActionNeeded);
+      setSummaryError(false);
     } catch {
-      // non-blocking
+      // Do not leave stale, misleading zero badges or silently hide an outage.
+      setCounts(DEFAULT_COUNTS);
+      setTotalActionNeeded(0);
+      setSummaryError(true);
     }
   }, []);
 
@@ -326,6 +330,11 @@ export function AdminSidebar({ userEmail }: AdminSidebarProps) {
       </div>
 
       <nav className="p-3 space-y-4 flex-1 overflow-y-auto" aria-label="Admin sections">
+        {summaryError && (
+          <p role="status" className="rounded-lg border border-sx-red-border bg-sx-red-tint px-3 py-2 text-xs font-semibold text-sx-red-text">
+            Queue counts unavailable — open Action Inbox to retry. A missing badge does not mean zero cases.
+          </p>
+        )}
         {/* Mobile jump menu */}
         <div className="lg:hidden space-y-2">
           <button

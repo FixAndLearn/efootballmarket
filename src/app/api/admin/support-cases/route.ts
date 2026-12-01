@@ -90,15 +90,21 @@ export async function PATCH(req: NextRequest) {
 
     // The user gets a private in-app notification. Never put case text, contact
     // details, or a staff response into the notification body.
-    const { error: notificationError } = await auth.admin.from("notifications").insert({
-      recipient_id: updated.user_id,
-      type: "support_update",
-      title: "Support case updated",
-      message: `${updated.case_number}: ${status.replaceAll("_", " ")}. Sign in to read the desk response.`,
-      action_url: "/contact#my-support-cases",
-      is_read: false,
-    });
-    if (notificationError) console.warn("Support case updated, but the in-app notification failed:", notificationError.code);
+    try {
+      const { error: notificationError } = await auth.admin.from("notifications").insert({
+        recipient_id: updated.user_id,
+        type: "support_update",
+        title: "Support case updated",
+        message: `${updated.case_number}: ${status.replaceAll("_", " ")}. Sign in to read the desk response.`,
+        action_url: "/contact#my-support-cases",
+        is_read: false,
+      });
+      if (notificationError) console.warn("Support case updated, but the in-app notification failed:", notificationError.code);
+    } catch {
+      // Never tell staff a saved update failed merely because a best-effort
+      // notification service threw. The case record remains the source of truth.
+      console.warn("Support case updated, but the in-app notification could not be sent.");
+    }
 
     return respond({ success: true, case: updated });
   } catch {

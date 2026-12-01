@@ -1947,8 +1947,11 @@ test("Page 10 follow-up: private support case validation, access boundaries and 
   assert.match(adminRoute, /writeAdminAuditLog/);
   assert.match(adminRoute, /\.eq\("revision", revision\)/);
   assert.match(adminRoute, /recipient_id: updated\.user_id/);
+  assert.match(adminRoute, /catch \{\s*\/\/ Never tell staff a saved update failed/, "A notification outage must not turn a saved update into a false failure");
   const summaryRoute = readRepoFile("src/app/api/admin/summary/route.ts");
   assert.match(summaryRoute, /openSupportRes\.error \|\| openSupportRowsRes\.error/);
+  assert.match(readRepoFile("src/components/admin/AdminActionInbox.tsx"), /Queue counts and audit data are unavailable, not zero/);
+  assert.match(readRepoFile("src/components/admin/AdminSidebar.tsx"), /Queue counts unavailable/);
   assert.ok(readRepoFile("src/app/privacy/page.tsx").includes("Private Support Cases"));
 });
 
