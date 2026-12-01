@@ -4,14 +4,12 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { createClient } from "@/lib/supabase/client";
 import { evaluatePasswordPolicy } from "@/lib/security/passwordPolicy";
+import { endLocalSessionFallback } from "@/lib/auth/endLocalSession";
 import { Lock, ShieldCheck, CheckCircle2, AlertCircle, ArrowRight, Eye, EyeOff } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 
 function ResetPasswordForm() {
-  const router = useRouter();
-
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -70,23 +68,35 @@ function ResetPasswordForm() {
 
       // The page invites the user to sign in again; do not leave their recovery
       // session active on a shared device after saying the reset is complete.
-      let couldNotSignOut = false;
       try {
-        const { error: signOutError } = await supabase.auth.signOut();
-        couldNotSignOut = Boolean(signOutError);
+        await supabase.auth.signOut();
       } catch {
-        couldNotSignOut = true;
+        // Cookie expiry below still ends this device's recovery session.
       }
-      setSignOutFailed(couldNotSignOut);
+      // A successful browser sign-out can leave a parent-domain SSR cookie.
+      // Only claim this device is signed out after both scopes are expired.
+      const signedOut = await endLocalSessionFallback();
+      setSignOutFailed(!signedOut);
       setSuccess(true);
-      if (!couldNotSignOut) {
-        setTimeout(() => router.push("/login?message=password-updated"), 2500);
+      if (signedOut) {
+        setTimeout(() => window.location.assign("/login?message=password-updated"), 2500);
       }
     } catch (err: any) {
       setError(err.message || "Failed to update password. Please request a fresh reset link.");
     } finally {
       setLoading(false);
     }
+  };
+
+  const retrySignOut = async () => {
+    setLoading(true);
+    setError("");
+    if (await endLocalSessionFallback()) {
+      window.location.assign("/login?message=password-updated");
+      return;
+    }
+    setError("Still unable to sign out. Keep this device with you and retry when your connection returns.");
+    setLoading(false);
   };
 
   if (success) {
@@ -103,13 +113,27 @@ function ResetPasswordForm() {
               : "Your password was updated and this device was signed out. Redirecting you to sign in..."}
           </p>
         </div>
-        <Link
-          href={signOutFailed ? "/profile" : "/login"}
-          className="w-full inline-flex items-center justify-center gap-1.5 min-h-11 px-6 py-2.5 rounded-full bg-sx-green hover:bg-sx-green-hover text-white text-sm font-bold transition-colors"
-        >
-          <span>{signOutFailed ? "Go to Account Settings" : "Sign In Now"}</span>
-          <ArrowRight className="w-4 h-4" />
-        </Link>
+        {error && signOutFailed && (
+          <p role="alert" className="text-xs text-sx-red-text">{error}</p>
+        )}
+        {signOutFailed ? (
+          <>
+            <Button type="button" variant="primary" size="lg" className="w-full font-bold" isLoading={loading} onClick={() => void retrySignOut()}>
+              Retry Sign Out
+            </Button>
+            <Link href="/profile" className="text-xs font-semibold text-sx-muted underline">
+              Go to Account Settings
+            </Link>
+          </>
+        ) : (
+          <a
+            href="/login?message=password-updated"
+            className="w-full inline-flex items-center justify-center gap-1.5 min-h-11 px-6 py-2.5 rounded-full bg-sx-green hover:bg-sx-green-hover text-white text-sm font-bold transition-colors"
+          >
+            <span>Sign In Now</span>
+            <ArrowRight className="w-4 h-4" />
+          </a>
+        )}
       </div>
     );
   }

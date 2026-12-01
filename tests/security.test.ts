@@ -27,7 +27,7 @@ import {
 } from "@/lib/home/homepageInsights";
 import { evaluatePasswordPolicy } from "@/lib/security/passwordPolicy";
 import { getSafeRedirectPath, getPostAuthPath, isCompleteEmailCode, isSessionForEmail } from "@/lib/auth/flow";
-import { getSupabaseSessionCookieNames } from "@/lib/auth/sessionCookies";
+import { getSupabaseSessionCookieNames, hostOnlyExpiredSessionCookie } from "@/lib/auth/sessionCookies";
 import {
   GOOGLE_SIGNUP_CONSENT_MAX_AGE,
   canProvisionGoogleProfile,
@@ -1766,12 +1766,16 @@ test("Page 10: signup protects public usernames, payout contacts and Google cons
     { name: "sb-project-ref-auth-token-code-verifier" },
     { name: "sb-project-ref-auth-token.0" },
     { name: "sb-other-project-auth-token" },
+    { name: "sb-project-ref-auth-token.bad" },
     { name: "efm_google_signup_consent" },
   ]), [
     "sb-project-ref-auth-token.0",
     "sb-project-ref-auth-token.1",
     "sb-project-ref-auth-token-code-verifier",
   ]);
+  assert.equal(hostOnlyExpiredSessionCookie("sb-project-ref-auth-token.0", true),
+    "sb-project-ref-auth-token.0=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/; SameSite=Lax; Secure");
+  assert.throws(() => hostOnlyExpiredSessionCookie("bad; name", true), /Invalid session cookie name/);
 });
 
 test("Page 10: auth, support and policy routes use the guarded flows", () => {
@@ -1799,6 +1803,17 @@ test("Page 10: auth, support and policy routes use the guarded flows", () => {
   assert.ok(callback.includes('signOut({ scope: "local" })'), "Reject only this OAuth session, not every device");
   assert.ok(callback.includes("if (sessionExchanged) await endExchangedSession()"), "Failed post-exchange validation must clear auth cookies");
   assert.ok(callback.includes("if (redirectedMissingGoogleAccount)"), "Rejected Google sessions must clear auth cookies even when sign-out fails");
+  const logoutApi = readRepoFile("src/app/api/auth/end-local-session/route.ts");
+  assert.ok(logoutApi.includes("request.cookies.getAll()"));
+  assert.ok(!logoutApi.includes("auth.signOut("), "Fallback must not wait for an unavailable auth service");
+  assert.ok(logoutApi.includes('response.cookies.set(name, "", {'), "A failed sign-out must still expire session cookies");
+  assert.ok(logoutApi.includes('response.cookies.set(GOOGLE_SIGNUP_CONSENT_COOKIE, "", {'));
+  const authHook = readRepoFile("src/hooks/useAuth.ts");
+  assert.ok(authHook.includes("await createClient().auth.signOut()"), "Header logout should first attempt token revocation");
+  assert.ok(authHook.includes("const ended = await endLocalSessionFallback()"), "Always expire both cookie scopes");
+  assert.ok(authHook.includes("if (signOutPending.current) return;"), "Wait for cookie expiry before hiding the user");
+  assert.ok(authHook.indexOf("if (!ended) {") < authHook.indexOf("setUser(null);"), "Never hide the user before logout succeeds");
+  assert.ok(reset.includes("Retry Sign Out"), "A failed recovery logout needs an actionable retry");
   const trigger = readRepoFile("supabase/migrations/20261201081822_google_oauth_consented_profile_bootstrap.sql");
   assert.match(trigger, /IF NEW\.raw_app_meta_data->>'provider' = 'google'[\s\S]*?RETURN NEW;/);
   assert.ok(trigger.indexOf("RETURN NEW;") < trigger.indexOf("INSERT INTO public.profiles"), "A new Google auth user cannot auto-create an app profile");

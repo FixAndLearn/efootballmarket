@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/Input";
 import { createClient, setRememberDevicePreference } from "@/lib/supabase/client";
 import { getMissingProfileDetails } from "@/lib/profile/completion";
 import { getPostAuthPath, getSafeRedirectPath, isCompleteEmailCode, isSessionForEmail } from "@/lib/auth/flow";
+import { endLocalSessionFallback } from "@/lib/auth/endLocalSession";
 import {
   Lock,
   Mail,
@@ -46,6 +47,8 @@ function LoginForm() {
   const [infoMessage, setInfoMessage] = useState(
     messageParam === "password-updated"
       ? "Password updated successfully. Please sign in with your new password."
+      : messageParam === "signed-out"
+      ? "You have signed out on this device."
       : verifiedParam === "1"
       ? "Email verified! Sign in below to continue to your account."
       : messageParam === "auth-callback-failed"
@@ -117,8 +120,17 @@ function LoginForm() {
       // device's session and return to the form with the explicit consent.
       setRememberDevicePreference(rememberMe);
       const supabase = createClient({ rememberDevice: rememberMe });
-      const { error: signOutError } = await supabase.auth.signOut({ scope: "local" });
-      if (signOutError) throw new Error("Sign out from this account before completing Google registration.");
+      try {
+        await supabase.auth.signOut({ scope: "local" });
+      } catch {
+        // The server can still expire this device's cookies if auth is down.
+      }
+      // Browser and SSR auth cookies may have different domain scopes. Clear
+      // both even when Supabase reports a successful local sign-out.
+      if (!await endLocalSessionFallback()) {
+        throw new Error("Could not end this session. Try again before completing Google registration.");
+      }
+      setRememberDevicePreference(false);
       window.location.assign(`/register?message=google-account-not-found&redirect=${encodeURIComponent(redirect)}`);
       return;
     }

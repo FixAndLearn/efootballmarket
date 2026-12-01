@@ -116,7 +116,7 @@ function CategoryStripFallback({ pathname }: { pathname: string | null }) {
 
 export function Header() {
   const pathname = normalizeAppPathname(usePathname());
-  const { user, profile, signOut } = useAuth();
+  const { user, profile, signOut, signOutError } = useAuth();
   const { count: compareCount } = useCompareSquads();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
@@ -423,6 +423,12 @@ export function Header() {
               </Suspense>
             </nav>
           </div>
+        </div>
+      )}
+
+      {signOutError && (
+        <div role="alert" className="mx-auto max-w-7xl px-4 py-2 text-xs font-semibold text-sx-red-text bg-sx-red-tint border-t border-sx-red-border">
+          {signOutError}
         </div>
       )}
 

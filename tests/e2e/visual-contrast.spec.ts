@@ -457,6 +457,16 @@ test("Interactive upgrades — Page 10 guest auth, validation and recovery failu
   });
   expect(acceptedConsent.status()).toBe(200);
   expect(acceptedConsent.headers()["set-cookie"]).toContain("HttpOnly");
+  const crossSiteLogout = await page.request.post("/api/auth/end-local-session", {
+    headers: { Origin: "https://untrusted.example" },
+  });
+  expect(crossSiteLogout.status()).toBe(403);
+  const fallbackLogout = await page.request.post("/api/auth/end-local-session", {
+    headers: { Origin: new URL(page.url()).origin },
+  });
+  expect(fallbackLogout.status()).toBe(200);
+  expect(fallbackLogout.headers()["cache-control"]).toContain("no-store");
+  expect(fallbackLogout.headers()["set-cookie"]).toContain("efm_google_signup_consent=");
   await page.getByRole("textbox", { name: "Full Name" }).fill("Audit Tester");
   await page.getByRole("textbox", { name: "Username" }).fill("audit-trader");
   await page.getByRole("textbox", { name: "Email Address" }).fill("audit-guest@example.com");

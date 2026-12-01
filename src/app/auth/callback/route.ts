@@ -5,7 +5,7 @@ import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { getSupabaseCookieOptions } from "@/lib/supabase/cookieOptions";
 import { getMissingProfileDetails } from "@/lib/profile/completion";
 import { getSafeRedirectPath, getPostAuthPath } from "@/lib/auth/flow";
-import { getSupabaseSessionCookieNames } from "@/lib/auth/sessionCookies";
+import { getSupabaseSessionCookieNames, hostOnlyExpiredSessionCookie } from "@/lib/auth/sessionCookies";
 import {
   GOOGLE_SIGNUP_CONSENT_COOKIE,
   GOOGLE_SIGNUP_CONSENT_METADATA_KEY,
@@ -58,6 +58,7 @@ export async function GET(request: NextRequest) {
   );
 
   let sessionExchanged = false;
+  const sessionCookieNamesToClear = new Set<string>();
   const endExchangedSession = async () => {
     try {
       const { error } = await supabase.auth.signOut({ scope: "local" });
@@ -73,6 +74,7 @@ export async function GET(request: NextRequest) {
       process.env.NEXT_PUBLIC_SUPABASE_URL!,
       [...cookieStore.getAll(), ...response.cookies.getAll()]
     )) {
+      sessionCookieNamesToClear.add(name);
       response.cookies.set(name, "", {
         ...getSupabaseCookieOptions(requestUrl.hostname),
         secure: requestUrl.protocol === "https:",
@@ -331,6 +333,14 @@ export async function GET(request: NextRequest) {
       path: "/",
       maxAge: 0,
     });
+  }
+  // Expire host-only browser cookies as well as the parent-domain cookies
+  // written by the server. Append after all response.cookies.set calls so
+  // NextResponse does not overwrite the additional Set-Cookie headers.
+  if (getSupabaseCookieOptions(requestUrl.hostname).domain) {
+    for (const name of sessionCookieNamesToClear) {
+      response.headers.append("Set-Cookie", hostOnlyExpiredSessionCookie(name, requestUrl.protocol === "https:"));
+    }
   }
   response.headers.set("Cache-Control", "no-store");
   return response;
