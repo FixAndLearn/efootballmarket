@@ -515,6 +515,13 @@ export default async function OrderDetailPage({ params }: OrderPageProps) {
               <Share2 className="w-3.5 h-3.5 text-sx-green-text" />
               <span>Save Link</span>
             </a>
+            <Link
+              href={`/contact?order=${encodeURIComponent(order.id)}&reference=${encodeURIComponent(order.order_number)}`}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-sx-subtle hover:bg-sx-stone border border-sx-border text-sx-ink font-semibold transition-colors"
+            >
+              <MessageCircle className="w-3.5 h-3.5 text-sx-green-text" />
+              <span>Track a Support Case</span>
+            </Link>
             <a
               href={`https://wa.me/254105472373?text=${encodeURIComponent(
                 `Hello eFootballMarket Escrow Desk, I need help with Order #${order.order_number} (${

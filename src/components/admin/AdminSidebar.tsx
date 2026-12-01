@@ -34,6 +34,7 @@ interface AdminSidebarProps {
 interface SidebarCounts {
   pendingReviews: number;
   openDisputes: number;
+  openSupportCases: number;
   pendingWithdrawals: number;
   pendingPayments: number;
   refundPending: number;
@@ -51,6 +52,7 @@ interface SidebarCounts {
 const DEFAULT_COUNTS: SidebarCounts = {
   pendingReviews: 0,
   openDisputes: 0,
+  openSupportCases: 0,
   pendingWithdrawals: 0,
   pendingPayments: 0,
   refundPending: 0,
@@ -185,6 +187,13 @@ export function AdminSidebar({ userEmail }: AdminSidebarProps) {
           icon: AlertTriangle,
           badge: counts.openDisputes > 0 ? `${counts.openDisputes}` : null,
           badgeTone: "red",
+        },
+        {
+          id: "support",
+          label: "Support Cases",
+          icon: MessageCircle,
+          badge: counts.openSupportCases > 0 ? `${counts.openSupportCases}` : null,
+          badgeTone: "amber",
         },
         {
           id: "recall-claims",

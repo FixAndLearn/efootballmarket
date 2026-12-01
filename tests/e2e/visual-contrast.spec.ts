@@ -515,6 +515,83 @@ test("Interactive upgrades — Page 10 support drafts and policy links", async (
   await expect(page.getByRole("heading", { name: "Terms of Service", level: 1 })).toBeVisible();
 });
 
+test("Interactive upgrades — Page 10 private cases: guest gate and trackable submission UX", async ({ page }) => {
+  test.slow();
+  await applyThemeBeforeLoad(page, "light");
+
+  // Real route checks are read-only; do not create a production case in CI.
+  const guestCases = await page.request.get("/api/support/cases");
+  expect(guestCases.status()).toBe(401);
+  const guestSubmit = await page.request.post("/api/support/cases", {
+    data: { requestId: "11111111-2222-4333-8444-555555555555", topic: "active_order", description: "Test guest request" },
+  });
+  expect(guestSubmit.status()).toBe(401);
+  const staffCases = await page.request.get("/api/admin/support-cases");
+  expect(staffCases.status()).toBe(401);
+  const staffUpdate = await page.request.patch("/api/admin/support-cases", {
+    data: { caseId: "11111111-2222-4333-8444-555555555555", revision: 1, status: "in_progress" },
+  });
+  expect(staffUpdate.status()).toBe(401);
+
+  // Mock only the authenticated case API to exercise the browser UX without
+  // touching a real account or creating real private customer information.
+  const savedCase = {
+    id: "11111111-2222-4333-8444-555555555555",
+    case_number: "EFM-TEST-PRIVATE",
+    order_id: null,
+    topic: "withdrawal",
+    reference: "EFM-1024",
+    description: "Please check my withdrawal request.",
+    status: "in_progress",
+    public_response: "The desk is checking your request.",
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  };
+  let created = false;
+  const submissions: Array<Record<string, unknown>> = [];
+  await page.route(/\/api\/support\/cases(?:\?.*)?$/, async (route) => {
+    if (route.request().method() === "GET") {
+      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ cases: created ? [savedCase] : [], total: created ? 1 : 0 }) });
+    }
+    submissions.push(route.request().postDataJSON());
+    if (submissions.length === 1) {
+      return route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "Temporary desk issue. Keep your draft and retry." }) });
+    }
+    created = true;
+    return route.fulfill({ status: 201, contentType: "application/json", body: JSON.stringify({ success: true, case: savedCase }) });
+  });
+
+  const contactRes = await gotoAuditRoute(page, "/contact");
+  expect(contactRes?.status()).toBeLessThan(400);
+  await page.getByRole("button", { name: "M-Pesa Withdrawal Status" }).click();
+  await page.getByRole("textbox", { name: /Reference/ }).fill("EFM-1024");
+  await page.getByRole("textbox", { name: /Short summary/ }).fill(savedCase.description);
+  await page.getByRole("button", { name: "Submit Private Support Case" }).click();
+  await expect(page.getByRole("alert").getByText(/Temporary desk issue/)).toBeVisible();
+  await expect(page.getByRole("textbox", { name: /Short summary/ })).toHaveValue(savedCase.description);
+  await page.getByRole("button", { name: "Submit Private Support Case" }).click();
+  await expect(page.getByText(/Case EFM-TEST-PRIVATE was saved/)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "EFM-TEST-PRIVATE" })).toBeVisible();
+  await expect(page.getByText("The desk is checking your request.")).toBeVisible();
+  expect(submissions).toHaveLength(2);
+  expect(submissions[0]).toMatchObject({ topic: "withdrawal", reference: "EFM-1024", description: savedCase.description });
+  expect(submissions[0].requestId).toMatch(/^[a-f\d-]{36}$/i);
+  expect(submissions[1].requestId).toBe(submissions[0].requestId);
+
+  const launcher = page.getByRole("button", { name: "Open Services and Help Desk" });
+  await launcher.focus();
+  await page.keyboard.press("Enter");
+  const panel = page.getByRole("dialog", { name: "Services and Support Desk" });
+  await expect(panel).toBeVisible();
+  await expect(panel.getByRole("button", { name: "Close support menu" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.locator("#support-desk-panel a").first()).toBeFocused();
+  await expect(panel.getByRole("link", { name: /Save \/ Track a Support Case/ })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
+  await expect(launcher).toBeFocused();
+});
+
 test("Interactive upgrades — pricing, escrow, legal, footer & safety routes behave accurately", async ({ page }) => {
   if (process.env.PLAYWRIGHT_BASE_URL) {
     test.slow();

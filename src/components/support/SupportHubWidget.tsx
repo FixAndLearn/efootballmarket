@@ -26,6 +26,7 @@ export function SupportHubWidget() {
   const pathname = normalizeAppPathname(usePathname());
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
 
   const setSupportOpen = (nextOpen: boolean) => {
@@ -45,6 +46,14 @@ export function SupportHubWidget() {
 
   useEffect(() => {
     if (!open) return;
+    // The panel precedes the trigger in DOM order: move focus inside on open
+    // so Tab can reach its links, and close when keyboard focus leaves it.
+    panelRef.current?.querySelector<HTMLElement>("a, button")?.focus();
+    const onFocusIn = (e: FocusEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
+        setSupportOpen(false);
+      }
+    };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setSupportOpen(false);
@@ -58,9 +67,11 @@ export function SupportHubWidget() {
     };
     window.addEventListener("keydown", onKeyDown);
     document.addEventListener("mousedown", onMouseDown);
+    document.addEventListener("focusin", onFocusIn);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("mousedown", onMouseDown);
+      document.removeEventListener("focusin", onFocusIn);
     };
   }, [open]);
 
@@ -121,7 +132,9 @@ export function SupportHubWidget() {
       {open && (
         <div
           id="support-desk-panel"
+          ref={panelRef}
           role="dialog"
+          aria-modal="false"
           aria-label="Services and Support Desk"
           className="mb-3 w-[min(340px,calc(100vw-1.5rem))] rounded-2xl bg-sx-canvas border border-sx-border shadow-xl overflow-hidden"
         >
@@ -169,7 +182,7 @@ export function SupportHubWidget() {
             </a>
             <Link
               href="/wanted"
-              onClick={() => setOpen(false)}
+              onClick={() => setSupportOpen(false)}
               className="flex items-center justify-between px-3 py-2.5 rounded-xl hover:bg-sx-stone transition-colors group"
             >
               <span className="flex items-center gap-2.5 text-xs font-semibold text-sx-ink">
@@ -182,8 +195,22 @@ export function SupportHubWidget() {
             </Link>
 
             <Link
+              href="/contact#my-support-cases"
+              onClick={() => setSupportOpen(false)}
+              className="flex items-center justify-between px-3 py-2.5 rounded-xl hover:bg-sx-stone transition-colors group"
+            >
+              <span className="flex items-center gap-2.5 text-xs font-semibold text-sx-ink">
+                <MessageCircle className="w-4 h-4 text-sx-green-text shrink-0" />
+                Save / Track a Support Case
+              </span>
+              <span className="text-[11px] text-sx-muted group-hover:text-sx-ink">
+                Cases &rarr;
+              </span>
+            </Link>
+
+            <Link
               href="/scammer-check"
-              onClick={() => setOpen(false)}
+              onClick={() => setSupportOpen(false)}
               className="flex items-center justify-between px-3 py-2.5 rounded-xl hover:bg-sx-stone transition-colors group"
             >
               <span className="flex items-center gap-2.5 text-xs font-semibold text-sx-ink">
@@ -199,7 +226,7 @@ export function SupportHubWidget() {
               href="/escrow-guarantee"
               target="_blank"
               rel="noopener noreferrer"
-              onClick={() => setOpen(false)}
+              onClick={() => setSupportOpen(false)}
               className="flex items-center justify-between px-3 py-2.5 rounded-xl hover:bg-sx-stone transition-colors group"
             >
               <span className="flex items-center gap-2.5 text-xs font-semibold text-sx-ink">

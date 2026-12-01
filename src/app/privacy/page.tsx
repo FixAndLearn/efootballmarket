@@ -64,6 +64,9 @@ export default function PrivacyPage() {
             <strong>Order Vault Handover Credentials (Contract Performance):</strong> Temporary Konami ID or console logins entered by a seller inside an active Order Room are encrypted at rest using <strong>AES-256-GCM</strong> with per-record initialization vectors, and every reveal timestamp is logged for dispute auditing.
           </li>
           <li>
+            <strong>Private Support Cases (Service Support):</strong> If you sign in and submit a case, we store its topic, summary, any reference you provide, verified linked order ID (if any), case status and desk response. The case is visible to your account and authorized support staff; it is not a public post. Do not include passwords, OTP codes, or M-Pesa PINs.
+          </li>
+          <li>
             <strong>Anti-Fraud &amp; Moderation Logs (Legitimate Interest):</strong> Rate-limiting records, Order Chat phishing filter flags, dispute screen recordings uploaded during claims, and evidence-backed <strong>Scammer Check</strong> records.
           </li>
         </ul>
@@ -131,7 +134,10 @@ export default function PrivacyPage() {
           To deliver reliable marketplace services, strictly scoped data flows over TLS 1.2+/1.3 encrypted channels to our core infrastructure partners: <strong>Supabase</strong> (PostgreSQL database &amp; session auth), <strong>Safaricom M-Pesa / UnifiedPay / Paywave</strong> (KES payment &amp; receipt verification), <strong>Resend</strong> (transactional email alerts), <strong>Vercel</strong> (application hosting), and <strong>Google LLC</strong> (Google account sign-in when you choose it; analytics and ad scripts require optional consent).
         </p>
         <p>
-          <strong>Retention Schedule:</strong> Verified account deletion or anonymization requests are completed within <strong>30 days</strong> provided no open escrow order, unresolved recall claim, or active fraud investigation exists. Statutory M-Pesa escrow receipts, settlement ledgers, and payout records are retained for up to <strong>7 years</strong> to comply with Kenyan accounting, tax, and anti-fraud audit obligations.
+          <strong>Retention Schedule:</strong> Verified account deletion or anonymization requests are completed within <strong>30 days</strong> provided no open escrow order, unresolved recall claim, or active fraud investigation exists. Private support cases are deleted when the login account record is deleted; requests for anonymization are reviewed separately where case and financial records must be retained. Financial order and payment records follow their separate retention rules. Statutory M-Pesa escrow receipts, settlement ledgers, and payout records are retained for up to <strong>7 years</strong> to comply with Kenyan accounting, tax, and anti-fraud audit obligations.
+        </p>
+        <p>
+          WhatsApp and email buttons open drafts outside this site. We do not create a private case from those drafts or know whether you sent them. If you send one, the receiving service may process it under its own terms and privacy policy.
         </p>
       </section>
 

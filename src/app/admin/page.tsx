@@ -17,6 +17,7 @@ import { AdminOrdersTab } from "@/components/admin/AdminOrdersTab";
 import { AdminPaymentsTab } from "@/components/admin/AdminPaymentsTab";
 import { AdminReportsTab } from "@/components/admin/AdminReportsTab";
 import { AdminScammerTab } from "@/components/admin/AdminScammerTab";
+import { AdminSupportCasesTab } from "@/components/admin/AdminSupportCasesTab";
 import { AdminSettingsTab } from "@/components/admin/AdminSettingsTab";
 import { AdminTournamentsTab } from "@/components/admin/AdminTournamentsTab";
 import { AdminUsersTab } from "@/components/admin/AdminUsersTab";
@@ -46,6 +47,7 @@ const VALID_TABS = new Set([
   "withdrawals",
   "payments",
   "disputes",
+  "support",
   "reports",
   "scammers",
   "users",
@@ -64,6 +66,7 @@ type AdminTab =
   | "withdrawals"
   | "payments"
   | "disputes"
+  | "support"
   | "reports"
   | "scammers"
   | "users"
@@ -693,6 +696,8 @@ function AdminControlCenterContent() {
           />
         )
       )}
+
+      {activeTab === "support" && <AdminSupportCasesTab />}
 
       {activeTab === "reports" && <AdminReportsTab onFeedback={setFeedback} />}
 

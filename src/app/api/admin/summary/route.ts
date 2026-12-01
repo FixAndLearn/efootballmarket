@@ -15,7 +15,8 @@ export interface AdminActionItem {
     | "report"
     | "scammer"
     | "verification"
-    | "availability";
+    | "availability"
+    | "support_case";
   title: string;
   subtitle: string;
   severity: "high" | "medium" | "low";
@@ -34,6 +35,7 @@ export async function GET() {
       publishedListingsRes,
       activeListingsRes,
       openDisputesRes,
+      openSupportRes,
       pendingWithdrawalsRes,
       pendingPaymentsRes,
       refundEscrowRes,
@@ -51,6 +53,7 @@ export async function GET() {
       pendingOffersRes,
       pendingReviewRowsRes,
       openDisputeRowsRes,
+      openSupportRowsRes,
       pendingWithdrawalRowsRes,
       pendingPaymentRowsRes,
       openRecallRowsRes,
@@ -77,6 +80,10 @@ export async function GET() {
         .from("disputes")
         .select("id", { count: "exact", head: true })
         .in("status", ["open", "under_review"]),
+      primaryClient
+        .from("support_cases")
+        .select("id", { count: "exact", head: true })
+        .in("status", ["open", "in_progress"]),
       primaryClient
         .from("seller_withdrawals")
         .select("id, amount")
@@ -148,6 +155,12 @@ export async function GET() {
         .order("created_at", { ascending: false })
         .limit(5),
       primaryClient
+        .from("support_cases")
+        .select("id, case_number, topic, status, created_at")
+        .in("status", ["open", "in_progress"])
+        .order("created_at", { ascending: false })
+        .limit(5),
+      primaryClient
         .from("seller_withdrawals")
         .select("id, amount, phone_number, status, created_at, seller:profiles!seller_withdrawals_seller_id_fkey(username)")
         .in("status", ["pending", "processing"])
@@ -190,6 +203,12 @@ export async function GET() {
         .limit(8),
     ]);
 
+    // Never display an empty support queue when the private table is missing
+    // or inaccessible: that would disguise real customer cases as zero work.
+    if (openSupportRes.error || openSupportRowsRes.error) {
+      throw new Error("Private support queue could not be read.");
+    }
+
     const withdrawalRows = pendingWithdrawalsRes.data || [];
     const pendingWithdrawalsSum = withdrawalRows.reduce(
       (sum: number, w: any) => sum + Number(w.amount || 0),
@@ -209,6 +228,18 @@ export async function GET() {
         severity: "high",
         href: "/admin?tab=disputes",
         createdAt: d.created_at,
+      });
+    }
+
+    for (const c of openSupportRowsRes.data || []) {
+      actionItems.push({
+        id: `support-${c.id}`,
+        kind: "support_case",
+        title: `Support Case · ${c.case_number}`,
+        subtitle: `${String(c.topic).replaceAll("_", " ")} · ${c.status}`,
+        severity: c.topic === "active_order" ? "high" : "medium",
+        href: "/admin?tab=support",
+        createdAt: c.created_at,
       });
     }
 
@@ -328,6 +359,7 @@ export async function GET() {
       publishedListings: publishedListingsRes.count || 0,
       activeListings: activeListingsRes.count || 0,
       openDisputes: openDisputesRes.count || 0,
+      openSupportCases: openSupportRes.count || 0,
       pendingWithdrawals: withdrawalRows.length,
       pendingWithdrawalsSum,
       pendingPayments: pendingPaymentsRes.count || 0,
@@ -349,6 +381,7 @@ export async function GET() {
     const totalActionNeeded =
       counts.pendingReviews +
       counts.openDisputes +
+      counts.openSupportCases +
       counts.pendingWithdrawals +
       counts.pendingPayments +
       counts.refundPending +

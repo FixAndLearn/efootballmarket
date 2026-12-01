@@ -74,6 +74,9 @@ import {
   parseCompareIdsParam,
 } from "@/lib/compare/compareUtils";
 import { ListingService } from "@/services/listingService";
+import { getPlatformSettings, invalidatePlatformSettingsCache } from "@/lib/settings/platformSettings";
+import { containsLikelySupportSecret, matchesSupportCaseInput, supportCaseInput, supportCaseUpdate, SUPPORT_TOPICS, SUPPORT_STATUSES } from "@/lib/support/cases";
+import { readBoundedRequestText } from "@/lib/security/boundedRequestBody";
 
 const ROOT = process.cwd();
 
@@ -1882,4 +1885,124 @@ test("Page 10: auth, support and policy routes use the guarded flows", () => {
   assert.equal(feeCalculator.includes("calculate the 5% service fee"), false);
   assert.ok(feeCalculator.includes("getCommissionCap(feePercent)"), "Cap copy must follow the configured rate");
   assert.equal(readRepoFile("src/lib/policies/catalog.ts").includes("5% seller fee"), false);
+});
+
+test("Page 10 follow-up: private support case validation, access boundaries and safe statuses", () => {
+  const requestId = "11111111-2222-4333-8444-555555555555";
+  const caseId = "77777777-2222-4333-8444-555555555555";
+  assert.deepEqual(SUPPORT_TOPICS, ["active_order", "withdrawal", "verification", "scammer_appeal", "custom_squad", "other"]);
+  assert.deepEqual(SUPPORT_STATUSES, ["open", "in_progress", "resolved"]);
+  assert.equal(supportCaseInput.safeParse({ requestId, topic: "active_order", description: "Where is my order?" }).success, true);
+  assert.equal(supportCaseInput.safeParse({ requestId, topic: "active_order", description: "Where is my order?", orderId: caseId }).success, true);
+  for (const invalid of [
+    { requestId: "bad", topic: "active_order", description: "Where is my order?" },
+    { requestId, topic: "bad", description: "Where is my order?" },
+    { requestId, topic: "active_order", description: "short" },
+    { requestId, topic: "active_order", description: "A".repeat(1501) },
+    { requestId, topic: "active_order", description: "Where is my order?", orderId: "bad" },
+    { requestId, topic: "withdrawal", description: "Where is my withdrawal?", orderId: caseId },
+    { requestId, topic: "active_order", description: "My M-Pesa PIN is 1234, please help." },
+    { requestId, topic: "active_order", description: "M-Pesa PIN 1234; please help." },
+    { requestId, topic: "active_order", description: "OTP: 123456 for my account." },
+    { requestId, topic: "active_order", description: "password=supersecret for my account" },
+    { requestId, topic: "active_order", description: "Where is my order?", user_id: caseId },
+  ]) {
+    assert.equal(supportCaseInput.safeParse(invalid).success, false, `Reject malformed/privileged input: ${JSON.stringify(invalid).slice(0, 130)}`);
+  }
+  assert.equal(supportCaseUpdate.safeParse({ caseId, revision: 1, status: "resolved" }).success, false, "Resolution needs a customer-visible response");
+  assert.equal(supportCaseUpdate.safeParse({ caseId, revision: 1, status: "resolved", publicResponse: "We checked your order and will reply." }).success, true);
+  assert.equal(supportCaseUpdate.safeParse({ caseId, revision: 0, status: "open" }).success, false, "Updates require a positive revision");
+  assert.equal(supportCaseUpdate.safeParse({ caseId, status: "open" }).success, false, "Updates require the current revision");
+  assert.equal(supportCaseUpdate.safeParse({ caseId, revision: 1, status: "paid", publicResponse: "No money moved." }).success, false, "Support cases never change payment status");
+  assert.equal(supportCaseUpdate.safeParse({ caseId, revision: 1, status: "in_progress", publicResponse: "Your OTP is 123456." }).success, false);
+  assert.equal(containsLikelySupportSecret("Do not send your PIN to anyone."), false);
+  const input = supportCaseInput.parse({ requestId, topic: "active_order", description: "Where is my order?", reference: "EFM-42", orderId: caseId });
+  const saved = { topic: input.topic, order_id: caseId, reference: "EFM-verified", description: input.description };
+  assert.equal(matchesSupportCaseInput(saved, input), true, "Verified order number replaces the typed reference");
+  assert.equal(matchesSupportCaseInput(saved, { ...input, description: "This is a different draft." }), false);
+  assert.equal(matchesSupportCaseInput({ ...saved, order_id: null }, input), false);
+  assert.equal(matchesSupportCaseInput({ ...saved, order_id: null, reference: "EFM-42" }, { ...input, orderId: undefined }), true);
+
+  const migration = fs.readdirSync(path.join(ROOT, "supabase/migrations"))
+    .find((name) => name.endsWith("_private_support_cases.sql"));
+  assert.ok(migration, "Support case table needs a tracked SQL migration");
+  const sql = readRepoFile(`supabase/migrations/${migration}`);
+  assert.match(sql, /ALTER TABLE public\.support_cases ENABLE ROW LEVEL SECURITY/);
+  assert.match(sql, /REVOKE ALL ON TABLE public\.support_cases FROM PUBLIC, anon, authenticated/);
+  assert.match(sql, /user_id uuid NOT NULL REFERENCES auth\.users \(id\) ON DELETE CASCADE/);
+  assert.match(sql, /order_id uuid REFERENCES public\.orders \(id\) ON DELETE SET NULL/);
+  assert.match(sql, /CONSTRAINT support_cases_user_request_unique UNIQUE \(user_id, request_id\)/);
+  assert.match(sql, /revision integer NOT NULL DEFAULT 1 CHECK \(revision > 0\)/);
+
+  const customerRoute = readRepoFile("src/app/api/support/cases/route.ts");
+  assert.match(customerRoute, /supabase\.auth\.getUser\(\)/);
+  assert.match(customerRoute, /\.eq\("user_id", user\.id\)/);
+  assert.match(customerRoute, /order\.data\.buyer_id !== user\.id && order\.data\.seller_id !== user\.id/);
+  assert.match(customerRoute, /checkRateLimit\(`support:cases:user:\$\{user\.id\}`/);
+  assert.match(customerRoute, /\.range\(page \* pageSize, \(page \+ 1\) \* pageSize - 1\)/);
+  assert.match(customerRoute, /matchesSupportCaseInput\(existing\.data, input\)/);
+  assert.match(customerRoute, /readBoundedRequestText\(req, 12_000\)/, "Customer payloads should have a streaming byte cap");
+  const adminRoute = readRepoFile("src/app/api/admin/support-cases/route.ts");
+  assert.match(adminRoute, /requireAdminContext\(\{ requireServiceRole: true \}\)/);
+  assert.match(adminRoute, /writeAdminAuditLog/);
+  assert.match(adminRoute, /\.eq\("revision", revision\)/);
+  assert.match(adminRoute, /recipient_id: updated\.user_id/);
+  const summaryRoute = readRepoFile("src/app/api/admin/summary/route.ts");
+  assert.match(summaryRoute, /openSupportRes\.error \|\| openSupportRowsRes\.error/);
+  assert.ok(readRepoFile("src/app/privacy/page.tsx").includes("Private Support Cases"));
+});
+
+test("Page 10 follow-up: chunked case payloads stop at the byte cap", async () => {
+  const valid = JSON.stringify({ text: "Safe test case" });
+  const request = new Request("https://example.invalid/case", { method: "POST", body: valid });
+  assert.equal(await readBoundedRequestText(request, Buffer.byteLength(valid)), valid);
+  const oversized = new Request("https://example.invalid/case", { method: "POST", body: valid });
+  assert.equal(await readBoundedRequestText(oversized, Buffer.byteLength(valid) - 1), null);
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode("small piece"));
+      controller.enqueue(new TextEncoder().encode(" followed by too much content"));
+      controller.close();
+    },
+  });
+  assert.equal(await readBoundedRequestText({ body: stream } as Request, 14), null);
+});
+
+test("Page 10 follow-up: live policy values come from the same settings source", async () => {
+  const fakeClient = {
+    from(name: string) {
+      assert.equal(name, "system_settings");
+      return {
+        select(fields: string) {
+          assert.equal(fields, "key, value");
+          return {
+            async in(key: string, names: string[]) {
+              assert.equal(key, "key");
+              assert.deepEqual(names.sort(), ["platform_fee_percent", "escrow_inspection_hours", "min_withdrawal_amount"].sort());
+              return { data: [
+                { key: "platform_fee_percent", value: 8 },
+                { key: "escrow_inspection_hours", value: 48 },
+                { key: "min_withdrawal_amount", value: 400 },
+              ], error: null };
+            },
+          };
+        },
+      };
+    },
+  };
+  invalidatePlatformSettingsCache();
+  try {
+    const settings = await getPlatformSettings(fakeClient as any);
+    assert.equal(settings.source, "database");
+    assert.deepEqual([settings.platformFeePercent, settings.escrowInspectionHours, settings.minWithdrawalAmount], [8, 48, 400]);
+    for (const doc of ["contact", "terms", "pricing", "dispute-policy", "escrow-guarantee", "policies"]) {
+      const source = readRepoFile(`src/app/${doc}/page.tsx`);
+      assert.ok(source.includes("getPlatformSettings"), `${doc} must not publish a hard-coded fee or inspection duration`);
+      assert.doesNotMatch(source, /24[- ]hour (?:inspection|buyer check)/i);
+    }
+  } finally {
+    invalidatePlatformSettingsCache();
+  }
+  const support = readRepoFile("src/components/support/SupportMessageBuilder.tsx");
+  assert.ok(support.includes("getFaqs(inspectionHours)"));
 });

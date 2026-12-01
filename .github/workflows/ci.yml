@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       preview_url:
-        description: "Optional live Vercel Preview URL to test (leave blank for local build)"
+        description: "Optional live site URL to audit (leave blank for local build)"
         required: false
         type: string
 
@@ -21,8 +21,8 @@ jobs:
     name: Tests, Typecheck, Lint & Media Guards
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: "22"
           cache: "npm"
@@ -52,8 +52,8 @@ jobs:
     if: ${{ !inputs.preview_url }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: "22"
           cache: "npm"
@@ -98,8 +98,8 @@ jobs:
             project: mobile-chromium
             grep: '\[dark\]|Interactive upgrades'
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: "22"
           cache: "npm"

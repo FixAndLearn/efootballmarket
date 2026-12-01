@@ -153,7 +153,7 @@ export async function writeAdminAuditLog(
   }
 ): Promise<void> {
   try {
-    await client.from("audit_logs").insert({
+    const { error } = await client.from("audit_logs").insert({
       actor_id: params.actorId,
       admin_id: params.actorId,
       admin_email: params.actorEmail || null,
@@ -166,6 +166,7 @@ export async function writeAdminAuditLog(
         actor_email: params.actorEmail || null,
       },
     });
+    if (error) console.warn("[adminAudit] Audit log insert failed:", error.code);
   } catch (err) {
     console.warn("[adminAudit] Audit log write skipped:", err instanceof Error ? err.message : "error");
   }

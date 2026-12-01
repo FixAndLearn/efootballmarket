@@ -29,6 +29,7 @@ interface SummaryPayload {
     publishedListings: number;
     activeListings: number;
     openDisputes: number;
+    openSupportCases: number;
     pendingWithdrawals: number;
     pendingWithdrawalsSum: number;
     pendingPayments: number;
@@ -97,6 +98,14 @@ export function AdminActionInbox() {
       href: (counts?.openDisputes ?? 0) > 0 ? "/admin?tab=disputes" : "/admin/recall-claims",
       tone: (counts?.openDisputes ?? 0) + (counts?.openRecallClaims ?? 0) > 0 ? "red" : "neutral",
       icon: ShieldAlert,
+    },
+    {
+      label: "Support Cases",
+      value: counts?.openSupportCases ?? 0,
+      sub: "Private customer requests awaiting a desk response",
+      href: "/admin?tab=support",
+      tone: (counts?.openSupportCases ?? 0) > 0 ? "amber" : "neutral",
+      icon: Inbox,
     },
     {
       label: "Payouts & Refunds Due",
