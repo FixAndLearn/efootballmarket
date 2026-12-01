@@ -1636,11 +1636,11 @@ test("Page 8 & Page 9 hardening: buyer recall/rated badges, notifications error/
 
   const notificationsSrc = readRepoFile("src/app/notifications/page.tsx");
   assert.equal(notificationsSrc.includes("actionError"), true);
-  assert.equal(notificationsSrc.includes("previousUnread"), true);
-  assert.equal(notificationsSrc.includes('typeLower.includes("withdrawal")'), true);
-  assert.equal(notificationsSrc.includes('typeLower.includes("delivery")'), true);
+  assert.equal(notificationsSrc.includes("readerError"), true);
+  assert.equal(notificationsSrc.includes("notificationActionPath(reader.action_url)"), true);
   assert.equal(notificationsSrc.includes('aria-labelledby="notification-reader-title"'), true);
-  assert.equal(notificationsSrc.includes('role="button"'), true);
+  assert.equal(notificationsSrc.includes('aria-label="Notification pages"'), true);
+  assert.equal(notificationsSrc.includes('role="button"'), false, "A notification card must not nest buttons inside a button-like parent");
 
   const storefrontSrc = readRepoFile("src/app/(marketplace)/u/[username]/page.tsx");
   assert.equal(storefrontSrc.includes("getPlatformSettings"), true);

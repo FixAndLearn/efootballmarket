@@ -51,10 +51,10 @@ Module._resolveFilename = function (request, parent, isMain, options) {
 `
   );
 
-  const testFile = path.join(outDir, "tests", "security.test.js");
+  const testFiles = ["security.test.js", "notifications.test.js", "notifications-privacy.test.js"].map((name) => path.join(outDir, "tests", name));
   const result = spawnSync(
     process.execPath,
-    ["--require", aliasHookPath, "--test", testFile],
+    ["--require", aliasHookPath, "--test", ...testFiles],
     { stdio: "inherit" }
   );
 

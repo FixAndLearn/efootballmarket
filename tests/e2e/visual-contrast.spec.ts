@@ -592,6 +592,256 @@ test("Interactive upgrades — Page 10 private cases: guest gate and trackable s
   await expect(launcher).toBeFocused();
 });
 
+test("Interactive upgrades — Notifications Center private history, failures, controls and keyboard reader", async ({ page }) => {
+  test.slow();
+  await applyThemeBeforeLoad(page, "light");
+
+  // Safe production checks: no session, account, payment or notification is
+  // created. All authenticated views below are supplied by a browser mock.
+  const guestList = await page.request.get("/api/notifications");
+  expect(guestList.status()).toBe(401);
+  const guestWrite = await page.request.patch("/api/notifications", { data: { markAll: true } });
+  expect(guestWrite.status()).toBe(401);
+  const guestDelete = await page.request.delete("/api/notifications?clearRead=true");
+  expect(guestDelete.status()).toBe(401);
+  const guestPage = await gotoAuditRoute(page, "/notifications");
+  expect(guestPage?.status()).toBeLessThan(400);
+  await expect(page.getByRole("heading", { name: "Sign in to see your private alerts" })).toBeVisible();
+  await expect(page.getByText("No notifications yet")).toHaveCount(0);
+
+  const id = (i: number) => `00000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`;
+  let records = Array.from({ length: 62 }, (_, i) => ({
+    id: id(i), recipient_id: "11111111-2222-4333-8444-555555555555",
+    type: i === 0 ? "support_update" : i % 3 === 0 ? "new_message" : "order_update",
+    title: i === 0 ? "Support reply" : `Order alert ${i}`,
+    message: `Private notice EFM-${i}`,
+    action_url: i === 0 ? "/%2foutside.example" : i === 1 ? "/contact#my-support-cases" : `/orders/${id(i)}`,
+    is_read: i !== 0 && i < 55,
+    created_at: new Date(Date.now() - i * 60_000).toISOString(),
+  }));
+  let failGet = false;
+  let failMark = false;
+  let failDelete = false;
+  await page.route(/\/api\/notifications(?:\?.*)?$/, async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const params = url.searchParams;
+    const method = request.method();
+    const reply = (status: number, body: object) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+    if (method === "GET") {
+      if (failGet) return reply(503, { error: "Notifications are temporarily unavailable. Please retry." });
+      if (params.has("id")) {
+        const item = records.find((n) => n.id === params.get("id"));
+        return item ? reply(200, { notification: item }) : reply(404, { error: "Notification not found." });
+      }
+      let filtered = [...records];
+      const filter = params.get("filter") || "all";
+      if (filter === "unread") filtered = filtered.filter((n) => !n.is_read);
+      if (filter === "messages") filtered = filtered.filter((n) => ["new_message", "support_update"].includes(n.type));
+      if (filter === "orders") filtered = filtered.filter((n) => n.type === "order_update");
+      const q = (params.get("q") || "").toLowerCase();
+      if (q) filtered = filtered.filter((n) => [n.title, n.message, n.type].some((field) => field.toLowerCase().includes(q)));
+      const start = Number(params.get("page") || 0) * 20;
+      return reply(200, {
+        notifications: filtered.slice(start, start + 20),
+        page: Number(params.get("page") || 0), pageSize: 20, total: filtered.length,
+        unreadCount: records.filter((n) => !n.is_read).length, inboxTotal: records.length,
+      });
+    }
+    if (method === "PATCH") {
+      if (failMark) return reply(503, { error: "Could not mark your notifications read. Please retry." });
+      const body = request.postDataJSON();
+      records = records.map((n) => body.markAll || n.id === body.id ? { ...n, is_read: true } : n);
+      return reply(200, { success: true });
+    }
+    if (method === "DELETE") {
+      if (failDelete) return reply(503, { error: "Could not clear alerts. Please retry." });
+      records = records.filter((n) => params.get("clearRead") === "true" ? !n.is_read : n.id !== params.get("id"));
+      return reply(200, { success: true });
+    }
+    return reply(405, { error: "Unsupported method" });
+  });
+
+  await gotoAuditRoute(page, "/notifications");
+  await expect(page.getByText("8 unread alerts", { exact: false })).toBeVisible();
+  await expect(page.getByText(/Showing 1–20 of 62/)).toBeVisible();
+  const readerTrigger = page.getByRole("button", { name: "Read notification: Support reply" });
+  await readerTrigger.focus();
+  await page.keyboard.press("Enter");
+  const reader = page.getByRole("dialog", { name: "Support reply" });
+  await expect(reader).toBeVisible();
+  await expect(reader.getByRole("button", { name: "Close notification" })).toBeFocused();
+  await expect(reader.getByText("Private notice EFM-0")).toBeVisible();
+  await expect(reader.getByRole("button", { name: /Open page/ })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(reader).toHaveCount(0);
+  await expect(readerTrigger).toBeFocused();
+  await expect(page.getByText("7 unread alerts", { exact: false })).toBeVisible();
+
+  await page.getByRole("button", { name: "Next" }).click();
+  await expect(page.getByText(/Showing 21–40 of 62/)).toBeVisible();
+  await page.getByRole("button", { name: "Next" }).click();
+  await page.getByRole("button", { name: "Next" }).click();
+  await expect(page.getByText(/Showing 61–62 of 62/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Read notification: Order alert 61" })).toBeVisible();
+  await page.getByRole("button", { name: /Unread \(7\)/ }).click();
+  await expect(page.getByText(/Showing 1–7 of 7/)).toBeVisible();
+
+  await page.getByRole("button", { name: /All \(62\)/ }).click();
+  await page.getByRole("search", { name: "Search private notifications" }).getByRole("searchbox").fill("EFM-61");
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await expect(page.getByText(/Showing 1–1 of 1 matching/)).toBeVisible();
+  await page.getByRole("button", { name: "Clear search" }).click();
+  await expect(page.getByText(/Showing 1–20 of 62/)).toBeVisible();
+
+  failGet = true;
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(page.getByRole("alert").getByText(/temporarily unavailable/)).toBeVisible();
+  await expect(page.getByText("No notifications yet")).toHaveCount(0);
+  failGet = false;
+  await page.getByRole("button", { name: "Retry" }).click();
+  await expect(page.getByText(/Showing 1–20 of 62/)).toBeVisible();
+
+  failDelete = true;
+  await page.getByRole("button", { name: "Delete notification: Support reply" }).click();
+  await expect(page.getByRole("alert").getByText(/Could not clear alerts/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Read notification: Support reply" })).toBeVisible();
+  failDelete = false;
+
+  failMark = true;
+  await page.getByRole("button", { name: /Mark all read \(7\)/ }).click();
+  await expect(page.getByRole("alert").getByText(/Could not mark your notifications read/)).toBeVisible();
+  await expect(page.getByText("7 unread alerts", { exact: false })).toBeVisible();
+  failMark = false;
+  await page.getByRole("button", { name: /Mark all read \(7\)/ }).click();
+  await expect(page.getByText("No unread alerts", { exact: false })).toBeVisible();
+  await page.getByRole("button", { name: /Clear read \(62\)/ }).click();
+  const confirmation = page.getByRole("region", { name: "Confirm clearing read notifications" });
+  await expect(confirmation.getByText(/permanently removes read alerts from your entire inbox/)).toBeVisible();
+  await expect(confirmation.getByRole("button", { name: "Permanently clear read" })).toBeFocused();
+  await confirmation.getByRole("button", { name: "Cancel" }).click();
+  await expect(confirmation).toHaveCount(0);
+  await page.getByRole("button", { name: /Clear read \(62\)/ }).click();
+  failDelete = true;
+  await confirmation.getByRole("button", { name: "Permanently clear read" }).click();
+  await expect(page.getByRole("alert").getByText(/Could not clear alerts/)).toBeVisible();
+  await expect(confirmation).toBeVisible();
+  failDelete = false;
+  await confirmation.getByRole("button", { name: "Permanently clear read" }).click();
+  await expect(page.getByRole("heading", { name: "No notifications yet" })).toBeVisible();
+  expect(records).toHaveLength(0);
+  for (const theme of ["light", "dark"] as const) {
+    await page.evaluate((mode) => document.documentElement.setAttribute("data-theme", mode), theme);
+    const audit = await auditContrastAndLayout(page);
+    expect(audit.horizontalOverflow, `${theme} inbox overflow`).toBeLessThanOrEqual(2);
+    expect(audit.lowContrastSamples, `${theme} inbox contrast`).toEqual([]);
+  }
+});
+
+test("Interactive upgrades — Notifications Center bell and visible-tab toast stay account-scoped", async ({ page }) => {
+  test.skip(Boolean(process.env.PLAYWRIGHT_BASE_URL), "Synthetic browser auth must only run on the local test build");
+  test.slow();
+  await applyThemeBeforeLoad(page, "light");
+  await gotoAuditRoute(page, "/");
+  const configuredOrigin = await page.evaluate(() =>
+    document.querySelector('link[rel="preconnect"][href*=".supabase.co"]')?.getAttribute("href") || null);
+  const projectRef = configuredOrigin ? new URL(configuredOrigin).hostname.split(".")[0] : "placeholder-project";
+  const accountId = "11111111-2222-4333-8444-555555555555";
+  const now = Math.floor(Date.now() / 1000);
+  const user = {
+    id: accountId, email: "synthetic@example.invalid", aud: "authenticated",
+    app_metadata: { provider: "email", providers: ["email"] }, user_metadata: {},
+    created_at: new Date().toISOString(),
+  };
+  const token = `${Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url")}.${Buffer.from(JSON.stringify({ sub: accountId, aud: "authenticated", role: "authenticated", exp: now + 3600 })).toString("base64url")}.not-a-real-signature`;
+  const cookie = `base64-${Buffer.from(JSON.stringify({
+    access_token: token, token_type: "bearer", expires_at: now + 3600,
+    expires_in: 3600, refresh_token: "synthetic-test-token", user,
+  })).toString("base64url")}`;
+  await page.addInitScript(({ name, value }) => {
+    document.cookie = `${name}=${value}; Path=/; SameSite=Lax`;
+  }, { name: `sb-${projectRef}-auth-token`, value: cookie });
+  await page.route(/\/auth\/v1\/user(?:\?.*)?$/, (route) => route.fulfill({
+    status: 200, contentType: "application/json", body: JSON.stringify(user),
+  }));
+  await page.route(/\/rest\/v1\/rpc\/get_my_profile(?:\?.*)?$/, (route) => route.fulfill({
+    status: 200, contentType: "application/json", body: JSON.stringify([{ id: accountId, role: "buyer", username: "TestInbox" }]),
+  }));
+
+  const id = (i: number) => `00000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`;
+  let records = Array.from({ length: 6 }, (_, i) => ({
+    id: id(i), recipient_id: accountId, type: "new_message",
+    title: `Message ${i}`, message: `Private inbox update ${i}`,
+    action_url: `/notifications?id=${id(i)}`, is_read: false,
+    created_at: new Date(Date.now() - i * 60_000).toISOString(),
+  }));
+  let previewRequests = 0;
+  await page.route(/\/api\/notifications(?:\?.*)?$/, async (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    const reply = (body: object) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+    if (route.request().method() === "PATCH") {
+      const payload = route.request().postDataJSON();
+      records = records.map((row) => payload.markAll || row.id === payload.id ? { ...row, is_read: true } : row);
+      return reply({ success: true });
+    }
+    if (params.has("id")) return reply({ notification: records.find((row) => row.id === params.get("id")) });
+    const isPreview = params.get("view") === "preview";
+    if (isPreview) previewRequests++;
+    const start = Number(params.get("page") || 0) * 20;
+    return reply({
+      notifications: isPreview ? records.slice(0, 5) : records.slice(start, start + 20),
+      total: records.length, inboxTotal: records.length,
+      unreadCount: records.filter((row) => !row.is_read).length,
+    });
+  });
+
+  await gotoAuditRoute(page, "/notifications");
+  const bell = page.getByRole("button", { name: "Open notifications, 6 unread" });
+  await expect(bell).toBeVisible();
+  await expect.poll(() => previewRequests).toBeGreaterThanOrEqual(2); // bell and live-manager baseline
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent("efm:notification-snapshot", {
+    detail: {
+      userId: "22222222-2222-4222-8222-222222222222", unreadCount: 99,
+      notifications: [{
+        id: "00000000-0000-4000-8000-000000000999", title: "Another account's private message",
+        message: "Never show this in the current account", is_read: false, type: "new_message",
+        action_url: "/notifications", created_at: new Date().toISOString(),
+      }],
+    },
+  })));
+  await expect(page.getByRole("button", { name: "Open notifications, 6 unread" })).toBeVisible();
+  await expect(page.getByText("Another account's private message")).toHaveCount(0);
+  if ((page.viewportSize()?.width || 0) >= 640) {
+    await bell.click();
+    const preview = page.getByRole("dialog", { name: "Notifications preview" });
+    await expect(preview).toBeVisible();
+    await expect(preview.getByRole("button", { name: /Message \d/ })).toHaveCount(5);
+    await expect(preview.getByText("6 unread across your inbox")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(preview).toHaveCount(0);
+  }
+
+  // The manager suppresses old alerts on first visit. A newly inserted mock
+  // row is delivered only while this tab is open and its account is active.
+  await page.waitForTimeout(100);
+  records.unshift({
+    id: id(7), recipient_id: accountId, type: "new_message",
+    title: "A newly arrived message", message: "Only visible in the open tab",
+    action_url: `/notifications?id=${id(7)}`, is_read: false,
+    created_at: new Date().toISOString(),
+  });
+  await page.evaluate(() => window.dispatchEvent(new Event("efm:notifications-changed")));
+  await expect(page.getByText("A newly arrived message").first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Open notifications, 7 unread" })).toBeVisible();
+  await page.getByRole("button", { name: "Dismiss notification" }).click();
+  await expect(page.getByText("Only visible in the open tab")).toHaveCount(1); // still in the inbox
+
+  if ((page.viewportSize()?.width || 0) < 640) {
+    await page.getByRole("button", { name: "Open notifications, 7 unread" }).click();
+    await expect(page).toHaveURL(/\/notifications$/);
+  }
+});
+
 test("Interactive upgrades — pricing, escrow, legal, footer & safety routes behave accurately", async ({ page }) => {
   if (process.env.PLAYWRIGHT_BASE_URL) {
     test.slow();

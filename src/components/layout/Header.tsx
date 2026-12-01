@@ -248,7 +248,7 @@ export function Header() {
 
               {user ? (
                 <>
-                  <NotificationBell />
+                  <NotificationBell userId={user.id} />
                   <div className="relative">
                     <button
                       type="button"
@@ -394,7 +394,7 @@ export function Header() {
           {/* Keep the mobile masthead calm: inbox + menu only. Account, theme,
               and sign-in controls are grouped in the drawer below. */}
           <div className="flex items-center gap-2 lg:hidden shrink-0">
-            {user && <NotificationBell />}
+            {user && <NotificationBell userId={user.id} />}
             <button
               ref={mobileMenuToggleRef}
               type="button"

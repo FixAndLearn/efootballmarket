@@ -4,10 +4,8 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { BellRing, CheckCircle2, ChevronRight, X } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
-import { createClient } from "@/lib/supabase/client";
 import {
   BrowserNotifPermission,
-  ensureNotificationServiceWorker,
   getBrowserNotificationPermission,
   getWatchedOffers,
   getWatchedPings,
@@ -18,6 +16,13 @@ import {
   updateWatchedPingStatus,
 } from "@/lib/notifications/browserPush";
 import { normalizeAppPathname } from "@/lib/layout/footerVisibility";
+import {
+  isNotificationId,
+  NOTIFICATION_CHANGED_EVENT,
+  NOTIFICATION_SNAPSHOT_EVENT,
+  notificationActionPath,
+} from "@/lib/notifications/center";
+import type { Notification } from "@/types/database";
 
 interface PopupToastItem {
   id: string;
@@ -26,28 +31,7 @@ interface PopupToastItem {
   actionUrl: string;
 }
 
-const SEEN_IDS_KEY = "efm_seen_notif_ids_v1";
 const PROMPT_SNOOZE_KEY = "efm_notif_prompt_snooze_until";
-
-function loadSeenIds(): Set<string> {
-  if (typeof window === "undefined") return new Set();
-  try {
-    const raw = localStorage.getItem(SEEN_IDS_KEY);
-    return raw ? new Set(JSON.parse(raw)) : new Set();
-  } catch {
-    return new Set();
-  }
-}
-
-function persistSeenIds(set: Set<string>) {
-  if (typeof window === "undefined") return;
-  try {
-    const arr = Array.from(set).slice(-80);
-    localStorage.setItem(SEEN_IDS_KEY, JSON.stringify(arr));
-  } catch {
-    // ignore
-  }
-}
 
 export function LiveNotificationManager() {
   const router = useRouter();
@@ -60,7 +44,21 @@ export function LiveNotificationManager() {
   const [supportOpen, setSupportOpen] = useState(false);
   const [activeToast, setActiveToast] = useState<PopupToastItem | null>(null);
   const initializedBaselineRef = useRef(false);
+  const seenIdsRef = useRef<Set<string>>(new Set());
+  const activeUserIdRef = useRef<string | null>(user?.id ?? null);
+  const inFlightRef = useRef(false);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  activeUserIdRef.current = user?.id ?? null;
+
+  // Seen IDs and any on-screen toast are session-local. IDs from another
+  // account on this device must never suppress or show private alerts.
+  useEffect(() => {
+    seenIdsRef.current.clear();
+    initializedBaselineRef.current = false;
+    inFlightRef.current = false;
+    setActiveToast(null);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+  }, [user?.id]);
 
   useEffect(() => {
     const checkCookie = () => {
@@ -84,32 +82,26 @@ export function LiveNotificationManager() {
   }, []);
 
   const triggerPopup = useCallback((item: PopupToastItem) => {
-    const safeUrl =
-      typeof item.actionUrl === "string" &&
-      item.actionUrl.startsWith("/") &&
-      !item.actionUrl.startsWith("//") &&
-      !item.actionUrl.includes("\\")
-        ? item.actionUrl
-        : "/notifications";
-    const safeItem: PopupToastItem = { ...item, actionUrl: safeUrl };
+    const safeItem: PopupToastItem = {
+      ...item,
+      actionUrl: notificationActionPath(item.actionUrl) || "/notifications",
+    };
     setActiveToast(safeItem);
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => {
-      setActiveToast(null);
-    }, 9000);
+    toastTimerRef.current = setTimeout(() => setActiveToast(null), 9000);
 
-    showNativeBrowserNotification({
-      title: safeItem.title,
-      body: safeItem.message,
-      url: safeItem.actionUrl,
+    // Native OS banners can appear on a lock screen. The native-alert helper
+    // accepts only a URL and tag; private on-page details never reach the OS.
+    void showNativeBrowserNotification({
+      url: isNotificationId(safeItem.id)
+        ? `/notifications?id=${encodeURIComponent(safeItem.id)}`
+        : safeItem.actionUrl,
       tag: `efm-notif-${safeItem.id}`,
     }).catch(() => {});
   }, []);
 
-  // Register browser notification Service Worker
+  // Register the notification worker only after permission is requested.
   useEffect(() => {
-    ensureNotificationServiceWorker().catch(() => {});
-
     if (!isBrowserNotificationSupported()) {
       setPermission("unsupported");
       return;
@@ -160,51 +152,47 @@ export function LiveNotificationManager() {
     }
   }, [pathname, user, permission]);
 
-  // Poll + Realtime listener for authenticated user notifications
+  // The private table is not published to Supabase Realtime. Poll only while
+  // this tab is open and visible; this is NOT background web push delivery.
   const checkNewNotifications = useCallback(async () => {
-    if (!user) return;
+    const userId = user?.id;
+    if (!userId || inFlightRef.current || document.visibilityState !== "visible") return;
+    inFlightRef.current = true;
     try {
-      const res = await fetch("/api/notifications");
-      if (!res.ok) return;
-      const data = await res.json();
-      const items: any[] = data.notifications || [];
-      if (items.length === 0) {
+      const res = await fetch("/api/notifications?view=preview", { cache: "no-store" });
+      const data = await res.json().catch(() => ({}));
+      if (activeUserIdRef.current !== userId) return;
+      if (!res.ok || !Array.isArray(data.notifications) || !Number.isSafeInteger(data.unreadCount)) return;
+      const items = data.notifications as Notification[];
+      window.dispatchEvent(new CustomEvent(NOTIFICATION_SNAPSHOT_EVENT, {
+        detail: { userId, notifications: items, unreadCount: data.unreadCount },
+      }));
+
+      if (!initializedBaselineRef.current) {
+        // First visit: older alerts belong in the inbox, not in a burst of
+        // native/on-page pop-ups. New arrivals after this point get one toast.
+        items.forEach((item) => seenIdsRef.current.add(item.id));
         initializedBaselineRef.current = true;
         return;
       }
-
-      const seen = loadSeenIds();
-
-      // First load in a fresh browser: seed existing IDs so old history doesn't spam pop-ups
-      if (!initializedBaselineRef.current && seen.size === 0) {
-        items.forEach((n) => seen.add(String(n.id)));
-        persistSeenIds(seen);
-        initializedBaselineRef.current = true;
-        return;
-      }
-
-      initializedBaselineRef.current = true;
-
-      const freshUnread = items.filter(
-        (n) => !n.is_read && !seen.has(String(n.id))
-      );
-
+      const freshUnread = items.filter((item) => !item.is_read && !seenIdsRef.current.has(item.id));
+      items.forEach((item) => seenIdsRef.current.add(item.id));
+      if (seenIdsRef.current.size > 80) seenIdsRef.current = new Set(Array.from(seenIdsRef.current).slice(-80));
       if (freshUnread.length > 0) {
-        freshUnread.forEach((n) => seen.add(String(n.id)));
-        persistSeenIds(seen);
-
         const newest = freshUnread[0];
         triggerPopup({
-          id: String(newest.id),
-          title: newest.title || "New eFootballMarket Alert",
-          message: newest.message || "Tap to view your updated order or offer.",
+          id: newest.id,
+          title: newest.title || "New eFootballMarket alert",
+          message: newest.message || "Open the Notifications Center to view your update.",
           actionUrl: newest.action_url || "/notifications",
         });
       }
     } catch {
-      // non-blocking
+      // Non-blocking; the inbox and bell display their own failure states.
+    } finally {
+      inFlightRef.current = false;
     }
-  }, [user, triggerPopup]);
+  }, [user?.id, triggerPopup]);
 
   // Also watch any guest buyer bargain offers stored locally
   const checkWatchedGuestOffers = useCallback(async () => {
@@ -286,48 +274,24 @@ export function LiveNotificationManager() {
   }, [triggerPopup]);
 
   useEffect(() => {
-    checkNewNotifications();
-    checkWatchedGuestOffers();
-    checkWatchedAvailabilityPings();
-
-    let channel: any = null;
-    let supabase: any = null;
-
-    if (user) {
-      try {
-        supabase = createClient();
-        channel = supabase
-          .channel(`live-popup-${user.id.slice(0, 8)}`)
-          .on(
-            "postgres_changes",
-            {
-              event: "INSERT",
-              schema: "public",
-              table: "notifications",
-            },
-            () => {
-              checkNewNotifications();
-            }
-          )
-          .subscribe();
-      } catch {
-        // fallback to interval below
-      }
-    }
-
-    const interval = setInterval(() => {
-      checkNewNotifications();
-      checkWatchedGuestOffers();
-      checkWatchedAvailabilityPings();
-    }, 10000);
-
-    return () => {
-      clearInterval(interval);
-      if (channel && supabase) {
-        supabase.removeChannel(channel).catch(() => {});
-      }
+    const checkWhileVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      void checkNewNotifications();
+      void checkWatchedGuestOffers();
+      void checkWatchedAvailabilityPings();
     };
-  }, [user, checkNewNotifications, checkWatchedGuestOffers, checkWatchedAvailabilityPings]);
+    checkWhileVisible();
+    const interval = window.setInterval(checkWhileVisible, 30000);
+    document.addEventListener("visibilitychange", checkWhileVisible);
+    window.addEventListener("focus", checkWhileVisible);
+    window.addEventListener(NOTIFICATION_CHANGED_EVENT, checkWhileVisible);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", checkWhileVisible);
+      window.removeEventListener("focus", checkWhileVisible);
+      window.removeEventListener(NOTIFICATION_CHANGED_EVENT, checkWhileVisible);
+    };
+  }, [checkNewNotifications, checkWatchedGuestOffers, checkWatchedAvailabilityPings]);
 
   const handleEnableAlerts = async () => {
     const res = await requestBrowserNotificationPermission();
@@ -357,13 +321,14 @@ export function LiveNotificationManager() {
             <BellRing className="w-4 h-4 animate-bounce" />
           </div>
 
-          <div
+          <button
+            type="button"
             onClick={() => {
               const url = activeToast.actionUrl;
               setActiveToast(null);
               router.push(url);
             }}
-            className="flex-1 min-w-0 cursor-pointer space-y-1"
+            className="flex-1 min-w-0 cursor-pointer space-y-1 text-left rounded-lg focus:outline-none focus:ring-2 focus:ring-sx-green"
           >
             <p className="text-xs font-extrabold text-sx-ink leading-snug">
               {activeToast.title}
@@ -375,7 +340,7 @@ export function LiveNotificationManager() {
               <span>Open now</span>
               <ChevronRight className="w-3.5 h-3.5" />
             </span>
-          </div>
+          </button>
 
           <button
             type="button"
@@ -398,10 +363,10 @@ export function LiveNotificationManager() {
               </div>
               <div className="space-y-0.5">
                 <p className="text-xs font-bold text-sx-ink">
-                  Allow Important Marketplace Alerts?
+                  Allow Browser Alerts While Here?
                 </p>
                 <p className="text-[11px] text-sx-muted leading-relaxed">
-                  Get browser alerts for listing review decisions, payment updates, offers, and order delivery.
+                  Show private browser alerts while this site is open. This is not background phone push; your lock screen shows only a generic update notice.
                 </p>
               </div>
             </div>

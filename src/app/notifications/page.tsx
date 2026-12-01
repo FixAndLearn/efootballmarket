@@ -2,771 +2,496 @@
 
 import { Button } from "@/components/ui/Button";
 import { useAuth } from "@/hooks/useAuth";
-import { Notification } from "@/types/database";
 import {
-  Bell,
-  Check,
-  CheckCheck,
-  Clock,
-  Coins,
-  ExternalLink,
-  Filter,
-  Loader2,
-  RefreshCw,
-  Search,
-  ShieldCheck,
-  ShoppingCart,
-  Sparkles,
-  Trash2,
-  Trophy,
-  AlertCircle,
-  Inbox,
-  ArrowRight,
-  Shield,
-  MessageSquare,
-  AlertTriangle,
-  Newspaper,
-  X,
-  ChevronRight,
+  isNotificationId,
+  NOTIFICATION_CHANGED_EVENT,
+  NOTIFICATION_SNAPSHOT_EVENT,
+  NOTIFICATION_FILTERS,
+  NOTIFICATION_PAGE_SIZE,
+  notificationActionLabel,
+  notificationActionPath,
+  notificationCategory,
+  notificationCategoryLabel,
+  parseNotificationListQuery,
+  type NotificationFilter,
+} from "@/lib/notifications/center";
+import type { Notification } from "@/types/database";
+import {
+  AlertCircle, AlertTriangle, ArrowRight, Bell, CheckCheck, ChevronLeft,
+  ChevronRight, Clock, Coins, Handshake, Inbox, Loader2, MessageSquare,
+  Newspaper, RefreshCw, Search, ShieldCheck, ShoppingCart, Trash2, X,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useState, useCallback, Suspense } from "react";
+import { useCallback, useEffect, useRef, useState, Suspense, type FormEvent } from "react";
 
-function formatRelativeTime(dateString: string): string {
-  try {
-    const date = new Date(dateString);
-    const now = new Date();
-    const diffSeconds = Math.floor((now.getTime() - date.getTime()) / 1000);
+const FILTER_LABELS: Record<NotificationFilter, string> = {
+  all: "All",
+  unread: "Unread",
+  messages: "Messages & support",
+  orders: "Orders & payouts",
+  marketplace: "Listings & offers",
+  updates: "News & safety",
+};
 
-    if (diffSeconds < 60) return "Just now";
-    if (diffSeconds < 3600) return `${Math.floor(diffSeconds / 60)} minutes ago`;
-    if (diffSeconds < 86400) return `${Math.floor(diffSeconds / 3600)} hours ago`;
-    if (diffSeconds < 604800) return `${Math.floor(diffSeconds / 86400)} days ago`;
-    return date.toLocaleDateString("en-KE", {
-      year: "numeric",
-      month: "short",
-      day: "numeric",
-    });
-  } catch {
-    return "Recently";
-  }
+type InboxStatus = "loading" | "ready" | "guest" | "error";
+
+function timeLabel(dateString: string) {
+  const date = new Date(dateString);
+  if (!Number.isFinite(date.getTime())) return "Recently";
+  return date.toLocaleString("en-KE", { dateStyle: "medium", timeStyle: "short" });
 }
 
-function getNotificationBadge(type: string) {
-  switch (type) {
-    case "scammer_alert":
-      return {
-        icon: <AlertTriangle className="w-5 h-5 text-sx-red-text" />,
-        color: "bg-sx-red-tint border-sx-red-border text-sx-red-text",
-        label: "Security Alert",
-      };
-    case "news_broadcast":
-    case "news_alert":
-      return {
-        icon: <Newspaper className="w-5 h-5 text-sx-amber-text" />,
-        color: "bg-sx-amber-tint border-sx-amber-border text-sx-amber-text",
-        label: "Official Bulletin",
-      };
-    case "funds_released":
-    case "escrow_welcome":
-    case "escrow":
-      return {
-        icon: <ShieldCheck className="w-5 h-5 text-sx-green-text" />,
-        color: "bg-sx-green-tint border-sx-green-border text-sx-green-text",
-        label: "Escrow & Payout",
-      };
-    case "order":
-    case "order_status":
-      return {
-        icon: <ShoppingCart className="w-5 h-5 text-sx-info-text" />,
-        color: "bg-sx-info-tint border-sx-info-border text-sx-info-text",
-        label: "Order Status",
-      };
-    case "seller_verification":
-      return {
-        icon: <Trophy className="w-5 h-5 text-sx-amber-text" />,
-        color: "bg-sx-amber-tint border-sx-amber-border text-sx-amber-text",
-        label: "Merchant Badge",
-      };
-    case "mpesa_payment":
-      return {
-        icon: <Coins className="w-5 h-5 text-sx-green-text" />,
-        color: "bg-sx-green-tint border-sx-green-border text-sx-green-text",
-        label: "M-Pesa Deposit",
-      };
-    case "new_message":
-    case "message":
-      return {
-        icon: <MessageSquare className="w-5 h-5 text-sx-info-text" />,
-        color: "bg-sx-info-tint border-sx-info-border text-sx-info-text",
-        label: "Direct Chat",
-      };
-    default:
-      return {
-        icon: <Sparkles className="w-5 h-5 text-sx-green-text" />,
-        color: "bg-sx-green-tint border-sx-green-border text-sx-green-text",
-        label: "System Alert",
-      };
-  }
-}
-
-function getActionLabel(item: Notification) {
-  if (item.type.includes("message")) {
-    return "Open Chat";
-  }
-  if (item.type === "scammer_alert" || item.type.includes("news")) {
-    return "Read Alert";
-  }
-  if (item.type.includes("order") || item.type.includes("escrow") || item.type.includes("funds") || item.type === "payment_received") {
-    return "Go to Escrow";
-  }
-  if (item.action_url?.includes("/browse")) {
-    return "Browse Accounts";
-  }
-  if (item.action_url?.includes("/dashboard")) {
-    return "Dashboard";
-  }
-  if (item.action_url?.includes("/earnings")) {
-    return "Earnings";
-  }
-  return item.action_url ? "View Page" : "Read";
+function CategoryIcon({ type }: { type: string }) {
+  if (type === "scammer_alert") return <AlertTriangle className="h-5 w-5" />;
+  if (type.includes("news")) return <Newspaper className="h-5 w-5" />;
+  if (type.includes("offer") || type.includes("price_drop")) return <Handshake className="h-5 w-5" />;
+  if (type.includes("payment") || type.includes("funds") || type.includes("payout")) return <Coins className="h-5 w-5" />;
+  if (notificationCategory(type) === "messages") return <MessageSquare className="h-5 w-5" />;
+  if (notificationCategory(type) === "orders") return <ShieldCheck className="h-5 w-5" />;
+  return <ShoppingCart className="h-5 w-5" />;
 }
 
 function NotificationsContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const targetId = searchParams.get("id");
-  const { isAuthenticated, loading: authLoading } = useAuth();
-
-  const [notifications, setNotifications] = useState<Notification[]>([]);
-  const [unreadCount, setUnreadCount] = useState(0);
-  const [loading, setLoading] = useState(true);
+  const { user: authUser, loading: authLoading } = useAuth();
+  const [status, setStatus] = useState<InboxStatus>("loading");
   const [loadError, setLoadError] = useState("");
   const [actionError, setActionError] = useState("");
-  const [activeTab, setActiveTab] = useState<"all" | "unread" | "messages" | "escrow" | "orders">("all");
-  const [notificationSearch, setNotificationSearch] = useState("");
+  const [readerError, setReaderError] = useState("");
+  const [items, setItems] = useState<Notification[]>([]);
+  const [inboxTotal, setInboxTotal] = useState<number | null>(null);
+  const [unreadCount, setUnreadCount] = useState<number | null>(null);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(0);
+  const [filter, setFilter] = useState<NotificationFilter>("all");
+  const [searchInput, setSearchInput] = useState("");
+  const [search, setSearch] = useState("");
+  const [searchError, setSearchError] = useState("");
   const [actionLoading, setActionLoading] = useState(false);
-  const [readingNotification, setReadingNotification] = useState<Notification | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [reader, setReader] = useState<Notification | null>(null);
+  const sequenceRef = useRef(0);
+  const accountEpochRef = useRef(0);
+  const previousAuthIdRef = useRef<string | null | undefined>(undefined);
+  const deepLinkRef = useRef<string | null>(null);
+  const returnFocusRef = useRef<HTMLElement | null>(null);
+  const closeReaderRef = useRef<HTMLButtonElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const clearTriggerRef = useRef<HTMLButtonElement>(null);
+  const confirmClearRef = useRef<HTMLButtonElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    if (!readingNotification) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setReadingNotification(null);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [readingNotification]);
-
-  const markNotificationRead = useCallback((id: string) => {
-    setNotifications((prev) =>
-      prev.map((n) => (n.id === id ? { ...n, is_read: true } : n))
-    );
-    setUnreadCount((prev) => Math.max(0, prev - 1));
-
-    fetch("/api/notifications", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id }),
-    }).catch(console.warn);
-  }, []);
-
-  const handleOpenNotification = useCallback((item: Notification) => {
-    if (!item.is_read) {
-      markNotificationRead(item.id);
-    }
-
-    if (item.action_url) {
-      let dest = item.action_url.trim();
-      if (dest.startsWith("/seller/orders/")) {
-        dest = dest.replace("/seller/orders/", "/orders/");
-      } else if (dest === "/seller/orders" || dest === "/seller") {
-        dest = "/dashboard/seller";
-      }
-      if (dest.startsWith("/") && !dest.startsWith("//")) {
-        router.push(dest);
-        return;
-      }
-    }
-    setReadingNotification(item);
-  }, [markNotificationRead, router]);
-
-  const fetchNotifications = useCallback(async () => {
-    if (authLoading) return;
-    if (!isAuthenticated) {
-      setNotifications([]);
-      setUnreadCount(0);
-      setLoadError("");
-      setLoading(false);
-      return;
-    }
-
-    setLoading(true);
+  const load = useCallback(async (background = false) => {
+    const sequence = ++sequenceRef.current;
+    if (!background) setStatus("loading");
     setLoadError("");
     try {
-      const res = await fetch("/api/notifications");
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data.error || "Could not load notifications.");
+      const params = new URLSearchParams({ page: String(page), filter });
+      if (search) params.set("q", search);
+      const response = await fetch(`/api/notifications?${params}`, { cache: "no-store" });
+      const body = await response.json().catch(() => ({}));
+      if (sequence !== sequenceRef.current) return;
+      if (response.status === 401) {
+        setItems([]);
+        setUnreadCount(null);
+        setInboxTotal(null);
+        setReader(null);
+        setStatus("guest");
+        return;
       }
-      if (data.notifications) {
-        setNotifications(data.notifications);
-        setUnreadCount(data.unreadCount || 0);
-
-        // Auto-open requested notification from URL query
-        if (targetId) {
-          const match = data.notifications.find((n: Notification) => n.id === targetId);
-          if (match) {
-            handleOpenNotification(match);
-          }
-        }
+      if (!response.ok) throw new Error(body.error || "Could not load notifications.");
+      if (!Array.isArray(body.notifications) || !Number.isSafeInteger(body.unreadCount) ||
+          !Number.isSafeInteger(body.inboxTotal) || !Number.isSafeInteger(body.total)) {
+        throw new Error("Could not verify your notification history. Please retry.");
       }
-    } catch (err: any) {
-      setLoadError(err?.message || "Failed to load notifications.");
-    } finally {
-      setLoading(false);
+      setItems(body.notifications);
+      setUnreadCount(body.unreadCount);
+      setInboxTotal(body.inboxTotal);
+      setTotal(body.total);
+      if (page > 0 && page * NOTIFICATION_PAGE_SIZE >= body.total) {
+        setPage(Math.max(0, Math.ceil(body.total / NOTIFICATION_PAGE_SIZE) - 1));
+      } else {
+        setStatus("ready");
+      }
+    } catch (error) {
+      if (sequence !== sequenceRef.current) return;
+      setItems([]);
+      setUnreadCount(null);
+      setInboxTotal(null);
+      setLoadError(error instanceof Error ? error.message : "Could not load notifications. Please retry.");
+      setStatus("error");
     }
-  }, [authLoading, isAuthenticated, targetId, handleOpenNotification]);
+  }, [page, filter, search]);
 
   useEffect(() => {
-    fetchNotifications();
-  }, [fetchNotifications]);
+    void load();
+    return () => { sequenceRef.current += 1; };
+  }, [load]);
 
-  const handleMarkAllRead = async () => {
-    setActionLoading(true);
-    setActionError("");
-    const previousNotifications = notifications;
-    const previousUnread = unreadCount;
+  // The API authorizes every response. Still clear the old account's rendered
+  // alerts immediately when the browser reports a sign-out or account switch
+  // (including a sign-out in another tab), before another fetch completes.
+  useEffect(() => {
+    if (authLoading) return;
+    const currentId = authUser?.id ?? null;
+    const previousId = previousAuthIdRef.current;
+    previousAuthIdRef.current = currentId;
+    if (previousId === undefined || previousId === currentId) return;
+    accountEpochRef.current += 1;
+    sequenceRef.current += 1;
+    deepLinkRef.current = null;
+    setItems([]);
+    setReader(null);
+    setConfirmClear(false);
+    setUnreadCount(null);
+    setInboxTotal(null);
+    setStatus(currentId ? "loading" : "guest");
+    if (currentId) void load();
+  }, [authUser?.id, authLoading, load]);
+
+  // This page uses the private API as its source of truth, not a potentially
+  // stale client-side session. Refetch when a tab becomes visible again.
+  useEffect(() => {
+    const onFocus = () => { if (document.visibilityState === "visible" && !actionLoading) void load(true); };
+    window.addEventListener("focus", onFocus);
+    const timer = window.setInterval(onFocus, 45000);
+    return () => { window.removeEventListener("focus", onFocus); window.clearInterval(timer); };
+  }, [load, actionLoading]);
+
+  // When the visible-tab manager finds a new preview, update history too.
+  // Check the account ID so a late snapshot from a previous session cannot
+  // rehydrate the old user's private list after switching accounts.
+  useEffect(() => {
+    if (!authUser?.id) return;
+    const onSnapshot = (event: Event) => {
+      const detail = (event as CustomEvent<{ userId: string }>).detail;
+      if (detail?.userId === authUser.id && !actionLoading) void load(true);
+    };
+    window.addEventListener(NOTIFICATION_SNAPSHOT_EVENT, onSnapshot);
+    return () => window.removeEventListener(NOTIFICATION_SNAPSHOT_EVENT, onSnapshot);
+  }, [authUser?.id, load, actionLoading]);
+
+  useEffect(() => {
+    if (!targetId) { deepLinkRef.current = null; return; }
+    if (deepLinkRef.current === targetId) return;
+    deepLinkRef.current = targetId;
+    returnFocusRef.current = null;
+    const epoch = accountEpochRef.current;
+    if (!isNotificationId(targetId)) {
+      setActionError("That notification link is invalid. Open the inbox to find your alert.");
+      return;
+    }
+    let active = true;
+    void (async () => {
+      try {
+        const response = await fetch(`/api/notifications?id=${encodeURIComponent(targetId)}`, { cache: "no-store" });
+        const body = await response.json().catch(() => ({}));
+        if (!active || epoch !== accountEpochRef.current) return;
+        if (response.status === 401) return;
+        if (response.status === 404) throw new Error("That notification is no longer available in your account.");
+        if (!response.ok || !body.notification) throw new Error("Could not open this notification. Please retry.");
+        setReader(body.notification);
+        setReaderError("");
+        if (!body.notification.is_read) void markOneRead(body.notification.id, true);
+      } catch (error) {
+        if (active && epoch === accountEpochRef.current) setActionError(error instanceof Error ? error.message : "Could not open this notification.");
+      }
+    })();
+    return () => { active = false; };
+    // markOneRead is deliberately not a dependency: a deep link opens once
+    // per account/link, not whenever an inbox page or filter changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [targetId, authUser?.id]);
+
+  const openReaderId = reader?.id;
+  useEffect(() => {
+    if (!openReaderId) return;
+    const previousOverflow = document.body.style.overflow;
+    const searchInputNode = searchRef.current;
+    document.body.style.overflow = "hidden";
+    closeReaderRef.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setReader(null);
+        if (targetId) router.replace("/notifications", { scroll: false });
+      }
+      if (event.key !== "Tab") return;
+      const focusable = Array.from(dialogRef.current?.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
+      ) || []);
+      if (!focusable.length) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+      if (returnFocusRef.current?.isConnected) returnFocusRef.current.focus();
+      else searchInputNode?.focus();
+    };
+  }, [openReaderId, targetId, router]);
+
+  useEffect(() => {
+    if (confirmClear) confirmClearRef.current?.focus();
+  }, [confirmClear]);
+
+  const closeReader = () => {
+    setReader(null);
+    if (targetId) router.replace("/notifications", { scroll: false });
+  };
+
+  const notifyChanged = () => window.dispatchEvent(new Event(NOTIFICATION_CHANGED_EVENT));
+
+  const markOneRead = async (id: string, inReader = false) => {
+    const epoch = accountEpochRef.current;
     try {
-      setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
-      setUnreadCount(0);
-
-      const res = await fetch("/api/notifications", {
+      const response = await fetch("/api/notifications", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ markAll: true }),
+        body: JSON.stringify({ id }),
       });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        throw new Error(data.error || "Could not mark notifications as read.");
-      }
-    } catch (err: any) {
-      setNotifications(previousNotifications);
-      setUnreadCount(previousUnread);
-      setActionError(err?.message || "Could not mark notifications as read.");
-    } finally {
-      setActionLoading(false);
+      const body = await response.json().catch(() => ({}));
+      if (epoch !== accountEpochRef.current) return;
+      if (!response.ok) throw new Error(body.error || "Could not mark notification read.");
+      setItems((previous) => previous.map((item) => item.id === id ? { ...item, is_read: true } : item));
+      setReader((previous) => previous?.id === id ? { ...previous, is_read: true } : previous);
+      // Even if another tab already marked this ID read, the server's exact
+      // account-wide count remains the source of truth for this page/badge.
+      if (body.changed === true) setUnreadCount((previous) => previous === null ? null : Math.max(0, previous - 1));
+      notifyChanged();
+      void load(true);
+    } catch (error) {
+      if (epoch !== accountEpochRef.current) return;
+      const message = error instanceof Error ? error.message : "Could not mark notification read.";
+      if (inReader) setReaderError(message);
+      else setActionError(message);
     }
   };
 
-  const handleClearRead = async () => {
+  const openReader = (item: Notification, origin?: HTMLElement) => {
+    returnFocusRef.current = origin || (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    setReader(item);
+    setReaderError("");
+    if (!item.is_read) void markOneRead(item.id, true);
+  };
+
+  const runAction = async (url: string, method: "PATCH" | "DELETE", payload?: object) => {
     setActionLoading(true);
     setActionError("");
-    const previousNotifications = notifications;
     try {
-      setNotifications((prev) => prev.filter((n) => !n.is_read));
-
-      const res = await fetch("/api/notifications?clearRead=true", {
-        method: "DELETE",
+      const response = await fetch(url, {
+        method,
+        ...(payload ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) } : {}),
       });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        throw new Error(data.error || "Could not clear read notifications.");
-      }
-    } catch (err: any) {
-      setNotifications(previousNotifications);
-      setActionError(err?.message || "Could not clear read notifications.");
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.error || "Could not update notifications. Please retry.");
+      notifyChanged();
+      await load();
+      return true;
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : "Could not update notifications. Please retry.");
+      return false;
     } finally {
       setActionLoading(false);
     }
   };
 
-  const handleDeleteOne = async (id: string, e: React.MouseEvent) => {
-    e.stopPropagation();
+  const deleteOne = async (item: Notification) => {
+    setBusyId(item.id);
     setActionError("");
-    const target = notifications.find((n) => n.id === id);
-    const previousNotifications = notifications;
-    const previousUnread = unreadCount;
     try {
-      setNotifications((prev) => prev.filter((n) => n.id !== id));
-      if (target && !target.is_read) {
-        setUnreadCount((prev) => Math.max(0, prev - 1));
-      }
-      if (readingNotification?.id === id) {
-        setReadingNotification(null);
-      }
-      const res = await fetch(`/api/notifications?id=${encodeURIComponent(id)}`, {
-        method: "DELETE",
-      });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        throw new Error(data.error || "Could not delete notification.");
-      }
-    } catch (err: any) {
-      setNotifications(previousNotifications);
-      setUnreadCount(previousUnread);
-      setActionError(err?.message || "Could not delete notification.");
+      const response = await fetch(`/api/notifications?id=${encodeURIComponent(item.id)}`, { method: "DELETE" });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.error || "Could not delete notification.");
+      if (reader?.id === item.id) closeReader();
+      notifyChanged();
+      await load();
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : "Could not delete notification.");
+    } finally {
+      setBusyId(null);
     }
   };
 
-  // Filter list by selected tab
-  const filteredNotifications = notifications.filter((item) => {
-    const query = notificationSearch.trim().toLowerCase();
-    const matchesSearch = !query || [item.title, item.message, item.type]
-      .some((value) => value?.toLowerCase().includes(query));
-    if (!matchesSearch) return false;
-    const typeLower = (item.type || "").toLowerCase();
-    if (activeTab === "unread") return !item.is_read;
-    if (activeTab === "messages") return typeLower.includes("message");
-    if (activeTab === "escrow") {
-      return (
-        typeLower.includes("escrow") ||
-        typeLower.includes("funds") ||
-        typeLower.includes("withdrawal") ||
-        typeLower.includes("payout") ||
-        typeLower.includes("recall")
-      );
+  const applyFilter = (next: NotificationFilter) => { setFilter(next); setPage(0); setActionError(""); };
+  const submitSearch = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const parsed = parseNotificationListQuery(new URLSearchParams({ q: searchInput }));
+    if (!parsed || parsed.kind !== "list") {
+      setSearchError("Search using words, numbers, spaces or an order/case reference. Maximum 80 characters.");
+      return;
     }
-    if (activeTab === "orders") {
-      return (
-        typeLower.includes("order") ||
-        typeLower.includes("payment") ||
-        typeLower.includes("delivery")
-      );
-    }
-    return true;
-  });
+    setSearchError("");
+    setSearch(parsed.search);
+    setPage(0);
+  };
+  const clearSearch = () => { setSearchInput(""); setSearch(""); setSearchError(""); setPage(0); };
+  const readCount = inboxTotal !== null && unreadCount !== null ? Math.max(0, inboxTotal - unreadCount) : 0;
 
   return (
-    <div className="max-w-4xl mx-auto w-full px-4 py-6 pb-28 sm:px-6 sm:py-10 sm:pb-10 lg:px-8 space-y-5 sm:space-y-8">
-      {/* Header Banner */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-pitch-border/60 pb-6">
+    <div className="mx-auto w-full max-w-5xl space-y-6 px-4 py-7 pb-28 sm:px-6 sm:py-10 sm:pb-10 lg:px-8">
+      <header className="flex flex-col justify-between gap-4 border-b border-sx-border pb-6 sm:flex-row sm:items-end">
         <div>
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-sx-green-tint border border-sx-green-border text-sx-green-text text-xs font-semibold mb-2">
-            <Bell className="w-3.5 h-3.5" />
-            <span>Activity &amp; Escrow Alerts</span>
-          </div>
-          <h1 className="text-2xl sm:text-3xl font-bold text-sx-ink font-display">Notifications Center</h1>
-          <p className="text-xs sm:text-sm text-sx-muted mt-1">
-            Real-time alerts for M-Pesa escrow transfers, buyer/seller messages, and security bulletins.
-          </p>
-        </div>
-
-        {/* Global Actions */}
-        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:flex-nowrap">
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={fetchNotifications}
-            disabled={loading}
-            className="flex-1 text-xs sm:flex-none"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${loading ? "animate-spin" : ""}`} />
-            Refresh
-          </Button>
-
-          {unreadCount > 0 && (
-            <Button
-              variant="gold"
-              size="sm"
-              onClick={handleMarkAllRead}
-              disabled={actionLoading}
-              className="flex-1 text-xs font-semibold shadow-md sm:flex-none"
-            >
-              <CheckCheck className="w-3.5 h-3.5 mr-1.5" />
-              Mark all read ({unreadCount})
-            </Button>
-          )}
-
-          {notifications.some((n) => n.is_read) && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={handleClearRead}
-              disabled={actionLoading}
-              className="flex-1 text-xs text-sx-muted hover:text-sx-ink sm:flex-none"
-            >
-              <Trash2 className="w-3.5 h-3.5 mr-1.5" />
-              Clear read
-            </Button>
-          )}
-        </div>
-      </div>
-
-      {/* Guest Guidance Banner if unauthenticated */}
-      {!isAuthenticated && !authLoading && (
-        <div className="p-5 rounded-2xl bg-sx-amber-tint border border-sx-amber-border flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xl">
-          <div className="flex items-start gap-3">
-            <div className="w-10 h-10 rounded-xl bg-sx-amber-tint border border-sx-amber-border flex items-center justify-center text-sx-amber-text shrink-0 mt-0.5">
-              <ShieldCheck className="w-5 h-5" />
-            </div>
-            <div>
-              <h3 className="text-sm font-bold text-sx-amber-text">
-                Log in to View Your Personalized Account Notifications
-              </h3>
-              <p className="text-xs text-sx-ink-soft mt-0.5">
-                Sign in to track real-time M-Pesa escrow confirmations, buyer messages, and order deliveries.
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <Link
-              href="/login?redirect=/notifications"
-              className="inline-flex items-center justify-center min-h-9 px-4 rounded-full bg-sx-contrast text-sx-contrast-fg text-xs font-semibold"
-            >
-              Log In
-            </Link>
-            <Link
-              href="/register?redirect=/notifications"
-              className="inline-flex items-center justify-center min-h-9 px-4 rounded-full bg-sx-green text-white text-xs font-semibold shadow-sm"
-            >
-              Create Account
-            </Link>
-          </div>
-        </div>
-      )}
-
-      {/* Search and quick filters */}
-      <label className="relative block">
-        <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-sx-muted" />
-        <input
-          type="search"
-          value={notificationSearch}
-          onChange={(event) => setNotificationSearch(event.target.value)}
-          placeholder="Search notifications, order IDs, or details..."
-          aria-label="Search notifications"
-          className="min-h-11 w-full rounded-xl border border-pitch-border bg-pitch-surface pl-10 pr-4 text-sm text-sx-ink placeholder:text-sx-muted outline-none transition focus:border-sx-green-border focus:ring-2 focus:ring-sx-green/20"
-        />
-      </label>
-
-      <div className="flex items-center justify-between border-b border-pitch-border/80 pb-3 gap-2 overflow-x-auto">
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setActiveTab("all")}
-            className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition ${
-              activeTab === "all"
-                ? "bg-sx-green text-white shadow-sm"
-                : "bg-pitch-surface text-sx-muted hover:text-sx-ink hover:bg-pitch-card"
-            }`}
-          >
-            All ({notifications.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab("unread")}
-            className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 ${
-              activeTab === "unread"
-                ? "bg-sx-green text-white shadow-sm"
-                : "bg-pitch-surface text-sx-muted hover:text-sx-ink hover:bg-pitch-card"
-            }`}
-          >
-            <span>Unread</span>
-            {unreadCount > 0 && (
-              <span className="px-1.5 py-0.5 rounded-full bg-sx-amber-tint text-sx-amber-text border border-sx-amber-border font-bold text-[10px]">
-                {unreadCount}
-              </span>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab("messages")}
-            className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition ${
-              activeTab === "messages"
-                ? "bg-sx-green text-white shadow-sm"
-                : "bg-pitch-surface text-sx-muted hover:text-sx-ink hover:bg-pitch-card"
-            }`}
-          >
-            Messages
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab("escrow")}
-            className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition ${
-              activeTab === "escrow"
-                ? "bg-sx-green text-white shadow-sm"
-                : "bg-pitch-surface text-sx-muted hover:text-sx-ink hover:bg-pitch-card"
-            }`}
-          >
-            Escrow & Payouts
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab("orders")}
-            className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition ${
-              activeTab === "orders"
-                ? "bg-sx-green text-white shadow-sm"
-                : "bg-pitch-surface text-sx-muted hover:text-sx-ink hover:bg-pitch-card"
-            }`}
-          >
-            Orders & Purchases
-          </button>
-        </div>
-
-        <div className="hidden sm:flex items-center gap-1.5 text-xs text-sx-green-text font-medium bg-sx-green-tint border border-sx-green-border px-3 py-1 rounded-full">
-          <Shield className="w-3.5 h-3.5" />
-          <span>M-Pesa Escrow Ledger Synced</span>
-        </div>
-      </div>
-
-      {actionError && (
-        <div
-          role="alert"
-          className="rounded-xl bg-sx-red-tint border border-sx-red-border px-4 py-3 flex items-center justify-between gap-3 text-xs text-sx-red-text"
-        >
-          <span className="flex items-center gap-2 font-medium">
-            <AlertCircle className="w-4 h-4 shrink-0" />
-            <span>{actionError}</span>
+          <span className="mb-2 inline-flex items-center gap-2 rounded-full border border-sx-green-border bg-sx-green-tint px-3 py-1 text-xs font-semibold text-sx-green-text">
+            <Bell className="h-4 w-4" /> Private account activity
           </span>
-          <button
-            type="button"
-            onClick={() => setActionError("")}
-            className="p-1 rounded hover:bg-sx-stone text-sx-red-text"
-            aria-label="Dismiss notification error"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
+          <h1 className="font-display text-2xl font-bold text-sx-ink sm:text-3xl">Notifications Center</h1>
+          <p className="mt-2 max-w-2xl text-sm text-sx-muted">
+            Review messages, support replies, orders, payouts and marketplace updates. Alerts summarize activity; check your Order Room and provider receipt for financial decisions.
+          </p>
+          {status === "ready" && unreadCount !== null && (
+            <p className="mt-2 text-xs font-semibold text-sx-ink-soft" aria-live="polite">
+              {unreadCount === 0 ? "No unread alerts" : `${unreadCount} unread ${unreadCount === 1 ? "alert" : "alerts"}`} across your entire inbox.
+            </p>
+          )}
         </div>
-      )}
+        {status === "ready" && (
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" onClick={() => void load()} disabled={actionLoading}>
+              <RefreshCw className="h-4 w-4" /> Refresh
+            </Button>
+            {unreadCount !== null && unreadCount > 0 && (
+              <Button size="sm" variant="secondary" onClick={() => void runAction("/api/notifications", "PATCH", { markAll: true })} disabled={actionLoading}>
+                <CheckCheck className="h-4 w-4" /> Mark all read ({unreadCount})
+              </Button>
+            )}
+            {readCount > 0 && (
+              <Button ref={clearTriggerRef} size="sm" variant="outline" onClick={() => setConfirmClear(true)} disabled={actionLoading}>
+                <Trash2 className="h-4 w-4" /> Clear read ({readCount})
+              </Button>
+            )}
+          </div>
+        )}
+      </header>
 
-      {/* Notifications List */}
-      {loading || authLoading ? (
-        <div className="py-20 flex flex-col items-center justify-center space-y-3">
-          <Loader2 className="w-8 h-8 text-sx-green-text animate-spin" />
-          <p className="text-xs text-sx-muted">Loading your notification activity...</p>
+      {actionError && <div role="alert" className="rounded-xl border border-sx-red-border bg-sx-red-tint p-4 text-sm text-sx-red-text">
+        {actionError} <button type="button" className="ml-2 font-semibold underline" onClick={() => setActionError("")}>Dismiss</button>
+      </div>}
+
+      {confirmClear && <div role="region" aria-label="Confirm clearing read notifications" className="rounded-2xl border border-sx-amber-border bg-sx-amber-tint p-4 text-sm text-sx-ink">
+        <p className="font-bold">Clear {readCount} read {readCount === 1 ? "alert" : "alerts"}?</p>
+        <p className="mt-1 text-xs text-sx-muted">This permanently removes read alerts from your entire inbox, including older pages. It does not cancel orders, transfers or support cases.</p>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Button ref={confirmClearRef} size="sm" variant="danger" isLoading={actionLoading} onClick={async () => { if (await runAction("/api/notifications?clearRead=true", "DELETE")) { setConfirmClear(false); searchRef.current?.focus(); } }}>Permanently clear read</Button>
+          <Button size="sm" variant="outline" disabled={actionLoading} onClick={() => { setConfirmClear(false); clearTriggerRef.current?.focus(); }}>Cancel</Button>
         </div>
-      ) : !isAuthenticated ? null : loadError ? (
-        <div className="rounded-2xl bg-sx-red-tint border border-sx-red-border p-6 text-center space-y-3">
-          <AlertCircle className="w-7 h-7 text-sx-red-text mx-auto" />
-          <p className="text-sm font-bold text-sx-ink">{loadError}</p>
-          <Button variant="secondary" size="sm" onClick={fetchNotifications}>
-            <RefreshCw className="w-3.5 h-3.5 mr-1.5" />
-            Retry
-          </Button>
+      </div>}
+
+      {status === "guest" && <div className="rounded-2xl border border-sx-amber-border bg-sx-amber-tint p-6">
+        <h2 className="text-base font-bold text-sx-ink">Sign in to see your private alerts</h2>
+        <p className="mt-1 text-sm text-sx-muted">Notifications are visible only to the account that received them. You can still browse the marketplace without signing in.</p>
+        <div className="mt-4 flex flex-wrap gap-2">
+          <Link href="/login?redirect=/notifications" className="inline-flex min-h-10 items-center rounded-full bg-sx-green px-4 text-xs font-bold text-white">Sign in</Link>
+          <Link href="/register?redirect=/notifications" className="inline-flex min-h-10 items-center rounded-full border border-sx-border-strong px-4 text-xs font-bold text-sx-ink">Create an account</Link>
         </div>
-      ) : filteredNotifications.length > 0 ? (
-        <div className="space-y-3">
-          {filteredNotifications.map((item) => {
-            const badge = getNotificationBadge(item.type);
+      </div>}
 
-            return (
-              <div
-                key={item.id}
-                role="button"
-                tabIndex={0}
-                onClick={() => handleOpenNotification(item)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    handleOpenNotification(item);
-                  }
-                }}
-                className={`p-4 sm:p-5 rounded-2xl border transition duration-200 cursor-pointer focus:outline-none focus:ring-2 focus:ring-sx-green/30 flex flex-col sm:flex-row items-start justify-between gap-4 ${
-                  !item.is_read
-                    ? "bg-pitch-surface border-sx-amber-border shadow-raised hover:border-amber-400"
-                    : "bg-pitch-surface border-pitch-border hover:border-sx-border-strong"
-                }`}
-              >
-                <div className="flex items-start gap-4 min-w-0">
-                  <div className="w-10 h-10 rounded-2xl bg-pitch-card border border-pitch-border flex items-center justify-center shrink-0 mt-0.5 shadow-md">
-                    {badge.icon}
-                  </div>
+      {status === "error" && <div role="alert" className="space-y-3 rounded-2xl border border-sx-red-border bg-sx-red-tint p-6 text-center">
+        <AlertCircle className="mx-auto h-7 w-7 text-sx-red-text" />
+        <p className="font-semibold text-sx-ink">{loadError || "Notifications are unavailable, not empty."}</p>
+        <Button size="sm" variant="secondary" onClick={() => void load()}><RefreshCw className="h-4 w-4" /> Retry</Button>
+      </div>}
 
-                  <div className="space-y-1.5 min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className={`px-2 py-0.5 rounded-full border text-[10px] font-bold uppercase tracking-wider ${badge.color}`}>
-                        {badge.label}
-                      </span>
+      {(status === "ready" || status === "loading") && <>
+        <form onSubmit={submitSearch} className="flex flex-col gap-2 sm:flex-row" role="search" aria-label="Search private notifications">
+          <label className="relative flex-1">
+            <span className="sr-only">Search notifications</span>
+            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-sx-muted" />
+            <input ref={searchRef} type="search" maxLength={80} value={searchInput} onChange={(e) => { setSearchInput(e.target.value); setSearchError(""); }}
+              placeholder="Search alerts or order references" className="min-h-11 w-full rounded-xl border border-sx-border bg-pitch-surface pl-10 pr-4 text-sm text-sx-ink placeholder:text-sx-muted focus:outline-none focus:ring-2 focus:ring-sx-green" />
+          </label>
+          <div className="flex gap-2">
+            <Button type="submit" size="sm" className="min-h-11"><Search className="h-4 w-4" /> Search</Button>
+            {search && <Button size="sm" variant="outline" className="min-h-11" onClick={clearSearch}>Clear search</Button>}
+          </div>
+        </form>
+        {searchError && <p role="alert" className="text-xs text-sx-red-text">{searchError}</p>}
+        <nav aria-label="Filter notifications" className="flex gap-2 overflow-x-auto pb-2">
+          {NOTIFICATION_FILTERS.map((option) => (
+            <button type="button" key={option} onClick={() => applyFilter(option)} aria-pressed={filter === option}
+              className={`min-h-10 shrink-0 rounded-xl px-3 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-sx-green ${filter === option ? "bg-sx-green text-white" : "border border-sx-border bg-pitch-surface text-sx-ink-soft hover:text-sx-ink"}`}>
+              {FILTER_LABELS[option]} {option === "all" && inboxTotal !== null ? `(${inboxTotal})` : option === "unread" && unreadCount !== null ? `(${unreadCount})` : ""}
+            </button>
+          ))}
+        </nav>
+      </>}
 
-                      {!item.is_read && (
-                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-sx-amber-text">
-                          <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
-                          New
-                        </span>
-                      )}
+      {status === "loading" && <div role="status" className="flex items-center justify-center gap-3 py-16 text-sm text-sx-muted"><Loader2 className="h-5 w-5 animate-spin" /> Loading private notifications…</div>}
 
-                      <span className="text-[11px] text-sx-muted flex items-center gap-1">
-                        <Clock className="w-3 h-3" />
-                        {formatRelativeTime(item.created_at)}
-                      </span>
-                    </div>
-
-                    <h3 className="text-sm font-bold text-sx-ink leading-snug">
-                      {item.title}
-                    </h3>
-
-                    <p className="text-xs text-sx-ink-soft leading-relaxed whitespace-pre-line line-clamp-2">
-                      {item.message}
-                    </p>
-                  </div>
-                </div>
-
-                {/* Right Action Buttons */}
-                <div className="flex items-center gap-2 self-end sm:self-center shrink-0 pt-2 sm:pt-0">
-                  <Button
-                    type="button"
-                    variant="gold"
-                    size="sm"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleOpenNotification(item);
-                    }}
-                    className="text-xs font-semibold shadow-sm"
-                  >
-                    <span>{getActionLabel(item)}</span>
-                    <ArrowRight className="w-3 h-3 ml-1" />
-                  </Button>
-
-                  <button
-                    type="button"
-                    onClick={(e) => handleDeleteOne(item.id, e)}
-                    className="p-2 rounded-xl text-sx-muted hover:text-sx-red-text hover:bg-sx-red-tint transition-colors"
-                    title="Delete notification"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
+      {status === "ready" && (items.length > 0 ? <>
+        <div className="space-y-3" aria-label="Notification results">
+          {items.map((item) => {
+            const category = notificationCategory(item.type);
+            return <article key={item.id} className={`flex flex-col gap-3 rounded-2xl border bg-pitch-surface p-4 sm:flex-row sm:items-center sm:p-5 ${item.is_read ? "border-sx-border" : "border-sx-amber-border shadow-sm"}`}>
+              <button type="button" className="flex min-w-0 flex-1 items-start gap-3 rounded-xl text-left focus:outline-none focus:ring-2 focus:ring-sx-green"
+                onClick={(event) => openReader(item, event.currentTarget)} aria-label={`Read notification: ${item.title}`}>
+                <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border ${category === "messages" ? "border-sx-info-border bg-sx-info-tint text-sx-info-text" : category === "orders" ? "border-sx-green-border bg-sx-green-tint text-sx-green-text" : category === "marketplace" ? "border-sx-amber-border bg-sx-amber-tint text-sx-amber-text" : "border-sx-red-border bg-sx-red-tint text-sx-red-text"}`}>
+                  <CategoryIcon type={item.type} />
+                </span>
+                <span className="min-w-0 space-y-1">
+                  <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-sx-muted">
+                    <span className="font-semibold text-sx-ink-soft">{notificationCategoryLabel(item.type)}</span>
+                    {!item.is_read && <span className="rounded-full bg-sx-amber-tint px-2 py-0.5 font-bold text-sx-amber-text">Unread</span>}
+                    <time dateTime={item.created_at}>{timeLabel(item.created_at)}</time>
+                  </span>
+                  <span className="block break-words text-sm font-bold text-sx-ink">{item.title}</span>
+                  <span className="block break-words text-xs leading-relaxed text-sx-muted line-clamp-2">{item.message}</span>
+                </span>
+              </button>
+              <div className="flex shrink-0 gap-2 self-end sm:self-center">
+                <Button size="sm" variant="outline" onClick={(event) => openReader(item, event.currentTarget)} aria-label={`Read details: ${item.title}`}>Read details <ArrowRight className="h-3.5 w-3.5" /></Button>
+                <button type="button" disabled={busyId === item.id || actionLoading} onClick={() => void deleteOne(item)}
+                  className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-xl text-sx-muted hover:bg-sx-red-tint hover:text-sx-red-text focus:outline-none focus:ring-2 focus:ring-sx-red disabled:opacity-50"
+                  aria-label={`Delete notification: ${item.title}`} title="Delete notification"><Trash2 className="h-4 w-4" /></button>
               </div>
-            );
+            </article>;
           })}
         </div>
-      ) : (
-        /* Empty State */
-        <div className="bg-pitch-surface border border-pitch-border rounded-2xl p-12 text-center space-y-4">
-          <div className="w-14 h-14 rounded-2xl bg-pitch-card border border-pitch-border flex items-center justify-center text-sx-muted mx-auto">
-            <Inbox className="w-7 h-7 stroke-[1.5]" />
+        <nav aria-label="Notification pages" className="flex flex-wrap items-center justify-between gap-3 border-t border-sx-border pt-5 text-xs text-sx-muted">
+          <p>Showing {page * NOTIFICATION_PAGE_SIZE + 1}–{Math.min((page + 1) * NOTIFICATION_PAGE_SIZE, total)} of {total} {search ? "matching" : ""} notifications. Page {page + 1} of {Math.max(1, Math.ceil(total / NOTIFICATION_PAGE_SIZE))}.</p>
+          <div className="flex gap-2">
+            <Button size="sm" variant="outline" disabled={page === 0 || actionLoading} onClick={() => setPage((current) => current - 1)}><ChevronLeft className="h-4 w-4" /> Previous</Button>
+            <Button size="sm" variant="outline" disabled={(page + 1) * NOTIFICATION_PAGE_SIZE >= total || actionLoading} onClick={() => setPage((current) => current + 1)}>Next <ChevronRight className="h-4 w-4" /></Button>
           </div>
-          <div>
-            <h3 className="text-base font-bold text-sx-ink">No notifications found</h3>
-            <p className="text-xs text-sx-muted max-w-sm mx-auto mt-1">
-              {activeTab === "unread"
-                ? "You're all caught up! There are no unread notifications right now."
-                : "You have no activity records under this filter yet. When an escrow trade executes or an order is created, updates will appear here."}
-            </p>
+        </nav>
+      </> : <div className="rounded-2xl border border-sx-border bg-pitch-surface p-8 text-center sm:p-12">
+        <Inbox className="mx-auto h-9 w-9 text-sx-muted" />
+        <h2 className="mt-3 text-base font-bold text-sx-ink">{inboxTotal === 0 ? "No notifications yet" : "No alerts match this view"}</h2>
+        <p className="mx-auto mt-2 max-w-sm text-xs text-sx-muted">{inboxTotal === 0 ? "Account, order and support updates will appear here when they happen." : "Try another category or search. Older alerts remain available on the other pages."}</p>
+        {(filter !== "all" || search) && <Button size="sm" variant="outline" className="mt-4" onClick={() => { applyFilter("all"); clearSearch(); }}>Show all alerts</Button>}
+      </div>)}
+
+      {reader && <div role="dialog" aria-modal="true" aria-labelledby="notification-reader-title" className="fixed inset-0 z-[100] flex items-center justify-center bg-black/75 p-3 sm:p-6" onMouseDown={(event) => { if (event.target === event.currentTarget) closeReader(); }}>
+        <div ref={dialogRef} className="max-h-[calc(100dvh-2rem)] w-full max-w-lg space-y-4 overflow-y-auto rounded-2xl border border-sx-border bg-pitch-surface p-5 shadow-2xl sm:p-7">
+          <div className="flex items-start justify-between gap-4">
+            <div className="text-xs font-semibold text-sx-muted">{notificationCategoryLabel(reader.type)} · <time dateTime={reader.created_at}>{timeLabel(reader.created_at)}</time></div>
+            <button ref={closeReaderRef} type="button" onClick={closeReader} className="rounded-lg p-2 text-sx-ink hover:bg-pitch-card focus:outline-none focus:ring-2 focus:ring-sx-green" aria-label="Close notification"><X className="h-5 w-5" /></button>
           </div>
-
-          <div className="flex items-center justify-center gap-3 pt-2">
-            <Link href="/browse">
-              <Button variant="primary" size="sm" className="font-semibold text-xs">
-                Browse Accounts
-              </Button>
-            </Link>
-            <Link href="/seller/create-listing">
-              <Button variant="secondary" size="sm" className="text-xs">
-                Sell an Account
-              </Button>
-            </Link>
-          </div>
-        </div>
-      )}
-
-      {/* FULL NOTIFICATION READER MODAL */}
-      {readingNotification && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="notification-reader-title"
-          onClick={() => setReadingNotification(null)}
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="bg-pitch-surface border border-pitch-border rounded-3xl max-w-lg w-full p-6 sm:p-7 shadow-2xl space-y-5 animate-in zoom-in-95"
-          >
-            {/* Modal Header */}
-            <div className="flex items-start justify-between gap-4 border-b border-pitch-border/60 pb-4">
-              <div className="flex items-center gap-3">
-                <div className="w-11 h-11 rounded-2xl bg-pitch-card border border-pitch-border flex items-center justify-center shrink-0 shadow-inner">
-                  {getNotificationBadge(readingNotification.type).icon}
-                </div>
-                <div>
-                  <span
-                    className={`inline-block px-2 py-0.5 rounded-full border text-[10px] font-bold uppercase tracking-wider mb-1 ${
-                      getNotificationBadge(readingNotification.type).color
-                    }`}
-                  >
-                    {getNotificationBadge(readingNotification.type).label}
-                  </span>
-                  <div className="flex items-center gap-1.5 text-xs text-sx-muted">
-                    <Clock className="w-3 h-3" />
-                    <span>{formatRelativeTime(readingNotification.created_at)}</span>
-                  </div>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setReadingNotification(null)}
-                className="p-2 rounded-xl text-sx-muted hover:text-sx-ink hover:bg-pitch-card transition-colors"
-                aria-label="Close"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* Notification Title & Full Body Message */}
-            <div className="space-y-3">
-              <h2 id="notification-reader-title" className="text-lg font-bold text-sx-ink font-display">
-                {readingNotification.title}
-              </h2>
-
-              <div className="p-4 rounded-2xl bg-pitch-card/70 border border-pitch-border/80 text-sm text-sx-ink-soft leading-relaxed whitespace-pre-line font-sans">
-                {readingNotification.message}
-              </div>
-            </div>
-
-            {/* Modal Actions */}
-            <div className="pt-2 flex flex-col sm:flex-row items-center justify-end gap-3 border-t border-pitch-border/60">
-              <Button
-                type="button"
-                variant="secondary"
-                size="md"
-                onClick={() => setReadingNotification(null)}
-                className="w-full sm:w-auto text-xs"
-              >
-                Close
-              </Button>
-
-              {readingNotification.action_url ? (
-                <Button
-                  type="button"
-                  variant="gold"
-                  size="md"
-                  onClick={() => {
-                    const dest = readingNotification.action_url!;
-                    const normalizedDest = dest.startsWith("/seller/orders/")
-                      ? dest.replace("/seller/orders/", "/orders/")
-                      : dest === "/seller/orders" || dest === "/seller"
-                      ? "/dashboard/seller"
-                      : dest;
-                    setReadingNotification(null);
-                    router.push(normalizedDest);
-                  }}
-                  className="w-full sm:w-auto text-xs font-bold shadow-lg flex items-center justify-center gap-1.5"
-                >
-                  <span>{getActionLabel(readingNotification)}</span>
-                  <ArrowRight className="w-4 h-4" />
-                </Button>
-              ) : null}
-            </div>
+          <h2 id="notification-reader-title" className="break-words font-display text-lg font-bold text-sx-ink">{reader.title}</h2>
+          <p className="whitespace-pre-line break-words rounded-xl border border-sx-border bg-pitch-card p-4 text-sm leading-relaxed text-sx-ink-soft">{reader.message}</p>
+          {readerError && <p role="alert" className="rounded-lg bg-sx-red-tint p-3 text-xs text-sx-red-text">{readerError} Your alert remains unread. You can retry from the inbox.</p>}
+          <div className="flex flex-wrap justify-end gap-2 border-t border-sx-border pt-4">
+            <Button size="sm" variant="outline" onClick={closeReader}>Close</Button>
+            {notificationActionPath(reader.action_url) && <Button size="sm" variant="primary" onClick={() => { const path = notificationActionPath(reader.action_url); if (path) { closeReader(); router.push(path); } }}>
+              {notificationActionLabel(reader)} <ArrowRight className="h-4 w-4" />
+            </Button>}
           </div>
         </div>
-      )}
+      </div>}
     </div>
   );
 }
 
 export default function NotificationsPage() {
-  return (
-    <Suspense
-      fallback={
-        <div className="max-w-4xl mx-auto w-full px-4 py-20 text-center space-y-3">
-          <Loader2 className="w-8 h-8 text-sx-green-text animate-spin mx-auto" />
-          <p className="text-xs text-sx-muted">Opening Notification Center...</p>
-        </div>
-      }
-    >
-      <NotificationsContent />
-    </Suspense>
-  );
+  return <Suspense fallback={<div role="status" className="mx-auto max-w-5xl p-12 text-center text-sm text-sx-muted">Opening private Notifications Center…</div>}>
+    <NotificationsContent />
+  </Suspense>;
 }
