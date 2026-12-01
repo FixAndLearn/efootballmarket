@@ -4,6 +4,7 @@ import React, { useEffect } from "react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Platform, Playstyle } from "@/types/database";
+import { MAX_WANTED_BUDGET_KES, MIN_WANTED_BUDGET_KES } from "@/lib/wanted/budget";
 import { CheckCircle2, Target, X } from "lucide-react";
 
 interface WantedRequestModalProps {
@@ -178,6 +179,9 @@ export function WantedRequestModal({
               <Input
                 label="Maximum Cash Budget (KES)"
                 type="number"
+                min={MIN_WANTED_BUDGET_KES}
+                max={MAX_WANTED_BUDGET_KES}
+                step={1}
                 placeholder="e.g. 3500"
                 value={reqBudget}
                 onChange={(e) => onChangeReqBudget(e.target.value)}

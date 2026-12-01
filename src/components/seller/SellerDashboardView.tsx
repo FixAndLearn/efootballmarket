@@ -131,6 +131,14 @@ export function SellerDashboardView({
           urgent: true,
           icon: ShieldAlert,
         };
+      case "recall_window":
+        return {
+          badge: "7-Day Recall Hold · Stay Available",
+          badgeCls: "bg-sx-amber-tint text-sx-amber-text border-sx-amber-border",
+          cta: "View Recall Status",
+          urgent: false,
+          icon: ShieldCheck,
+        };
       default:
         return {
           badge: status.replace(/_/g, " ").toUpperCase(),

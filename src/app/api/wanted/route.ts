@@ -8,6 +8,7 @@ import { checkRateLimit } from "@/lib/security/rateLimiter";
 import { getClientIp, maskPhoneNumber } from "@/lib/security/guards";
 import { redactAccidentalPii, sanitizePublicUsername } from "@/lib/security/publicSanitizer";
 import { detectProhibitedOffPlatformContent } from "@/lib/security/chatFilter";
+import { MAX_WANTED_BUDGET_KES, MIN_WANTED_BUDGET_KES, parseWantedBudget } from "@/lib/wanted/budget";
 
 export const dynamic = "force-dynamic";
 
@@ -110,10 +111,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const budgetNum = Number(budget_kes);
-    if (!Number.isFinite(budgetNum) || budgetNum < 100) {
+    const budgetNum = parseWantedBudget(budget_kes);
+    if (budgetNum === null) {
       return NextResponse.json(
-        { error: "Enter a valid budget of at least KES 100." },
+        { error: `Enter a whole KES budget between ${MIN_WANTED_BUDGET_KES.toLocaleString("en-KE")} and ${MAX_WANTED_BUDGET_KES.toLocaleString("en-KE")}.` },
         { status: 400 }
       );
     }

@@ -53,6 +53,7 @@ import {
 import { hashDistance } from "@/lib/security/listingVerification";
 import { savedSearchMatchesListing } from "@/lib/marketplace/savedSearchAlerts";
 import { normalizePhoneNumber } from "@/lib/utils/phone";
+import { MAX_WANTED_BUDGET_KES, MIN_WANTED_BUDGET_KES, parseWantedBudget } from "@/lib/wanted/budget";
 import {
   buildCompareUrlPath,
   computeBestValuePick,
@@ -1655,9 +1656,36 @@ test("Page 8 & Page 9 hardening: buyer recall/rated badges, notifications error/
   assert.equal(sellerDashViewSrc.includes("${inspectionHours}h Buyer Inspection"), true);
 });
 
+test("Page 8/9 edge cases: failed payouts, seller recall hold, and bounded wanted budgets (Section 24)", () => {
+  const earningsSrc = readRepoFile("src/app/seller/earnings/page.tsx");
+  assert.equal(earningsSrc.includes('const isFailed = w.status === "failed"'), true);
+  assert.equal(earningsSrc.includes('{isFailed ? "PAYOUT FAILED" : "REJECTED"}'), true);
+  assert.equal((earningsSrc.match(/\{\(isRejected \|\| isFailed\) && \(/g) || []).length, 2,
+    "Both the failed badge and the failure reason must render, not just a trailing separator");
+  assert.equal(earningsSrc.includes("`Reason: ${w.failure_reason}`"), true);
 
+  const sellerDashSrc = readRepoFile("src/components/seller/SellerDashboardView.tsx");
+  assert.match(sellerDashSrc, /case "recall_window":\s*return \{\s*badge: "7-Day Recall Hold/);
+  assert.equal(sellerDashSrc.includes('cta: "View Recall Status"'), true);
 
+  assert.equal(MIN_WANTED_BUDGET_KES, 100);
+  assert.equal(MAX_WANTED_BUDGET_KES, 1_000_000);
+  for (const input of [100, "100", 1_000_000, "1000000"]) {
+    assert.equal(parseWantedBudget(input), Number(input));
+  }
+  for (const input of [99, 1_000_001, "1000001", -100, 100.5, "100.5", "", "  ", "Infinity", "1e100", null, true]) {
+    assert.equal(parseWantedBudget(input), null, `Reject invalid wanted budget ${String(input)}`);
+  }
 
+  const wantedApiSrc = readRepoFile("src/app/api/wanted/route.ts");
+  assert.match(wantedApiSrc, /const budgetNum = parseWantedBudget\(budget_kes\);\s*if \(budgetNum === null\)/);
+  assert.ok(wantedApiSrc.indexOf("parseWantedBudget(budget_kes)") < wantedApiSrc.indexOf('.from("wanted_requests").insert(newRequest)'),
+    "Reject over-limit budgets before database insertion");
 
-
-
+  const wantedPageSrc = readRepoFile("src/app/(marketplace)/wanted/page.tsx");
+  assert.equal(wantedPageSrc.includes("parseWantedBudget(reqBudget)"), true);
+  assert.equal(wantedPageSrc.includes("parseWantedBudget(maxBudget)"), true);
+  const wantedModalSrc = readRepoFile("src/components/wanted/WantedRequestModal.tsx");
+  assert.equal(wantedModalSrc.includes("min={MIN_WANTED_BUDGET_KES}"), true);
+  assert.equal(wantedModalSrc.includes("max={MAX_WANTED_BUDGET_KES}"), true);
+});

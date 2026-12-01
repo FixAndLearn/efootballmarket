@@ -8,6 +8,7 @@ import { WantedRequestModal } from "@/components/wanted/WantedRequestModal";
 import { useAuth } from "@/hooks/useAuth";
 import { formatCurrency, getPlatformLabel, getPlaystyleLabel } from "@/lib/utils";
 import { normalizePhoneNumber } from "@/lib/utils/phone";
+import { MAX_WANTED_BUDGET_KES, MIN_WANTED_BUDGET_KES, parseWantedBudget } from "@/lib/wanted/budget";
 import { Platform, Playstyle, WantedRequest } from "@/types/database";
 import {
   Target,
@@ -62,6 +63,7 @@ export default function WantedBoardPage() {
     const style = params.get("playstyle") as Playstyle | null;
     const minStr = params.get("minStrength");
     const maxBudget = params.get("maxPrice");
+    const prefilledBudget = parseWantedBudget(maxBudget);
     const search = params.get("search");
     const shouldOpen = params.get("post") === "1";
 
@@ -91,8 +93,8 @@ export default function WantedBoardPage() {
     if (minStr && /^\d+$/.test(minStr)) {
       setReqMinOvr(minStr);
     }
-    if (maxBudget && /^\d+$/.test(maxBudget)) {
-      setReqBudget(maxBudget);
+    if (prefilledBudget !== null) {
+      setReqBudget(String(prefilledBudget));
     }
     if (search) {
       setReqKeyPlayers(search);
@@ -112,8 +114,8 @@ export default function WantedBoardPage() {
       } else {
         parts.push("eFootball Squad");
       }
-      if (maxBudget && /^\d+$/.test(maxBudget)) {
-        parts.push(`around KES ${Number(maxBudget).toLocaleString("en-KE")}`);
+      if (prefilledBudget !== null) {
+        parts.push(`around KES ${prefilledBudget.toLocaleString("en-KE")}`);
       }
       setReqTitle((prev) => prev || parts.join(" "));
     }
@@ -166,9 +168,9 @@ export default function WantedBoardPage() {
       return;
     }
 
-    const budgetNum = parseInt(reqBudget, 10);
-    if (!budgetNum || budgetNum < 200) {
-      setFormError("Please enter a valid budget of at least KES 200.");
+    const budgetNum = parseWantedBudget(reqBudget);
+    if (budgetNum === null) {
+      setFormError(`Enter a whole KES budget between ${MIN_WANTED_BUDGET_KES.toLocaleString("en-KE")} and ${MAX_WANTED_BUDGET_KES.toLocaleString("en-KE")}.`);
       return;
     }
 

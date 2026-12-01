@@ -176,6 +176,7 @@ export default async function SellerEarningsPage() {
               const isProcessing = w.status === "processing";
               const isCompleted = w.status === "completed";
               const isRejected = w.status === "rejected";
+              const isFailed = w.status === "failed";
 
               return (
                 <div key={w.id} className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -194,9 +195,9 @@ export default async function SellerEarningsPage() {
                           MARKED PAID · MANUAL CONFIRMATION
                         </Badge>
                       )}
-                      {isRejected && (
+                      {(isRejected || isFailed) && (
                         <Badge variant="danger" size="sm" className="font-bold">
-                          REJECTED
+                          {isFailed ? "PAYOUT FAILED" : "REJECTED"}
                         </Badge>
                       )}
                     </div>
@@ -214,9 +215,13 @@ export default async function SellerEarningsPage() {
                           Admin marked it paid; this system does not verify provider transfer
                         </span>
                       )}
-                      {isRejected && (
-                        <span className="text-sx-red-text/90 font-medium">
-                          {w.failure_reason ? `Reason: ${w.failure_reason}` : "Check available balance; contact support if it is not restored"}
+                      {(isRejected || isFailed) && (
+                        <span className="text-sx-red-text/90 font-medium break-words">
+                          {w.failure_reason
+                            ? `Reason: ${w.failure_reason}`
+                            : isFailed
+                              ? "Payout failed; check your balance and contact support if funds are not restored"
+                              : "Check available balance; contact support if it is not restored"}
                         </span>
                       )}
                     </div>
