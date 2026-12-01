@@ -1,6 +1,6 @@
 "use client";
 
-import React, { Suspense, useEffect, useRef, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useAuth } from "@/hooks/useAuth";
@@ -121,41 +121,44 @@ export function Header() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
   const mobileMenuToggleRef = useRef<HTMLButtonElement>(null);
+  const menuReturnFocusRef = useRef<HTMLElement | null>(null);
 
-  useEffect(() => {
+  const closeMobileMenu = useCallback(() => setMobileMenuOpen(false), []);
+  const dismissMobileMenu = useCallback(() => {
     setMobileMenuOpen(false);
-    setProfileDropdownOpen(false);
-  }, [pathname]);
-
-  useEffect(() => {
-    const closeMobileMenu = () => setMobileMenuOpen(false);
-    window.addEventListener("efm:close-mobile-menu", closeMobileMenu);
-    return () => window.removeEventListener("efm:close-mobile-menu", closeMobileMenu);
+    // Wait for the dialog's inert/scroll-lock cleanup before restoring focus.
+    requestAnimationFrame(() => {
+      const trigger = menuReturnFocusRef.current;
+      (trigger?.isConnected ? trigger : mobileMenuToggleRef.current)?.focus({ preventScroll: true });
+    });
+  }, []);
+  const openMobileMenu = useCallback((trigger: HTMLElement | null) => {
+    menuReturnFocusRef.current = trigger;
+    window.dispatchEvent(new Event("efm:close-support-widget"));
+    setMobileMenuOpen(true);
   }, []);
 
   useEffect(() => {
-    if (!mobileMenuOpen) return;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setMobileMenuOpen(false);
-        mobileMenuToggleRef.current?.focus();
-      }
+    closeMobileMenu();
+    setProfileDropdownOpen(false);
+  }, [pathname, closeMobileMenu]);
+
+  useEffect(() => {
+    const onOpen = (event: Event) => {
+      const trigger = (event as CustomEvent<{ trigger: HTMLElement }>).detail?.trigger;
+      openMobileMenu(trigger?.isConnected ? trigger : mobileMenuToggleRef.current);
     };
-    window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("efm:open-mobile-menu", onOpen);
+    window.addEventListener("efm:close-mobile-menu", closeMobileMenu);
     return () => {
-      document.body.style.overflow = previousOverflow;
-      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("efm:open-mobile-menu", onOpen);
+      window.removeEventListener("efm:close-mobile-menu", closeMobileMenu);
     };
-  }, [mobileMenuOpen]);
+  }, [openMobileMenu, closeMobileMenu]);
 
   const toggleMobileMenu = () => {
-    const nextOpen = !mobileMenuOpen;
-    if (nextOpen) {
-      window.dispatchEvent(new Event("efm:close-support-widget"));
-    }
-    setMobileMenuOpen(nextOpen);
+    if (mobileMenuOpen) dismissMobileMenu();
+    else openMobileMenu(mobileMenuToggleRef.current);
   };
 
   const isAdminRoute = Boolean(pathname?.startsWith("/admin"));
@@ -402,6 +405,7 @@ export function Header() {
               className="w-10 h-10 inline-flex items-center justify-center rounded-xl bg-sx-stone hover:bg-sx-elevated border border-sx-border text-sx-ink transition-colors shrink-0"
               aria-label={mobileMenuOpen ? "Close menu" : "Open menu"}
               aria-controls="mobile-site-menu"
+              aria-haspopup="dialog"
               aria-expanded={mobileMenuOpen}
             >
               {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
@@ -438,7 +442,8 @@ export function Header() {
           user={user}
           profile={profile}
           isAdmin={isAdmin}
-          onClose={() => setMobileMenuOpen(false)}
+          onClose={closeMobileMenu}
+          onDismiss={dismissMobileMenu}
           onSignOut={signOut}
         />
       )}

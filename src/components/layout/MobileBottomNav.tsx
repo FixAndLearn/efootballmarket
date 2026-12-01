@@ -3,7 +3,7 @@
 import React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Home, Search, BookOpen, ShieldAlert, Plus } from "lucide-react";
+import { Home, Search, ShieldAlert, Plus, Menu } from "lucide-react";
 import { normalizeAppPathname } from "@/lib/layout/footerVisibility";
 
 export function MobileBottomNav() {
@@ -39,12 +39,7 @@ export function MobileBottomNav() {
     { label: "Home", href: "/", icon: Home, isActive: pathname === "/" },
     { label: "Browse", href: "/browse", icon: Search, isActive: pathname.startsWith("/browse") },
     { label: "Sell", href: "/seller/create-listing", icon: Plus, highlight: true, isActive: pathname.startsWith("/seller") },
-    {
-      label: "Blog",
-      href: "/news",
-      icon: BookOpen,
-      isActive: pathname.startsWith("/news") || pathname.startsWith("/blog"),
-    },
+    // Keep the fraud check one tap away; Blog & Guides remain in the menu.
     { label: "Check", href: "/scammer-check", icon: ShieldAlert, isActive: pathname.startsWith("/scammer-check") },
   ];
 
@@ -78,6 +73,19 @@ export function MobileBottomNav() {
             </Link>
           );
         })}
+        <button
+          type="button"
+          aria-label="Open menu"
+          aria-haspopup="dialog"
+          aria-controls="mobile-site-menu"
+          onClick={(event) => window.dispatchEvent(new CustomEvent("efm:open-mobile-menu", {
+            detail: { trigger: event.currentTarget },
+          }))}
+          className="flex min-h-[46px] flex-col items-center justify-center rounded-lg py-1 text-sx-muted transition-colors hover:text-sx-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sx-green"
+        >
+          <Menu className="h-4 w-4 stroke-[2]" aria-hidden="true" />
+          <span className="mt-1 text-[10px]">Menu</span>
+        </button>
       </div>
     </nav>
   );
