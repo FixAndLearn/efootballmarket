@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
-import { showNativeBrowserNotification } from "@/lib/notifications/browserPush";
+import { requestBrowserNotificationPermission, showNativeBrowserNotification } from "@/lib/notifications/browserPush";
 
 const id = "00000000-0000-4000-8000-000000000001";
 
@@ -40,6 +40,41 @@ test("native banners have fixed generic content, and never open an unsafe path",
       title === "eFootballMarket notification" &&
       options.body === "Open your private Notifications Center to see the details."
     ));
+  } finally {
+    names.forEach((name, index) => {
+      if (originals[index]) Object.defineProperty(globalThis, name, originals[index]);
+      else Reflect.deleteProperty(globalThis, name);
+    });
+  }
+});
+
+test("browser permission is requested during the tap, before worker registration", async () => {
+  const names = ["window", "Notification", "navigator", "CustomEvent"] as const;
+  const originals = names.map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
+  const calls: string[] = [];
+  let choice: NotificationPermission = "granted";
+  class FakeNotification {
+    static permission = "default";
+    static requestPermission() { calls.push("permission"); return Promise.resolve(choice); }
+  }
+  class FakeEvent { constructor(readonly type: string) {} }
+  try {
+    Object.defineProperty(globalThis, "window", { configurable: true, value: {
+      Notification: FakeNotification,
+      dispatchEvent: (event: FakeEvent) => { calls.push(event.type); },
+    } });
+    Object.defineProperty(globalThis, "Notification", { configurable: true, value: FakeNotification });
+    Object.defineProperty(globalThis, "CustomEvent", { configurable: true, value: FakeEvent });
+    Object.defineProperty(globalThis, "navigator", { configurable: true, value: {
+      serviceWorker: { register: async () => { calls.push("register"); return {}; } },
+    } });
+
+    assert.equal(await requestBrowserNotificationPermission(), "granted");
+    assert.deepEqual(calls, ["permission", "register", "efm-notif-permission-changed"]);
+    calls.length = 0;
+    choice = "denied";
+    assert.equal(await requestBrowserNotificationPermission(), "denied");
+    assert.deepEqual(calls, ["permission"], "Denied permission must not register a worker");
   } finally {
     names.forEach((name, index) => {
       if (originals[index]) Object.defineProperty(globalThis, name, originals[index]);

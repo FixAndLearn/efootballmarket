@@ -84,11 +84,12 @@ export async function showNativeBrowserNotification(opts: {
 export async function requestBrowserNotificationPermission(): Promise<BrowserNotifPermission> {
   if (!isBrowserNotificationSupported()) return "unsupported";
 
-  await ensureNotificationServiceWorker();
-
   try {
+    // Call the permission API before awaiting registration. Browsers may
+    // discard a tap's transient user activation during an async SW install.
     const result = await Notification.requestPermission();
     if (result === "granted") {
+      await ensureNotificationServiceWorker();
       // Permission is not an account update. Do not create a misleading OS
       // alert merely because the user opted in.
       window.dispatchEvent(new CustomEvent("efm-notif-permission-changed"));

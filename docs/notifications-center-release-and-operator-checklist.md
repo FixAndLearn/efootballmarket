@@ -16,7 +16,7 @@ This document distinguishes implemented behavior, local/mocked tests, database c
 
 ## Automated evidence (local build / synthetic accounts)
 
-- Local validation passed: `npm run typecheck`, `npm run lint -- --no-cache`, **29/29** `npm test`, production-mode `npm run build` (using placeholder Supabase configuration and mocked font responses), **106/106** desktop/mobile `npm run test:e2e` and **4/4** focused `--grep='Notifications Center'` browser cases.
+- Local validation passed: `npm run typecheck`, `npm run lint -- --no-cache`, **30/30** `npm test`, production-mode `npm run build` (using placeholder Supabase configuration and mocked font responses), **106/106** desktop/mobile `npm run test:e2e` and **4/4** focused `--grep='Notifications Center'` browser cases.
 - The notification tests exercise guest API denials, more-than-50 history, unread counts, search and filters, keyboard focus, safe/unsafe action URLs, read/delete/bulk actions and failure states with a **mock API**. A local-only synthetic browser session exercises the bell, five-item preview, mismatched-account event rejection and visible-tab toast. Unit tests cover API recipient guards, repeat reads, fixed generic native text and service-worker URL validation. No fake session is used against a deployed site.
 - CI/guest tests and database grant inspection do **not** establish real notification insertion/delivery to a controlled account. Do not write test notifications into an unrelated customer's production inbox.
 
