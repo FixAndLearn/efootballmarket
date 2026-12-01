@@ -5,6 +5,7 @@ import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { getSupabaseCookieOptions } from "@/lib/supabase/cookieOptions";
 import { getMissingProfileDetails } from "@/lib/profile/completion";
 import { getSafeRedirectPath, getPostAuthPath } from "@/lib/auth/flow";
+import { getSupabaseSessionCookieNames } from "@/lib/auth/sessionCookies";
 import {
   GOOGLE_SIGNUP_CONSENT_COOKIE,
   GOOGLE_SIGNUP_CONSENT_METADATA_KEY,
@@ -56,6 +57,32 @@ export async function GET(request: NextRequest) {
     }
   );
 
+  let sessionExchanged = false;
+  const endExchangedSession = async () => {
+    try {
+      const { error } = await supabase.auth.signOut({ scope: "local" });
+      if (error) console.warn("Could not revoke the exchanged local session:", error.message);
+    } catch (error) {
+      console.warn("Could not revoke the exchanged local session:", error);
+    }
+    // Supabase can return an error *before* it removes its cookies (e.g. an
+    // auth-service outage). Never send an unregistered Google session back to
+    // the browser, even when local sign-out fails. Expire both the session and
+    // PKCE chunks for this project, including cookies set in this response.
+    for (const name of getSupabaseSessionCookieNames(
+      process.env.NEXT_PUBLIC_SUPABASE_URL!,
+      [...cookieStore.getAll(), ...response.cookies.getAll()]
+    )) {
+      response.cookies.set(name, "", {
+        ...getSupabaseCookieOptions(requestUrl.hostname),
+        secure: requestUrl.protocol === "https:",
+        sameSite: "lax",
+        path: "/",
+        maxAge: 0,
+      });
+    }
+  };
+
   const failCallback = () => {
     if (redirectTarget === "/reset-password") {
       response.headers.set("Location", new URL("/forgot-password?message=link-expired", requestUrl.origin).toString());
@@ -86,6 +113,7 @@ export async function GET(request: NextRequest) {
     } else {
       throw new Error("Auth callback did not include an exchange code");
     }
+    sessionExchanged = true;
 
     const {
       data: { user },
@@ -100,7 +128,6 @@ export async function GET(request: NextRequest) {
       (Array.isArray(user.app_metadata?.providers) && user.app_metadata.providers.includes("google")) ||
       (user.identities || []).some((identity) => identity.provider === "google");
     let redirectedMissingGoogleAccount = false;
-    let googleSignOutFailed = false;
     let googleProfileSetupFailed = false;
     let googleConsentMissing = false;
     let googleProfileMissing = false;
@@ -143,11 +170,6 @@ export async function GET(request: NextRequest) {
       if (profileLookupError) {
         console.warn("OAuth profile lookup failed:", profileLookupError.message);
         if (isGoogleUser) {
-          const { error: signOutError } = await supabase.auth.signOut({ scope: "local" });
-          if (signOutError) {
-            googleSignOutFailed = true;
-            throw signOutError;
-          }
           const recoveryPath = authIntent === "signup" ? "/register" : "/login";
           const recoveryUrl = new URL(recoveryPath, requestUrl.origin);
           recoveryUrl.searchParams.set("message", "google-profile-check-failed");
@@ -162,12 +184,6 @@ export async function GET(request: NextRequest) {
         // Never let a magic link or a changed callback query provision an
         // unconsented Google profile in place of the explicit signup flow.
         googleConsentMissing = authIntent === "signup";
-        const { error: signOutError } = await supabase.auth.signOut({ scope: "local" });
-        if (signOutError) {
-          googleSignOutFailed = true;
-          throw signOutError;
-        }
-
         const registerUrl = new URL("/register", requestUrl.origin);
         registerUrl.searchParams.set("message", "google-account-not-found");
         if (redirectTarget !== "/dashboard/buyer") {
@@ -277,11 +293,6 @@ export async function GET(request: NextRequest) {
     }
 
     if (googleProfileSetupFailed) {
-      const { error: signOutError } = await supabase.auth.signOut({ scope: "local" });
-      if (signOutError) {
-        googleSignOutFailed = true;
-        throw signOutError;
-      }
       const registerUrl = new URL("/register", requestUrl.origin);
       registerUrl.searchParams.set("message", googleConsentMissing ? "google-consent-required" : "google-profile-setup-failed");
       if (redirectTarget !== "/dashboard/buyer") {
@@ -291,8 +302,8 @@ export async function GET(request: NextRequest) {
       redirectedMissingGoogleAccount = true;
     }
 
-    if (googleSignOutFailed) {
-      throw new Error("Could not safely end the unregistered Google session");
+    if (redirectedMissingGoogleAccount) {
+      await endExchangedSession();
     }
 
     // A password-recovery exchange must reach its reset form first; profile
@@ -304,6 +315,10 @@ export async function GET(request: NextRequest) {
     }
   } catch (err) {
     console.warn("Auth callback exchange failed:", err);
+    // Do not leave a newly exchanged session behind if the user/profile check
+    // itself fails. An upstream OAuth error before exchange leaves any prior
+    // legitimate browser session alone.
+    if (sessionExchanged) await endExchangedSession();
     failCallback();
   }
 

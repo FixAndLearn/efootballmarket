@@ -27,6 +27,7 @@ import {
 } from "@/lib/home/homepageInsights";
 import { evaluatePasswordPolicy } from "@/lib/security/passwordPolicy";
 import { getSafeRedirectPath, getPostAuthPath, isCompleteEmailCode, isSessionForEmail } from "@/lib/auth/flow";
+import { getSupabaseSessionCookieNames } from "@/lib/auth/sessionCookies";
 import {
   GOOGLE_SIGNUP_CONSENT_MAX_AGE,
   canProvisionGoogleProfile,
@@ -1758,6 +1759,19 @@ test("Page 10: signup protects public usernames, payout contacts and Google cons
     provider: "google",
     efm_google_signup_consented_at: "2026-11-29T00:00:00.000Z",
   } }), true);
+
+  assert.deepEqual(getSupabaseSessionCookieNames("https://project-ref.supabase.co", [
+    { name: "sb-project-ref-auth-token.0" },
+    { name: "sb-project-ref-auth-token.1" },
+    { name: "sb-project-ref-auth-token-code-verifier" },
+    { name: "sb-project-ref-auth-token.0" },
+    { name: "sb-other-project-auth-token" },
+    { name: "efm_google_signup_consent" },
+  ]), [
+    "sb-project-ref-auth-token.0",
+    "sb-project-ref-auth-token.1",
+    "sb-project-ref-auth-token-code-verifier",
+  ]);
 });
 
 test("Page 10: auth, support and policy routes use the guarded flows", () => {
@@ -1783,6 +1797,8 @@ test("Page 10: auth, support and policy routes use the guarded flows", () => {
   assert.ok(callback.includes("auth.admin.updateUserById(user.id"), "Only the server records new Google consent");
   assert.ok(callback.includes("authIntent !== \"signup\" || !hasSignupConsent"), "Unknown Google identities cannot sign in and bypass consent");
   assert.ok(callback.includes('signOut({ scope: "local" })'), "Reject only this OAuth session, not every device");
+  assert.ok(callback.includes("if (sessionExchanged) await endExchangedSession()"), "Failed post-exchange validation must clear auth cookies");
+  assert.ok(callback.includes("if (redirectedMissingGoogleAccount)"), "Rejected Google sessions must clear auth cookies even when sign-out fails");
   const trigger = readRepoFile("supabase/migrations/20261201090000_google_oauth_consented_profile_bootstrap.sql");
   assert.match(trigger, /IF NEW\.raw_app_meta_data->>'provider' = 'google'[\s\S]*?RETURN NEW;/);
   assert.ok(trigger.indexOf("RETURN NEW;") < trigger.indexOf("INSERT INTO public.profiles"), "A new Google auth user cannot auto-create an app profile");
