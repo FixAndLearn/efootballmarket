@@ -26,22 +26,19 @@ export default async function AdminLayout({ children }: AdminLayoutProps) {
     redirect("/login?redirect=/admin");
   }
 
-  const isSuperAdmin = isSuperAdminEmail(user.email);
-
-  let hasAdminAccess = isSuperAdmin;
-
-  if (!hasAdminAccess) {
-    // Own row via SECURITY DEFINER RPC. role/is_suspended are still in the
-    // safe grant set, but routing the gate through the RPC keeps it working
-    // regardless of future column-grant changes.
-    const { data: rpcRow } = await supabase.rpc("get_my_profile");
-    const profile = (Array.isArray(rpcRow) ? rpcRow[0] : rpcRow) as
-      | { role?: string | null; is_suspended?: boolean | null }
-      | null;
-
-    const role = profile?.role;
-    hasAdminAccess =
-      !profile?.is_suspended && (role === "admin" || role === "super_admin");
+  // Even a recognized super-admin email must have an active profile. Use the
+  // same suspension and user_roles fallback as the administrative APIs, so
+  // the layout cannot appear accessible while every queue request is denied.
+  const { data: rpcRow, error: profileError } = await supabase.rpc("get_my_profile");
+  const profile = (Array.isArray(rpcRow) ? rpcRow[0] : rpcRow) as
+    | { role?: string | null; is_suspended?: boolean | null }
+    | null;
+  let hasAdminAccess = Boolean(!profileError && profile && !profile.is_suspended &&
+    (isSuperAdminEmail(user.email) || profile.role === "admin" || profile.role === "super_admin"));
+  if (!hasAdminAccess && !profileError && profile && !profile.is_suspended) {
+    const { data: roles, error: roleError } = await supabase.from("user_roles")
+      .select("role_id").eq("user_id", user.id).in("role_id", ["admin", "super_admin"]);
+    hasAdminAccess = !roleError && Boolean(roles?.length);
   }
 
   if (!hasAdminAccess) {

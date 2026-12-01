@@ -10,6 +10,7 @@ import { getSignupUsername } from "@/lib/profile/username";
 import { canProvisionGoogleProfile } from "@/lib/auth/googleConsent";
 import { dispatchAdminWhatsAppAlert } from "@/lib/notifications/adminAlert";
 import { claimIdempotencyKey, completeIdempotencyKey } from "@/lib/security/rateLimiter";
+import { claimReferralForNewUser, REFERRAL_COOKIE } from "@/lib/referrals/attribution";
 
 export const dynamic = "force-dynamic";
 
@@ -205,10 +206,16 @@ export async function POST(req: NextRequest) {
     }
     if (finalProfileError) throw finalProfileError;
 
-    return NextResponse.json({
+    const referralStatus = await claimReferralForNewUser(req, user.id);
+    const response = NextResponse.json({
       success: true,
       needsProfileCompletion: getMissingProfileDetails(finalProfile, user.email).length > 0,
-    });
+      referralStatus,
+    }, { headers: { "Cache-Control": "private, no-store" } });
+    if (["recorded", "already_recorded", "ineligible"].includes(referralStatus)) {
+      response.cookies.set(REFERRAL_COOKIE, "", { path: "/", maxAge: 0 });
+    }
+    return response;
   } catch (err: any) {
     console.warn("Profile sync notice:", err?.message);
     return NextResponse.json(

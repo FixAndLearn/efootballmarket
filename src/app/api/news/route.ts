@@ -1,218 +1,102 @@
-import { getCallerProfileSafe } from "@/lib/security/adminApi";
-import { isUserAdmin } from "@/lib/security/adminAuth";
+import { NextRequest, NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
 import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { requireAdminContext } from "@/lib/security/adminApi";
+import { readBoundedRequestText } from "@/lib/security/boundedRequestBody";
+import { createNewsSchema, updateNewsSchema } from "@/lib/news/validation";
 import { NewsService } from "@/services/newsService";
-import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 
-const createNewsSchema = z.object({
-  title: z.string().min(5, "Title must be at least 5 characters"),
-  category: z.enum(["scammer_alert", "efootball_news", "escrow_guide", "announcement", "update"]).default("efootball_news"),
-  summary: z.string().min(10, "Summary must be at least 10 characters"),
-  content: z.string().min(20, "Content must be at least 20 characters"),
-  cover_image_url: z.string().optional(),
-  author_name: z.string().optional(),
-  is_pinned: z.boolean().default(false),
-  broadcastNotification: z.boolean().default(true),
-});
+export const dynamic = "force-dynamic";
+const headers = { "Cache-Control": "no-store" };
+const respond = (body: object, status = 200) => NextResponse.json(body, { status, headers });
+const categories = ["scammer_alert", "efootball_news", "escrow_guide", "announcement", "update"];
+
+async function readJson(req: NextRequest): Promise<unknown | NextResponse> {
+  if (!req.headers.get("content-type")?.toLowerCase().startsWith("application/json")) return respond({ error: "Send JSON article details." }, 415);
+  const text = await readBoundedRequestText(req, 50_000);
+  if (text === null) return respond({ error: "Article is too large." }, 413);
+  try { return JSON.parse(text); } catch { return respond({ error: "Invalid JSON article details." }, 400); }
+}
 
 export async function GET(req: NextRequest) {
   try {
-    const { searchParams } = new URL(req.url);
-    const category = searchParams.get("category") || undefined;
-
-    const supabase = await createServerSupabaseClient();
-    const adminSupabase = createAdminClient();
-    const primaryClient = hasServiceRoleKey() ? adminSupabase : supabase;
-
-    const service = new NewsService(primaryClient);
-    const articles = await service.getPublishedArticles(category);
-
-    return NextResponse.json({ articles });
+    const params = req.nextUrl.searchParams;
+    if ([...params.keys()].some((key) => !["category", "mode"].includes(key)) || new Set(params.keys()).size !== params.size) {
+      return respond({ error: "Invalid news filter." }, 400);
+    }
+    const category = params.get("category");
+    if (category && category !== "all" && !categories.includes(category)) return respond({ error: "Unknown news category." }, 400);
+    if (params.has("mode") && params.get("mode") !== "staff") return respond({ error: "Invalid news mode." }, 400);
+    if (params.get("mode") === "staff") {
+      const ctx = await requireAdminContext({ requireServiceRole: true });
+      if ("error" in ctx) return ctx.error;
+      const articles = await new NewsService(ctx.admin).getAdminArticles();
+      return respond({ articles: category && category !== "all" ? articles.filter((article) => article.category === category) : articles });
+    }
+    const primaryClient = hasServiceRoleKey() ? createAdminClient() : await createServerSupabaseClient();
+    const articles = await new NewsService(primaryClient).getPublishedArticles(category || undefined);
+    return respond({ articles });
   } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    console.warn("News archive unavailable:", error?.code);
+    return respond({ error: "News archive is temporarily unavailable. Retry before treating it as empty." }, 503);
   }
 }
 
 export async function POST(req: NextRequest) {
   try {
-    const supabase = await createServerSupabaseClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
-    const adminSupabase = createAdminClient();
-    const primaryClient = hasServiceRoleKey() ? adminSupabase : supabase;
-
-    // Check admin privilege via user_roles or super admin email
-    const { data: userRole } = await primaryClient
-      .from("user_roles")
-      .select("role_id")
-      .eq("user_id", user.id)
-      .in("role_id", ["admin", "super_admin"])
-      .limit(1);
-
-    const callerProfile = await getCallerProfileSafe(supabase, user.id);
-
-    const isAdmin = Boolean(
-      callerProfile &&
-        !callerProfile.is_suspended &&
-        ((userRole && userRole.length > 0) ||
-          isUserAdmin(user.email, callerProfile.role, callerProfile.is_suspended))
-    );
-    if (!isAdmin) {
-      return NextResponse.json(
-        { error: "Forbidden: Super Administrator or Admin privileges required." },
-        { status: 403 }
-      );
-    }
-
-    const json = await req.json();
-    const parsed = createNewsSchema.safeParse(json);
-
-    if (!parsed.success) {
-      return NextResponse.json(
-        { error: "Invalid news payload", details: parsed.error.format() },
-        { status: 400 }
-      );
-    }
-
-    const service = new NewsService(primaryClient);
-    const article = await service.createArticle(parsed.data, user.id);
-
-    return NextResponse.json({ success: true, article }, { status: 201 });
+    const ctx = await requireAdminContext({ requireServiceRole: true });
+    if ("error" in ctx) return ctx.error;
+    const body = await readJson(req);
+    if (body instanceof NextResponse) return body;
+    const parsed = createNewsSchema.safeParse(body);
+    if (!parsed.success) return respond({ error: parsed.error.issues[0]?.message || "Check article fields." }, 400);
+    const { article, broadcast } = await new NewsService(ctx.admin).createArticle({ ...parsed.data, cover_image_url: parsed.data.cover_image_url ?? undefined }, ctx.user.id);
+    revalidatePath("/sitemap.xml");
+    return respond({ success: true, article, broadcast }, 201);
   } catch (error: any) {
-    console.error("News POST error:", error);
-    return NextResponse.json({ error: "Failed to publish article. Please try again or contact administrator." }, { status: 500 });
+    console.warn("News publication unavailable:", error?.code);
+    if (/override already exists/i.test(error?.message || "")) return respond({ error: "This built-in guide already has an editable override. Refresh the editorial library." }, 409);
+    if (/only a built-in guide/i.test(error?.message || "")) return respond({ error: "Cannot override an unknown guide." }, 400);
+    return respond({ error: "Could not publish this article. No new publication was confirmed; refresh the library." }, 503);
   }
 }
 
-const updateNewsSchema = z.object({
-  id: z.string().min(1, "Article ID is required"),
-  title: z.string().min(5).optional(),
-  category: z
-    .enum(["scammer_alert", "efootball_news", "escrow_guide", "announcement", "update"])
-    .optional(),
-  summary: z.string().min(10).optional(),
-  content: z.string().min(20).optional(),
-  cover_image_url: z.string().nullable().optional(),
-  author_name: z.string().optional(),
-  is_pinned: z.boolean().optional(),
-  is_published: z.boolean().optional(),
-});
-
 export async function PATCH(req: NextRequest) {
   try {
-    const supabase = await createServerSupabaseClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
-    const adminSupabase = createAdminClient();
-    const primaryClient = hasServiceRoleKey() ? adminSupabase : supabase;
-
-    const { data: userRole } = await primaryClient
-      .from("user_roles")
-      .select("role_id")
-      .eq("user_id", user.id)
-      .in("role_id", ["admin", "super_admin"])
-      .limit(1);
-
-    const callerProfile = await getCallerProfileSafe(supabase, user.id);
-
-    const isAdmin = Boolean(
-      callerProfile &&
-        !callerProfile.is_suspended &&
-        ((userRole && userRole.length > 0) ||
-          isUserAdmin(user.email, callerProfile.role, callerProfile.is_suspended))
-    );
-    if (!isAdmin) {
-      return NextResponse.json(
-        { error: "Forbidden: Administrator privileges required." },
-        { status: 403 }
-      );
-    }
-
-    const json = await req.json();
-    const parsed = updateNewsSchema.safeParse(json);
-    if (!parsed.success) {
-      return NextResponse.json(
-        { error: "Invalid update payload", details: parsed.error.format() },
-        { status: 400 }
-      );
-    }
-
-    const { id, ...updates } = parsed.data;
-    const service = new NewsService(primaryClient);
-    const article = await service.updateArticle(id, updates as any);
-
-    return NextResponse.json({ success: true, article });
+    const ctx = await requireAdminContext({ requireServiceRole: true });
+    if ("error" in ctx) return ctx.error;
+    const body = await readJson(req);
+    if (body instanceof NextResponse) return body;
+    if (!body || typeof body !== "object" || Array.isArray(body)) return respond({ error: "Invalid article update." }, 400);
+    const { id, ...updates } = body as Record<string, unknown>;
+    if (!z.string().uuid().safeParse(id).success) return respond({ error: "A database article ID is required." }, 400);
+    const parsed = updateNewsSchema.safeParse(updates);
+    if (!parsed.success) return respond({ error: parsed.error.issues[0]?.message || "Invalid article changes." }, 400);
+    const article = await new NewsService(ctx.admin).updateArticle(id as string, parsed.data);
+    revalidatePath("/sitemap.xml");
+    return respond({ success: true, article });
   } catch (error: any) {
-    console.error("News PATCH error:", error);
-    return NextResponse.json(
-      { error: error.message || "Failed to update blog article." },
-      { status: 500 }
-    );
+    console.warn("News edit unavailable:", error?.code);
+    if (error?.message === "Article not found.") return respond({ error: "Article not found. Refresh the library." }, 404);
+    return respond({ error: "Could not save the article. Refresh before retrying." }, 503);
   }
 }
 
 export async function DELETE(req: NextRequest) {
   try {
-    const supabase = await createServerSupabaseClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
-    const { searchParams } = new URL(req.url);
-    const id = searchParams.get("id");
-
-    if (!id) {
-      return NextResponse.json({ error: "Missing article ID" }, { status: 400 });
-    }
-
-    const adminSupabase = createAdminClient();
-    const primaryClient = hasServiceRoleKey() ? adminSupabase : supabase;
-
-    const { data: userRole } = await primaryClient
-      .from("user_roles")
-      .select("role_id")
-      .eq("user_id", user.id)
-      .in("role_id", ["admin", "super_admin"])
-      .limit(1);
-
-    const callerProfile = await getCallerProfileSafe(supabase, user.id);
-
-    const isAdmin = Boolean(
-      callerProfile &&
-        !callerProfile.is_suspended &&
-        ((userRole && userRole.length > 0) ||
-          isUserAdmin(user.email, callerProfile.role, callerProfile.is_suspended))
-    );
-    if (!isAdmin) {
-      return NextResponse.json(
-        { error: "Forbidden: Only administrators can delete news bulletins." },
-        { status: 403 }
-      );
-    }
-
-    const service = new NewsService(primaryClient);
-    await service.deleteArticle(id);
-
-    return NextResponse.json({ success: true, message: "Article removed." });
+    const ctx = await requireAdminContext({ requireServiceRole: true });
+    if ("error" in ctx) return ctx.error;
+    const params = req.nextUrl.searchParams;
+    const id = params.get("id");
+    if (params.size !== 1 || !z.string().uuid().safeParse(id).success) return respond({ error: "A database article ID is required." }, 400);
+    await new NewsService(ctx.admin).deleteArticle(id!);
+    revalidatePath("/sitemap.xml");
+    return respond({ success: true, message: "Database article removed. A built-in guide with the same slug may reappear." });
   } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    console.warn("News deletion unavailable:", error?.code);
+    if (error?.message === "Article not found.") return respond({ error: "Article not found. Refresh the library." }, 404);
+    return respond({ error: "Could not delete the article. Refresh before retrying." }, 503);
   }
 }

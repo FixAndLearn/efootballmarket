@@ -1,6 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useAuth } from "@/hooks/useAuth";
+import { isSafeEvidenceUrl } from "@/lib/security/externalEvidence";
 import Link from "next/link";
 import { AlertTriangle, CheckCircle2, ExternalLink, RefreshCw, ShieldAlert, X, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/Button";
@@ -31,13 +33,22 @@ function money(value: number | null | undefined) {
 }
 
 export default function AdminRecallClaimsPage() {
+  const { user, loading: authLoading } = useAuth();
+  const accountId = user?.id;
+  const accountRef = useRef(accountId);
+  accountRef.current = accountId;
+  const requestEpoch = useRef(0);
+  const dialogRef = useRef<HTMLDivElement>(null);
   const [claims, setClaims] = useState<RecallClaim[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [notesById, setNotesById] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-  const [filter, setFilter] = useState<"open" | "all">("open");
+  const [filter, setFilter] = useState<"open" | "all" | "upheld" | "rejected">("open");
+  const [page, setPage] = useState(0);
+  const [total, setTotal] = useState(0);
+  const [unresolvedCount, setUnresolvedCount] = useState(0);
   const [confirmDecision, setConfirmDecision] = useState<{
     claim: RecallClaim;
     outcome: "upheld" | "rejected";
@@ -45,28 +56,68 @@ export default function AdminRecallClaimsPage() {
   } | null>(null);
 
   const loadClaims = useCallback(async () => {
+    const epoch = ++requestEpoch.current;
     setLoading(true);
     setError(null);
     try {
-      const response = await fetch("/api/admin/recall-claims", { cache: "no-store" });
-      const payload = await response.json();
-      if (!response.ok) throw new Error(payload.error || "Could not load claims");
-      setClaims(payload.claims || []);
-    } catch (err: any) {
-      setError(err?.message || "Could not load claims");
+      const response = await fetch(`/api/admin/recall-claims?status=${filter}&page=${page}`, { cache: "no-store" });
+      const payload = await response.json().catch(() => ({}));
+      if (epoch !== requestEpoch.current) return;
+      if (!response.ok) throw new Error(payload.error || "Could not load claims.");
+      if (!Array.isArray(payload.claims) || typeof payload.total !== "number" || typeof payload.unresolvedCount !== "number") {
+        throw new Error("Incomplete claim queue. Refresh before deciding.");
+      }
+      setClaims(payload.claims);
+      setTotal(payload.total);
+      setUnresolvedCount(payload.unresolvedCount);
+    } catch (err) {
+      if (epoch !== requestEpoch.current) return;
+      setClaims([]);
+      setTotal(0);
+      setError(err instanceof Error ? err.message : "Could not load claims.");
     } finally {
-      setLoading(false);
+      if (epoch === requestEpoch.current) setLoading(false);
     }
-  }, []);
+  }, [filter, page]);
 
   useEffect(() => {
-    void loadClaims();
-  }, [loadClaims]);
+    const epochRef = requestEpoch;
+    epochRef.current++;
+    setClaims([]);
+    setConfirmDecision(null);
+    setMessage(null);
+    setError(null);
+    if (authLoading) return;
+    if (accountId) void loadClaims();
+    else { setLoading(false); setError("Staff session ended. Sign in before viewing private claims."); }
+    return () => { epochRef.current++; };
+  }, [authLoading, accountId, loadClaims]);
+
+  useEffect(() => {
+    if (!confirmDecision) return;
+    const returnFocus = document.activeElement as HTMLElement | null;
+    dialogRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !busyId) setConfirmDecision(null);
+      if (event.key !== "Tab") return;
+      const controls = dialogRef.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)");
+      if (!controls?.length) return;
+      const first = controls[0]; const last = controls[controls.length - 1];
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+      if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => { document.removeEventListener("keydown", onKeyDown); returnFocus?.focus(); };
+  }, [confirmDecision, busyId]);
 
   const requestResolution = (claim: RecallClaim, outcome: "upheld" | "rejected") => {
     const notes = (notesById[claim.id] || "").trim();
-    if (notes.length < 3) {
-      setError("Add resolution notes (at least 3 characters) before deciding.");
+    if (Number(claim.claimed_amount) <= 0) {
+      setError("No held reserve is recorded. Escalate this claim to support and finance for manual review.");
+      return;
+    }
+    if (notes.length < 20) {
+      setError("Explain the evidence and outcome in at least 20 characters before deciding.");
       return;
     }
     setError(null);
@@ -76,6 +127,7 @@ export default function AdminRecallClaimsPage() {
   const confirmAndSubmitResolution = async () => {
     if (!confirmDecision) return;
     const { claim, outcome, notes } = confirmDecision;
+    const reviewerId = accountRef.current;
 
     setBusyId(claim.id);
     setError(null);
@@ -86,25 +138,20 @@ export default function AdminRecallClaimsPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ claimId: claim.id, outcome, notes }),
       });
-      const payload = await response.json();
+      const payload = await response.json().catch(() => ({}));
+      if (reviewerId !== accountRef.current) return;
       if (!response.ok) throw new Error(payload.error || "Resolution failed");
       setMessage(payload.message || "Claim resolved.");
       setConfirmDecision(null);
       window.dispatchEvent(new CustomEvent("efm:admin-refresh"));
-      await loadClaims();
+      if (claims.length === 1 && page > 0) setPage(page - 1);
+      else await loadClaims();
     } catch (err: any) {
-      setError(err?.message || "Resolution failed");
+      if (reviewerId === accountRef.current) setError(err?.message || "Resolution failed");
     } finally {
       setBusyId(null);
     }
   };
-
-  const visibleClaims = claims.filter(
-    (claim) => filter === "all" || ["open", "investigating"].includes(claim.status)
-  );
-  const unresolvedCount = claims.filter((claim) =>
-    ["open", "investigating"].includes(claim.status)
-  ).length;
 
   return (
     <div className="space-y-6">
@@ -117,12 +164,12 @@ export default function AdminRecallClaimsPage() {
             Account-Recovery Claims
           </h1>
           <p className="text-xs sm:text-sm text-sx-muted mt-1 max-w-2xl">
-            Review reports that a sold eFootball account was recovered. An unresolved claim freezes the seller&apos;s held 20%; decide from evidence and record clear notes.
+            Review reports that a sold eFootball account was recovered. Eligible claims freeze only a positive held seller reserve; completed or zero-held cases need support and finance review, not an automatic refund decision.
           </p>
         </div>
         <div className="flex items-center gap-2">
           <span className="px-3 py-2 rounded-lg border border-sx-red-border bg-sx-red-tint text-sx-red-text text-xs font-bold">
-            {unresolvedCount} unresolved
+            {error ? "Queue unavailable" : `${unresolvedCount} unresolved`}
           </span>
           <Button variant="secondary" size="sm" onClick={() => void loadClaims()} disabled={loading}>
             <RefreshCw className="w-4 h-4" /> Refresh
@@ -141,42 +188,44 @@ export default function AdminRecallClaimsPage() {
         </div>
       )}
 
-      <div className="flex items-center gap-2 border-b border-sx-border pb-3">
+      <div className="flex flex-wrap items-center gap-2 border-b border-sx-border pb-3" role="group" aria-label="Filter recovery claims">
         <button
           type="button"
-          onClick={() => setFilter("open")}
+          aria-pressed={filter === "open"}
+          onClick={() => { setFilter("open"); setPage(0); }}
           className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold ${
             filter === "open" ? "bg-sx-contrast text-sx-contrast-fg" : "text-sx-muted hover:bg-sx-stone"
           }`}
         >
-          Unresolved ({unresolvedCount})
+          Unresolved {error ? "" : `(${unresolvedCount})`}
         </button>
         <button
           type="button"
-          onClick={() => setFilter("all")}
+          aria-pressed={filter === "all"}
+          onClick={() => { setFilter("all"); setPage(0); }}
           className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold ${
             filter === "all" ? "bg-sx-contrast text-sx-contrast-fg" : "text-sx-muted hover:bg-sx-stone"
           }`}
         >
-          All claims ({claims.length})
+          All claims
         </button>
+        {(["upheld", "rejected"] as const).map((status) => <button key={status} type="button" aria-pressed={filter === status} onClick={() => { setFilter(status); setPage(0); }} className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold ${filter === status ? "bg-sx-contrast text-sx-contrast-fg" : "text-sx-muted hover:bg-sx-stone"}`}>{status === "upheld" ? "Upheld / refund due" : "Rejected"}</button>)}
       </div>
 
       {loading ? (
         <p className="text-xs text-sx-muted py-8 text-center">Loading claim queue…</p>
-      ) : visibleClaims.length === 0 ? (
+      ) : error ? <p role="alert" className="text-xs text-sx-red-text">Claims could not be loaded. This is not a cleared queue.</p> : claims.length === 0 ? (
         <div className="rounded-2xl border border-sx-border bg-sx-card p-10 text-center">
           <CheckCircle2 className="w-8 h-8 text-sx-green-text mx-auto mb-3" />
-          <h2 className="font-bold text-sx-ink">
-            No {filter === "open" ? "unresolved " : ""}claims
-          </h2>
-          <p className="text-xs text-sx-muted mt-1">The queue is clear.</p>
+          <h2 className="font-bold text-sx-ink">No claims on this page</h2>
+          <p className="text-xs text-sx-muted mt-1">{filter === "open" && total === 0 ? "No recovery claims await review." : "Change filters or return to an earlier page."}</p>
         </div>
       ) : (
         <div className="space-y-4">
-          {visibleClaims.map((claim) => {
+          {claims.map((claim) => {
             const open = ["open", "investigating"].includes(claim.status);
-            const evidence = claim.evidence_urls || [];
+            const hasClaimedReserve = Number(claim.claimed_amount) > 0;
+            const evidence = (claim.evidence_urls || []).filter(isSafeEvidenceUrl);
             return (
               <article
                 key={claim.id}
@@ -240,24 +289,21 @@ export default function AdminRecallClaimsPage() {
                         <p className="text-sm text-sx-ink">{claim.konami_notice_reference}</p>
                       </section>
                     )}
-                    {evidence.length > 0 && (
+                    {(claim.evidence_urls?.length || 0) > 0 && (
                       <section>
                         <h3 className="text-xs font-bold uppercase tracking-wide text-sx-muted mb-2">
                           Evidence ({evidence.length})
                         </h3>
+                        <p className="mb-2 text-[11px] text-sx-amber-text">External links are supplied by the claimant, not verified by EFM. Never enter staff credentials or OTPs on an evidence site.</p>
                         <div className="flex flex-wrap gap-2">
                           {evidence.map((url, index) => (
-                            <a
-                              key={`${url}-${index}`}
-                              href={url}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="px-3 py-2 rounded-lg border border-sx-border text-xs text-sx-green-text hover:bg-sx-stone break-all"
-                            >
-                              Evidence {index + 1} ↗
+                            <a key={`${url}-${index}`} href={url} target="_blank" rel="noopener noreferrer"
+                              className="rounded-lg border border-sx-border px-3 py-2 text-xs text-sx-green-text hover:bg-sx-stone break-all">
+                              Evidence {index + 1}: {new URL(url).hostname} ↗
                             </a>
                           ))}
                         </div>
+                        {(claim.evidence_urls?.length || 0) > evidence.length && <p className="text-xs text-sx-red-text">Unsafe legacy evidence URLs were hidden. Ask the buyer for a safe HTTPS link.</p>}
                       </section>
                     )}
                     {claim.resolution_notes && (
@@ -275,10 +321,13 @@ export default function AdminRecallClaimsPage() {
                       <div className="flex gap-2 text-xs text-sx-muted">
                         <AlertTriangle className="w-4 h-4 text-sx-amber-text shrink-0" />
                         <p>
-                          Upholding restricts the seller and parks funds in{" "}
-                          <code className="font-mono">refund_pending</code> for manual buyer refund. Rejecting releases the held balance.
+                          Upholding restricts the seller and parks a positive held reserve in{" "}
+                          <code className="font-mono">refund_pending</code> for a separately verified manual buyer refund. Rejecting releases the held balance.
                         </p>
                       </div>
+                      {!hasClaimedReserve && <p role="alert" className="text-xs font-semibold text-sx-red-text">
+                        This legacy claim records no held reserve. Both financial decisions are blocked; escalate to support and finance for a separately funded remedy.
+                      </p>}
                       <label className="block text-xs font-semibold text-sx-ink" htmlFor={`notes-${claim.id}`}>
                         Decision notes
                       </label>
@@ -288,7 +337,7 @@ export default function AdminRecallClaimsPage() {
                         onChange={(event) =>
                           setNotesById((current) => ({ ...current, [claim.id]: event.target.value }))
                         }
-                        minLength={3}
+                        minLength={20}
                         maxLength={4000}
                         rows={4}
                         placeholder="Summarize evidence reviewed and why this outcome is fair…"
@@ -298,7 +347,7 @@ export default function AdminRecallClaimsPage() {
                         <Button
                           variant="danger"
                           size="sm"
-                          disabled={busyId === claim.id}
+                          disabled={Boolean(busyId) || !hasClaimedReserve || (notesById[claim.id] || "").trim().length < 20}
                           onClick={() => requestResolution(claim, "upheld")}
                         >
                           <ShieldAlert className="w-4 h-4" /> Uphold
@@ -306,7 +355,7 @@ export default function AdminRecallClaimsPage() {
                         <Button
                           variant="secondary"
                           size="sm"
-                          disabled={busyId === claim.id}
+                          disabled={Boolean(busyId) || !hasClaimedReserve || (notesById[claim.id] || "").trim().length < 20}
                           onClick={() => requestResolution(claim, "rejected")}
                         >
                           <XCircle className="w-4 h-4" /> Reject
@@ -324,12 +373,17 @@ export default function AdminRecallClaimsPage() {
         </div>
       )}
 
+      {!loading && !error && total > 0 && <nav aria-label="Recovery claim pages" className="flex items-center justify-between gap-3 text-xs text-sx-muted">
+        <span>Showing {page * 20 + 1}–{Math.min((page + 1) * 20, total)} of {total}</span>
+        <div className="flex gap-2"><Button type="button" variant="outline" size="sm" disabled={page === 0} onClick={() => setPage((current) => current - 1)}>Previous</Button><Button type="button" variant="outline" size="sm" disabled={(page + 1) * 20 >= total} onClick={() => setPage((current) => current + 1)}>Next</Button></div>
+      </nav>}
+
       {/* Confirmation Modal */}
       {confirmDecision && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-2xl border border-sx-border bg-sx-card p-6 space-y-4">
+          <div ref={dialogRef} role="alertdialog" aria-modal="true" aria-labelledby="recall-decision-title" aria-describedby="recall-decision-details" className="w-full max-w-md rounded-2xl border border-sx-border bg-sx-card p-6 space-y-4">
             <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-sx-ink">
+              <h3 id="recall-decision-title" className="text-base font-bold text-sx-ink">
                 {confirmDecision.outcome === "upheld"
                   ? "Uphold Recovery Claim"
                   : "Reject Recovery Claim"}
@@ -337,21 +391,24 @@ export default function AdminRecallClaimsPage() {
               <button
                 type="button"
                 onClick={() => setConfirmDecision(null)}
+                disabled={Boolean(busyId)}
+                aria-label="Close decision dialog"
                 className="text-sx-muted hover:text-sx-ink"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <p className="text-xs text-sx-ink-soft">
+            <p id="recall-decision-details" className="text-xs text-sx-ink-soft">
               {confirmDecision.outcome === "upheld"
                 ? "Upholding restricts the seller, archives their live listings, and parks held funds in refund_pending so an admin can send the manual refund in Orders & Escrow."
-                : "Rejecting releases the held 20% escrow remainder to the seller and marks the order completed."}
+                : "Rejecting releases the positive held escrow remainder to the seller and marks the order completed."}
             </p>
             <div className="rounded-xl bg-sx-subtle border border-sx-border p-3 text-xs text-sx-ink">
               Notes: {confirmDecision.notes}
             </div>
+            {error && <p role="alert" className="text-xs text-sx-red-text">{error} Check the claim and ledger before retrying.</p>}
             <div className="flex justify-end gap-2">
-              <Button type="button" variant="outline" size="sm" onClick={() => setConfirmDecision(null)}>
+              <Button type="button" variant="outline" size="sm" disabled={Boolean(busyId)} onClick={() => setConfirmDecision(null)}>
                 Cancel
               </Button>
               <Button

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireAdminContext } from "@/lib/security/adminApi";
+import { heldSellerReserve } from "@/lib/admin/heldSellerReserve";
 
 export const dynamic = "force-dynamic";
 
@@ -26,7 +27,7 @@ export interface AdminActionItem {
 
 export async function GET() {
   try {
-    const ctx = await requireAdminContext();
+    const ctx = await requireAdminContext({ requireServiceRole: true });
     if ("error" in ctx) return ctx.error;
     const { primaryClient } = ctx;
 
@@ -36,7 +37,7 @@ export async function GET() {
       activeListingsRes,
       openDisputesRes,
       openSupportRes,
-      pendingWithdrawalsRes,
+      financialTotalsRes,
       pendingPaymentsRes,
       refundEscrowRes,
       openRecallRes,
@@ -84,17 +85,14 @@ export async function GET() {
         .from("support_cases")
         .select("id", { count: "exact", head: true })
         .in("status", ["open", "in_progress"]),
-      primaryClient
-        .from("seller_withdrawals")
-        .select("id, amount")
-        .in("status", ["pending", "processing"]),
+      primaryClient.rpc("admin_queue_financial_totals"),
       primaryClient
         .from("orders")
         .select("id", { count: "exact", head: true })
         .eq("status", "payment_pending"),
       primaryClient
         .from("escrow_accounts")
-        .select("order_id, net_amount, held_amount, updated_at")
+        .select("order_id, net_amount, initial_release_amount, held_amount, updated_at")
         .eq("escrow_state", "refund_pending")
         .order("updated_at", { ascending: false })
         .limit(10),
@@ -203,17 +201,36 @@ export async function GET() {
         .limit(8),
     ]);
 
-    // Never display an empty support queue when the private table is missing
-    // or inaccessible: that would disguise real customer cases as zero work.
-    if (openSupportRes.error || openSupportRowsRes.error) {
-      throw new Error("Private support queue could not be read.");
+    // Counts are exact; limited row previews must NEVER be used as queue totals.
+    // Reject partial responses rather than quietly converting an outage to a
+    // cleared queue, including accounts, editorial and recent-audit requests.
+    const countResults = [pendingReviewsRes, publishedListingsRes, activeListingsRes,
+      openDisputesRes, openSupportRes, pendingPaymentsRes, openRecallRes,
+      pendingReportsRes, pendingScammersRes, openVerificationsRes, pendingAvailRes,
+      readyWaRes, totalUsersRes, suspendedUsersRes, activeEscrowOrdersRes,
+      tournamentsRes, articlesRes, pendingOffersRes];
+    const rowResults = [refundEscrowRes, pendingReviewRowsRes, openDisputeRowsRes,
+      openSupportRowsRes, pendingWithdrawalRowsRes, pendingPaymentRowsRes,
+      openRecallRowsRes, pendingReportRowsRes, pendingScammerRowsRes,
+      openVerificationRowsRes, recentAuditRes];
+    if (countResults.some((res) => res.error || !Number.isSafeInteger(res.count) || Number(res.count) < 0) ||
+        rowResults.some((res) => res.error || !Array.isArray(res.data)) ||
+        financialTotalsRes.error || !Array.isArray(financialTotalsRes.data) ||
+        financialTotalsRes.data.length !== 1) {
+      throw new Error("At least one administrative queue is unavailable.");
     }
-
-    const withdrawalRows = pendingWithdrawalsRes.data || [];
-    const pendingWithdrawalsSum = withdrawalRows.reduce(
-      (sum: number, w: any) => sum + Number(w.amount || 0),
-      0
-    );
+    const financial = financialTotalsRes.data[0];
+    const pendingWithdrawals = Number(financial.pending_withdrawals);
+    const pendingWithdrawalsSum = Number(financial.pending_withdrawals_sum);
+    const refundPending = Number(financial.refund_pending);
+    const refundReserveSum = Number(financial.refund_reserve_sum);
+    if ([financial.pending_withdrawals, financial.pending_withdrawals_sum, financial.refund_pending, financial.refund_reserve_sum]
+          .some((value) => value === null || value === undefined) ||
+        !Number.isSafeInteger(pendingWithdrawals) || !Number.isSafeInteger(refundPending) ||
+        !Number.isFinite(pendingWithdrawalsSum) || !Number.isFinite(refundReserveSum) ||
+        pendingWithdrawalsSum < 0 || refundReserveSum < 0 || pendingWithdrawals < 0 || refundPending < 0) {
+      throw new Error("Incomplete financial queue totals.");
+    }
 
     const refundRows = refundEscrowRes.data || [];
     const actionItems: AdminActionItem[] = [];
@@ -256,11 +273,14 @@ export async function GET() {
     }
 
     for (const r of refundRows) {
+      const reserve = heldSellerReserve(r);
       actionItems.push({
         id: `refund-${r.order_id}`,
         kind: "refund_due",
         title: `Manual Buyer Refund Due`,
-        subtitle: `Order ${String(r.order_id).slice(0, 8)} · KES ${Number(r.net_amount || r.held_amount || 0).toLocaleString()} refund_pending`,
+        subtitle: `Order ${String(r.order_id).slice(0, 8)} · ${reserve > 0
+          ? `KES ${reserve.toLocaleString()} held seller reserve; verify buyer refund and receipt`
+          : "No held seller reserve; reconcile ledger before marking any refund"}`,
         severity: "high",
         href: "/admin?tab=orders",
         createdAt: r.updated_at,
@@ -360,10 +380,11 @@ export async function GET() {
       activeListings: activeListingsRes.count || 0,
       openDisputes: openDisputesRes.count || 0,
       openSupportCases: openSupportRes.count || 0,
-      pendingWithdrawals: withdrawalRows.length,
+      pendingWithdrawals,
       pendingWithdrawalsSum,
       pendingPayments: pendingPaymentsRes.count || 0,
-      refundPending: refundRows.length,
+      refundPending,
+      refundReserveSum,
       openRecallClaims: openRecallRes.count || 0,
       pendingReports: pendingReportsRes.count || 0,
       pendingScammers: pendingScammersRes.count || 0,
@@ -389,7 +410,8 @@ export async function GET() {
       counts.pendingReports +
       counts.pendingScammers +
       counts.pendingVerifications +
-      counts.pendingAvailabilityPings;
+      counts.pendingAvailabilityPings +
+      counts.readyWaPosts;
 
     return NextResponse.json(
       {

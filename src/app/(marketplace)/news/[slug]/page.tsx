@@ -1,6 +1,7 @@
 import { KonamiIdExplainerVideo } from "@/components/common/KonamiIdExplainerVideo";
 import { Button } from "@/components/ui/Button";
 import { getCategoryLabel } from "@/lib/data/editorialGuides";
+import { isSafeNewsImageUrl, isValidNewsIdentifier, safeNewsLink } from "@/lib/news/publishing";
 import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { NewsService } from "@/services/newsService";
@@ -20,20 +21,7 @@ import React from "react";
 import { notFound } from "next/navigation";
 
 function isOptimizableImage(src: string): boolean {
-  return (
-    src.startsWith("/") ||
-    src.includes(".supabase.co/") ||
-    src.includes("images.unsplash.com")
-  );
-}
-
-function safelyDecodeSlug(rawSlug: string): string {
-  try {
-    return decodeURIComponent(rawSlug).trim();
-  } catch (err: any) {
-    if (typeof err?.digest === "string" && err.digest.startsWith("NEXT_")) throw err;
-    return "";
-  }
+  return isSafeNewsImageUrl(src);
 }
 
 export const dynamic = "force-dynamic";
@@ -74,32 +62,12 @@ function renderInlineText(text: string): React.ReactNode[] {
     const linkMatch = token.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
     if (linkMatch) {
       const [, label, href] = linkMatch;
-      const trimmedHref = href.trim();
-      if (trimmedHref.startsWith("/")) {
-        return (
-          <Link
-            key={idx}
-            href={trimmedHref}
-            className="font-semibold text-sx-green-text hover:underline"
-          >
-            {label}
-          </Link>
-        );
+      const safeLink = safeNewsLink(href.trim());
+      if (!safeLink) return <React.Fragment key={idx}>{label}</React.Fragment>;
+      if (!safeLink.external) {
+        return <Link key={idx} href={safeLink.href} className="font-semibold text-sx-green-text hover:underline">{label}</Link>;
       }
-      if (/^https:\/\//i.test(trimmedHref)) {
-        return (
-          <a
-            key={idx}
-            href={trimmedHref}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="font-semibold text-sx-green-text hover:underline"
-          >
-            {label}
-          </a>
-        );
-      }
-      return <React.Fragment key={idx}>{label}</React.Fragment>;
+      return <a key={idx} href={safeLink.href} target="_blank" rel="noopener noreferrer" className="font-semibold text-sx-green-text hover:underline">{label}</a>;
     }
 
     if (token.startsWith("*") && token.endsWith("*") && token.length > 2) {
@@ -133,6 +101,7 @@ function renderStructuredArticleContent(raw: string): React.ReactNode[] {
     const imgMatch = trimmed.match(/^!\[([^\]]*)\]\(([^)]+)\)$/);
     if (imgMatch) {
       const [, caption, src] = imgMatch;
+      if (!isSafeNewsImageUrl(src)) { i += 1; continue; }
       elements.push(
         <figure
           key={keyCounter++}
@@ -296,84 +265,44 @@ function renderStructuredArticleContent(raw: string): React.ReactNode[] {
   return elements;
 }
 
-export async function generateMetadata({
-  params,
-}: NewsArticlePageProps): Promise<Metadata> {
-  try {
-    const resolvedParams = await Promise.resolve(params);
-    const slug = safelyDecodeSlug(resolvedParams?.slug || "");
-    if (!slug) {
-      notFound();
-    }
-    const primaryClient = hasServiceRoleKey()
-      ? createAdminClient()
-      : await createServerSupabaseClient();
-    const service = new NewsService(primaryClient);
-    const article = await service.getArticleBySlug(slug);
-
-    // notFound() belongs here, not in the page body. The root app/loading.tsx
-    // flushes a 200 shell before the page component runs, so a notFound()
-    // thrown later cannot change the status -- the crawler saw a live page for
-    // a slug that does not exist. generateMetadata runs pre-flush.
-    if (!article) {
-      notFound();
-    }
-
-    const canonicalUrl = `https://www.efootballmarket.co.ke/news/${article.slug}`;
-
-    return {
-      title: article.title,
-      description: article.summary,
-      alternates: {
-        canonical: canonicalUrl,
-      },
-      openGraph: {
-        title: article.title,
-        description: article.summary,
-        url: canonicalUrl,
-        type: "article",
-        publishedTime: article.created_at,
-        modifiedTime: article.updated_at,
-        authors: [article.author_name || "eFootballMarket Editorial Desk"],
-        images: article.cover_image_url ? [article.cover_image_url] : [],
-      },
-    };
-  } catch (err: any) {
-    // notFound() and redirect() work by THROWING a control-flow signal whose
-    // digest starts with "NEXT_". A bare `catch` here swallows it, so the 404
-    // never reaches Next and the route answers 200 with a fallback title --
-    // which is exactly what was happening. Re-throw those; swallow only
-    // genuine lookup faults.
-    if (typeof err?.digest === "string" && err.digest.startsWith("NEXT_")) throw err;
-    return { title: "eFootballMarket Guide" };
-  }
+export async function generateMetadata({ params }: NewsArticlePageProps): Promise<Metadata> {
+  // Next has already decoded the segment. Invalid/ambiguous slugs are 404;
+  // database outages are real errors, not a guessed article or a false 404.
+  const { slug } = await params;
+  if (!isValidNewsIdentifier(slug)) notFound();
+  const primaryClient = hasServiceRoleKey() ? createAdminClient() : await createServerSupabaseClient();
+  const article = await new NewsService(primaryClient).getArticleBySlug(slug);
+  // Next metadata resolves before the streamed page shell: missing slugs can
+  // still produce a real 404 rather than a 200 fallback title.
+  if (!article) notFound();
+  const canonicalUrl = `https://www.efootballmarket.co.ke/news/${article.slug}`;
+  return {
+    title: article.title, description: article.summary,
+    alternates: { canonical: canonicalUrl },
+    openGraph: {
+      title: article.title, description: article.summary, url: canonicalUrl,
+      type: "article", publishedTime: article.created_at,
+      modifiedTime: article.updated_at,
+      authors: [article.author_name || "eFootballMarket Editorial Desk"],
+      images: article.cover_image_url ? [article.cover_image_url] : [],
+    },
+  };
 }
 
 export default async function NewsArticlePage({
   params,
 }: NewsArticlePageProps) {
-  const resolvedParams = await Promise.resolve(params);
-  const rawSlug = resolvedParams?.slug || "";
-  const decodedSlug = safelyDecodeSlug(rawSlug);
-  if (!decodedSlug) {
-    notFound();
-  }
-
-  const supabase = await createServerSupabaseClient();
-  const adminSupabase = createAdminClient();
-  const primaryClient = hasServiceRoleKey() ? adminSupabase : supabase;
-
+  const { slug } = await params;
+  if (!isValidNewsIdentifier(slug)) notFound();
+  const serviceReady = hasServiceRoleKey();
+  const primaryClient = serviceReady ? createAdminClient() : await createServerSupabaseClient();
   const service = new NewsService(primaryClient);
-  let article = await service.getArticleBySlug(decodedSlug);
+  const article = await service.getArticleBySlug(slug);
+  if (!article) notFound();
 
-  if (!article && primaryClient !== supabase) {
-    const fallbackService = new NewsService(supabase);
-    article = await fallbackService.getArticleBySlug(decodedSlug);
-  }
-
-  if (!article) {
-    notFound();
-  }
+  // Metadata and API previews do not count as readers. Only this page render
+  // increments a database-backed article's counter, atomically.
+  if (serviceReady) await service.recordView(article.id);
 
   const relatedArticles = await service.getRelatedArticles(
     article.slug,
@@ -491,7 +420,7 @@ export default async function NewsArticlePage({
                 </span>
               </div>
               <p className="text-xs text-sx-muted max-w-xl leading-relaxed">
-                Verified against eFootball™ 2027 (v6.0 – v6.1.1) Mobile, Console &amp; PC mechanics and eFootballMarket Kenya escrow safety rules. Independent community platform — not affiliated with Konami Digital Entertainment.
+                Check official in-game notices for current packs and event dates. Konami’s <a href="https://legal.konami.com/games/efootball/terms/tou/202607/en-us.html" target="_blank" rel="noopener noreferrer" className="underline">terms prohibit selling or transferring game accounts</a>; a marketplace check cannot remove that risk. Any checkout protection is limited to eligible orders under our published rules. Independent platform, not affiliated with Konami.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -18,6 +18,8 @@ import {
 import { Button } from "@/components/ui/Button";
 import { formatCurrency } from "@/lib/utils";
 import { formatDisplayPhone, formatWhatsAppPhone } from "@/lib/utils/phone";
+import { refundQueueFallbackPage } from "@/lib/admin/refundQueuePagination";
+import { heldSellerReserve } from "@/lib/admin/heldSellerReserve";
 
 interface AdminOrdersTabProps {
   onFeedback: (fb: { type: "success" | "error"; message: string } | null) => void;
@@ -37,9 +39,12 @@ export function AdminOrdersTab({ onFeedback }: AdminOrdersTabProps) {
   const [orders, setOrders] = useState<any[]>([]);
   const [summary, setSummary] = useState<any>(null);
   const [filter, setFilter] = useState<OrderFilter>("all");
+  const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState(100);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const loadEpoch = useRef(0);
 
   // Modals
   const [refundTarget, setRefundTarget] = useState<any | null>(null);
@@ -50,22 +55,49 @@ export function AdminOrdersTab({ onFeedback }: AdminOrdersTabProps) {
   const [releaseTarget, setReleaseTarget] = useState<any | null>(null);
 
   const loadOrders = useCallback(async () => {
+    const requestId = ++loadEpoch.current;
     setLoading(true);
     try {
-      const res = await fetch(`/api/admin/orders?filter=${filter}`, { cache: "no-store" });
+      const res = await fetch(`/api/admin/orders?filter=${filter}&page=${filter === "refund_pending" ? page : 0}`, { cache: "no-store" });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Could not load orders.");
-      setOrders(data.orders || []);
-      setSummary(data.summary || null);
+      if (!res.ok || !Array.isArray(data.orders) || !data.summary ||
+          !Number.isSafeInteger(data.summary.totalOrders) || data.summary.totalOrders < 0 ||
+          !Number.isSafeInteger(data.summary.refundPending) || data.summary.refundPending < 0) {
+        throw new Error(data.error || "Could not load a complete order queue.");
+      }
+      if (requestId !== loadEpoch.current) return;
+      for (const order of data.orders) {
+        if (filter === "refund_pending" && order.escrow?.escrow_state !== "refund_pending") {
+          throw new Error("Refund page includes an unverified escrow state. Refresh before reconciling payouts.");
+        }
+        if (order.escrow?.escrow_state === "refund_pending") heldSellerReserve(order.escrow);
+      }
+      const effectivePageSize = filter === "refund_pending" ? data.pageSize : 100;
+      const fallbackPage = filter === "refund_pending"
+        ? refundQueueFallbackPage(page, effectivePageSize, data.summary.refundPending, data.orders.length)
+        : null;
+      if (fallbackPage !== null) {
+        setOrders([]);
+        setSummary(null);
+        setPage(fallbackPage);
+        return;
+      }
+      setOrders(data.orders);
+      setSummary(data.summary);
+      setPageSize(effectivePageSize);
     } catch (err: any) {
-      onFeedback({ type: "error", message: err?.message || "Failed to load orders." });
+      if (requestId !== loadEpoch.current) return;
+      setOrders([]);
+      setSummary(null);
+      onFeedback({ type: "error", message: err?.message || "Failed to load orders. Do not treat the queue as clear." });
     } finally {
-      setLoading(false);
+      if (requestId === loadEpoch.current) setLoading(false);
     }
-  }, [filter, onFeedback]);
+  }, [filter, page, onFeedback]);
 
   useEffect(() => {
     void loadOrders();
+    return () => { loadEpoch.current += 1; };
   }, [loadOrders]);
 
   const filtered = useMemo(() => {
@@ -118,14 +150,15 @@ export function AdminOrdersTab({ onFeedback }: AdminOrdersTabProps) {
     return "bg-sx-stone text-sx-muted border-sx-border";
   };
 
+  const recentCounts = summary?.countScope === "recent_orders";
   const filterOptions: { id: OrderFilter; label: string; count?: number }[] = [
-    { id: "all", label: "All Orders", count: summary?.totalOrders },
+    { id: "all", label: "All Orders (recent view)", count: summary?.totalOrders },
     { id: "refund_pending", label: "Refunds Due", count: summary?.refundPending },
-    { id: "in_escrow", label: "In Escrow", count: summary?.inEscrow },
-    { id: "disputed", label: "Disputed", count: summary?.disputed },
-    { id: "ready_release", label: "Expired Window", count: summary?.readyToRelease },
-    { id: "stale_pending", label: "Payment Pending", count: summary?.paymentPending },
-    { id: "completed", label: "Completed", count: summary?.completed },
+    { id: "in_escrow", label: "In Escrow", count: recentCounts ? summary?.inEscrow : undefined },
+    { id: "disputed", label: "Disputed", count: recentCounts ? summary?.disputed : undefined },
+    { id: "ready_release", label: "Expired Window", count: recentCounts ? summary?.readyToRelease : undefined },
+    { id: "stale_pending", label: "Payment Pending", count: recentCounts ? summary?.paymentPending : undefined },
+    { id: "completed", label: "Completed", count: recentCounts ? summary?.completed : undefined },
     { id: "cancelled", label: "Cancelled" },
   ];
 
@@ -169,7 +202,15 @@ export function AdminOrdersTab({ onFeedback }: AdminOrdersTabProps) {
           <button
             key={opt.id}
             type="button"
-            onClick={() => setFilter(opt.id)}
+            onClick={() => {
+              loadEpoch.current += 1;
+              setFilter(opt.id);
+              setPage(0);
+              setSearch("");
+              setOrders([]);
+              setSummary(null);
+              setLoading(true);
+            }}
             className={`px-3 py-1.5 rounded-full border text-xs font-bold transition ${
               filter === opt.id
                 ? "bg-sx-green-tint border-sx-green-border text-sx-green-text"
@@ -184,13 +225,23 @@ export function AdminOrdersTab({ onFeedback }: AdminOrdersTabProps) {
         ))}
       </div>
 
+      {summary && <p role="status" className="rounded-xl border border-sx-amber-border bg-sx-amber-tint p-3 text-xs text-sx-amber-text">
+        {filter === "refund_pending"
+          ? `Refunds Due is an exact queue: ${summary.refundPending} open, showing page ${page + 1} (${orders.length} cases). Search applies only to this page; use the page controls for older refunds.`
+          : `Recent-order preview: ${summary.recentOrdersShown} of ${summary.totalOrders} orders. Status pill counts other than Refunds Due reflect this preview, not the full ledger. Choose Refunds Due for the complete paged refund queue.`}
+      </p>}
       {loading && orders.length === 0 ? (
         <div className="p-10 text-center text-xs text-sx-muted">Loading orders &amp; escrow accounts...</div>
+      ) : !summary ? (
+        <div role="alert" className="rounded-2xl border border-sx-red-border bg-sx-red-tint p-8 text-center text-xs text-sx-red-text">Orders and refund totals could not be confirmed. Retry before deciding the queue is clear.</div>
       ) : filtered.length === 0 ? (
         <div className="rounded-2xl border border-sx-border bg-sx-card p-10 text-center space-y-2">
-          <CheckCircle2 className="w-7 h-7 text-sx-green-text mx-auto" />
-          <p className="text-sm font-bold text-sx-ink">No orders in this view</p>
-          <p className="text-xs text-sx-muted">Adjust filters or search to inspect other transactions.</p>
+          {search.trim() ? <Search className="w-7 h-7 text-sx-muted mx-auto" />
+            : <CheckCircle2 className="w-7 h-7 text-sx-green-text mx-auto" />}
+          <p className="text-sm font-bold text-sx-ink">{search.trim() ? "No matches on this page" : "No orders in this view"}</p>
+          <p className="text-xs text-sx-muted">{search.trim()
+            ? "Search only covers the visible page. Clear it or use the page controls to inspect older cases."
+            : "Adjust filters to inspect other transactions. Only Refunds Due has an exact, paged queue."}</p>
         </div>
       ) : (
         <div className="space-y-3">
@@ -366,6 +417,22 @@ export function AdminOrdersTab({ onFeedback }: AdminOrdersTabProps) {
         </div>
       )}
 
+      {filter === "refund_pending" && summary && summary.refundPending > pageSize && (
+        <div className="flex items-center justify-between gap-4 rounded-xl border border-sx-border bg-sx-card p-3 text-xs text-sx-ink-soft">
+          <span>Page {page + 1} of {Math.ceil(summary.refundPending / pageSize)} · {summary.refundPending} refunds due</span>
+          <div className="flex gap-2">
+            <Button type="button" variant="outline" size="sm" disabled={loading || page === 0}
+              onClick={() => { loadEpoch.current += 1; setOrders([]); setSummary(null); setLoading(true); setPage((value) => value - 1); }}>
+              Previous
+            </Button>
+            <Button type="button" variant="outline" size="sm" disabled={loading || (page + 1) * pageSize >= summary.refundPending}
+              onClick={() => { loadEpoch.current += 1; setOrders([]); setSummary(null); setLoading(true); setPage((value) => value + 1); }}>
+              Next
+            </Button>
+          </div>
+        </div>
+      )}
+
       {/* Modal: Mark Manual Refund Completed */}
       {refundTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
@@ -384,22 +451,34 @@ export function AdminOrdersTab({ onFeedback }: AdminOrdersTabProps) {
               <strong>@{refundTarget.buyer?.username || "buyer"}</strong> (
               {formatDisplayPhone(refundTarget.buyer?.phone_number || "")}). Enter the M-Pesa transaction code after completing the manual transfer.
             </p>
+            <p className="rounded-xl border border-sx-amber-border bg-sx-amber-tint p-3 text-xs text-sx-amber-text">
+              Order gross: {formatCurrency(refundTarget.total_amount, refundTarget.currency || "KES")}. Seller reserve still held: {formatCurrency(
+                heldSellerReserve(refundTarget.escrow), refundTarget.currency || "KES"
+              )}. Confirm the buyer transfer amount, recipient, provider receipt and any platform-fee difference against the payment and claim ledger. This button only records an already-sent transfer; it never sends M-Pesa funds. Stop if the reserve or amounts do not reconcile.
+            </p>
+            {heldSellerReserve(refundTarget.escrow) <= 0 && <p role="alert" className="text-xs font-semibold text-sx-red-text">
+              No held seller reserve remains. Completion is blocked; reconcile the order and already-released funds with finance before acting.
+            </p>}
             <div className="space-y-2">
-              <label className="block text-xs font-semibold text-sx-ink-soft">
+              <label htmlFor="admin-manual-refund-reference" className="block text-xs font-semibold text-sx-ink-soft">
                 M-Pesa Refund Receipt Code (Required)
               </label>
               <input
+                id="admin-manual-refund-reference"
                 type="text"
+                maxLength={64}
                 value={refundRef}
                 onChange={(e) => setRefundRef(e.target.value.toUpperCase())}
                 placeholder="e.g. TKL8A7P2M1"
                 className="w-full rounded-xl border border-sx-border bg-sx-canvas px-3 py-2 text-xs font-mono text-sx-ink focus:outline-none focus:border-sx-green"
               />
-              <label className="block text-xs font-semibold text-sx-ink-soft">
+              <label htmlFor="admin-manual-refund-note" className="block text-xs font-semibold text-sx-ink-soft">
                 Internal Note (Optional)
               </label>
               <input
+                id="admin-manual-refund-note"
                 type="text"
+                maxLength={500}
                 value={refundNote}
                 onChange={(e) => setRefundNote(e.target.value)}
                 placeholder="e.g. Sent via Safaricom M-Pesa directly to buyer"
@@ -415,7 +494,7 @@ export function AdminOrdersTab({ onFeedback }: AdminOrdersTabProps) {
                 variant="danger"
                 size="sm"
                 isLoading={busy}
-                disabled={refundRef.trim().length < 4}
+                disabled={refundRef.trim().length < 4 || heldSellerReserve(refundTarget.escrow) <= 0}
                 onClick={() =>
                   void runAction({
                     action: "mark_refund_completed",

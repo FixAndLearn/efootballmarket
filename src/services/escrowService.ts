@@ -723,7 +723,7 @@ export class EscrowService {
     evidenceUrls?: string[];
     konamiNoticeReference?: string;
   }): Promise<string> {
-    const { data, error } = await this.supabase.rpc("open_account_recall_claim", {
+    const { data, error } = await this.supabase.rpc("open_reserved_account_recall_claim", {
       p_order_id: params.orderId,
       p_claimant_id: params.claimantId,
       p_description: params.description,

@@ -207,6 +207,16 @@ for (const theme of ["light", "dark"] as ThemeMode[]) {
       test(`${route.name} (${route.path}) renders cleanly with high contrast in ${theme} mode`, async ({
         page,
       }, testInfo) => {
+        // Local CI uses placeholder Supabase credentials. The archive now
+        // deliberately returns 5xx rather than claiming an empty/published
+        // index when DB reads cannot be verified; audit it with a configured
+        // data source or against an external deployment instead.
+        if (route.path === "/news" && !process.env.PLAYWRIGHT_BASE_URL &&
+            (!process.env.NEXT_PUBLIC_SUPABASE_URL ||
+             process.env.NEXT_PUBLIC_SUPABASE_URL.includes("placeholder") ||
+             !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY)) {
+          test.skip(true, "News archive requires a configured Supabase source; no partial archive in placeholder CI");
+        }
         if (process.env.PLAYWRIGHT_BASE_URL) {
           test.slow();
         }

@@ -12,34 +12,58 @@ export async function GET(req: NextRequest) {
     if ("error" in ctx) return ctx.error;
     const { admin } = ctx;
 
-    const filter = req.nextUrl.searchParams.get("filter") || "all";
+    const params = req.nextUrl.searchParams;
+    const filter = params.get("filter") || "all";
+    const rawPage = params.get("page") || "0";
+    const allowed = ["all", "refund_pending", "in_escrow", "disputed", "ready_release", "stale_pending", "completed", "cancelled"];
+    if ([...params.keys()].some((key) => !["filter", "page"].includes(key)) ||
+        new Set(params.keys()).size !== params.size || !allowed.includes(filter) ||
+        !/^\d{1,5}$/.test(rawPage) || Number(rawPage) > 10_000 ||
+        (filter !== "refund_pending" && Number(rawPage) !== 0)) {
+      return NextResponse.json({ error: "Invalid order filter or page." }, { status: 400 });
+    }
+    const page = Number(rawPage);
+    const refundPageSize = 100;
+    // Refunds cannot be derived from the 200 most recent orders: a months-old
+    // refund_pending escrow is still due. Page the actual escrow queue and
+    // obtain an exact count, then fetch its corresponding orders by ID.
+    const refundQuery = admin.from("escrow_accounts")
+      .select(filter === "refund_pending" ? "*" : "id", { count: "exact", head: filter !== "refund_pending" })
+      .eq("escrow_state", "refund_pending");
+    const [refundRes, allOrdersRes] = await Promise.all([
+      filter === "refund_pending" ? refundQuery.order("updated_at", { ascending: false })
+        .order("id", { ascending: false })
+        .range(page * refundPageSize, (page + 1) * refundPageSize - 1) : refundQuery,
+      admin.from("orders").select("id", { count: "exact", head: true }),
+    ]);
+    if (refundRes.error || allOrdersRes.error || refundRes.count === null || allOrdersRes.count === null ||
+        (filter === "refund_pending" && !Array.isArray(refundRes.data))) {
+      throw refundRes.error || allOrdersRes.error || new Error("Order queue count unavailable");
+    }
+    const refundRows = filter === "refund_pending" ? refundRes.data || [] : [];
+    const refundIds = refundRows.map((row: any) => row.order_id);
+    const orderColumns = "id, order_number, listing_id, buyer_id, seller_id, total_amount, platform_fee, seller_net_amount, currency, status, order_type, swap_summary, created_at, updated_at, listing:listings(id, title, platform, price, screenshots), buyer:profiles!buyer_id(id, username, phone_number), seller:profiles!seller_id(id, username, phone_number)";
 
     const [ordersRes, escrowsRes, disputesRes, paymentsRes] = await Promise.all([
-      admin
-        .from("orders")
-        .select(
-          "id, order_number, listing_id, buyer_id, seller_id, total_amount, platform_fee, seller_net_amount, currency, status, order_type, swap_summary, created_at, updated_at, listing:listings(id, title, platform, price, screenshots), buyer:profiles!buyer_id(id, username, phone_number), seller:profiles!seller_id(id, username, phone_number)"
-        )
-        .order("created_at", { ascending: false })
-        .limit(200),
-      admin
-        .from("escrow_accounts")
-        .select("*")
-        .order("updated_at", { ascending: false })
-        .limit(250),
-      admin
-        .from("disputes")
-        .select("id, order_id, status, reason, created_at")
+      filter === "refund_pending"
+        ? refundIds.length ? admin.from("orders").select(orderColumns).in("id", refundIds)
+          : Promise.resolve({ data: [], error: null })
+        : admin.from("orders").select(orderColumns).order("created_at", { ascending: false }).limit(200),
+      filter === "refund_pending" ? Promise.resolve(refundRes)
+        : admin.from("escrow_accounts").select("*").order("updated_at", { ascending: false }).limit(250),
+      admin.from("disputes").select("id, order_id, status, reason, created_at")
         .in("status", ["open", "under_review"]),
-      admin
-        .from("payments")
-        .select("id, order_id, status, mpesa_receipt_number, amount, created_at")
-        .order("created_at", { ascending: false })
-        .limit(300),
+      admin.from("payments").select("id, order_id, status, mpesa_receipt_number, amount, created_at")
+        .order("created_at", { ascending: false }).limit(300),
     ]);
 
-    if (ordersRes.error) throw ordersRes.error;
-    if (escrowsRes.error) throw escrowsRes.error;
+    if (ordersRes.error || escrowsRes.error || disputesRes.error || paymentsRes.error ||
+        !Array.isArray(ordersRes.data) || !Array.isArray(escrowsRes.data) ||
+        !Array.isArray(disputesRes.data) || !Array.isArray(paymentsRes.data) ||
+        (filter === "refund_pending" && ordersRes.data.length !== refundRows.length)) {
+      throw ordersRes.error || escrowsRes.error || disputesRes.error || paymentsRes.error ||
+        new Error("Order queue could not be joined completely");
+    }
 
     const escrowByOrder = new Map<string, any>();
     for (const e of escrowsRes.data || []) {
@@ -59,6 +83,7 @@ export async function GET(req: NextRequest) {
     }
 
     const nowMs = Date.now();
+    const refundOrder = new Map(refundIds.map((id: string, index: number) => [id, index]));
     const orders = (ordersRes.data || []).map((o: any) => {
       const escrow = escrowByOrder.get(o.id) || null;
       const openDispute = openDisputeByOrder.get(o.id) || null;
@@ -90,17 +115,20 @@ export async function GET(req: NextRequest) {
         inspectionExpired,
         recallExpired,
       };
-    });
+    }).sort((a: any, b: any) => filter === "refund_pending"
+      ? (refundOrder.get(a.id) ?? 0) - (refundOrder.get(b.id) ?? 0) : 0);
 
     const summary = {
-      totalOrders: orders.length,
+      totalOrders: allOrdersRes.count,
+      countScope: filter === "refund_pending" ? "refund_page" : "recent_orders",
+      recentOrdersShown: filter === "refund_pending" ? null : orders.length,
       paymentPending: orders.filter((o: any) => o.status === "payment_pending").length,
       stalePending: orders.filter((o: any) => o.isStalePending).length,
       inEscrow: orders.filter((o: any) =>
         ["escrow_locked", "seller_delivered", "buyer_reviewing", "recall_window"].includes(o.status)
       ).length,
       disputed: orders.filter((o: any) => o.status === "disputed").length,
-      refundPending: orders.filter((o: any) => o.escrow?.escrow_state === "refund_pending").length,
+      refundPending: refundRes.count,
       readyToRelease: orders.filter((o: any) => o.inspectionExpired || o.recallExpired).length,
       completed: orders.filter((o: any) => o.status === "completed").length,
     };
@@ -121,7 +149,7 @@ export async function GET(req: NextRequest) {
     }
 
     return NextResponse.json(
-      { orders: filteredOrders, summary },
+      { orders: filteredOrders, summary, page, pageSize: filter === "refund_pending" ? refundPageSize : null },
       { headers: { "Cache-Control": "no-store" } }
     );
   } catch (err: any) {
@@ -166,117 +194,31 @@ export async function POST(req: NextRequest) {
     const payload = parsed.data;
 
     if (payload.action === "mark_refund_completed") {
-      const cleanRef = payload.refundReference
-        .toUpperCase()
-        .replace(/[^A-Z0-9_-]/g, "")
-        .slice(0, 64);
-
-      if (cleanRef.length < 4) {
-        return NextResponse.json({ error: "Enter a valid M-Pesa refund code." }, { status: 400 });
+      const cleanRef = payload.refundReference.trim().toUpperCase();
+      if (!/^[A-Z0-9_-]{4,64}$/.test(cleanRef)) {
+        return NextResponse.json({ error: "Enter the exact M-Pesa refund receipt code (4–64 letters, numbers, hyphens or underscores)." }, { status: 400 });
       }
 
-      const { data: order } = await admin
-        .from("orders")
-        .select("id, order_number, buyer_id, seller_id, total_amount, seller_net_amount, status")
-        .eq("id", payload.orderId)
-        .maybeSingle();
-
-      if (!order) {
-        return NextResponse.json({ error: "Order not found." }, { status: 404 });
-      }
-
-      const { data: escrow } = await admin
-        .from("escrow_accounts")
-        .select("*")
-        .eq("order_id", payload.orderId)
-        .maybeSingle();
-
-      if (!escrow || escrow.escrow_state !== "refund_pending") {
-        return NextResponse.json(
-          { error: "This escrow account is not in refund_pending state." },
-          { status: 409 }
-        );
-      }
-
-      const nowIso = new Date().toISOString();
-      const { data: updatedEscrow, error: escrowUpdateErr } = await admin
-        .from("escrow_accounts")
-        .update({
-          escrow_state: "refunded",
-          refunded_at: nowIso,
-          updated_at: nowIso,
-        })
-        .eq("id", escrow.id)
-        .eq("escrow_state", "refund_pending")
-        .select("id")
-        .maybeSingle();
-
-      if (escrowUpdateErr || !updatedEscrow) {
-        return NextResponse.json(
-          { error: "Escrow refund state changed concurrently; refresh and retry." },
-          { status: 409 }
-        );
-      }
-
-      const heldToDeduct = Number(
-        Number(escrow.held_amount || 0) > 0 ? escrow.held_amount : escrow.net_amount || 0
-      );
-
-      if (heldToDeduct > 0) {
-        const { data: sellerProf } = await admin
-          .from("profiles")
-          .select("id, escrow_balance")
-          .eq("id", order.seller_id)
-          .maybeSingle();
-
-        if (sellerProf) {
-          const currentEscrowBal = Number(sellerProf.escrow_balance || 0);
-          const nextEscrowBal = Math.max(0, Number((currentEscrowBal - heldToDeduct).toFixed(2)));
-          await admin
-            .from("profiles")
-            .update({ escrow_balance: nextEscrowBal, updated_at: nowIso })
-            .eq("id", order.seller_id);
+      // The operator has already performed and verified the external transfer.
+      // A single service-only RPC now moves the reserve, escrow state, ledger
+      // entry, buyer notice and audit together. No best-effort wallet writes.
+      const { data: amount, error } = await admin.rpc("complete_manual_buyer_refund", {
+        p_order_id: payload.orderId,
+        p_admin_id: user.id,
+        p_refund_reference: cleanRef,
+        p_note: payload.note || null,
+      });
+      if (error) {
+        console.warn("Manual refund ledger completion failed:", error.code);
+        if (error.code === "23505" || /state changed|not found|insufficient|no valid held reserve|do not match/i.test(error.message)) {
+          return NextResponse.json({ error: "Refund ledger or reference changed. Check the escrow, receipt and audit before retrying; do not send the transfer again." }, { status: 409 });
         }
-
-        await admin.from("escrow_transactions").insert({
-          escrow_id: escrow.id,
-          action_type: "refund_to_buyer",
-          amount: heldToDeduct,
-          balance_after: 0.0,
-          performed_by: user.id,
-          notes: `Manual buyer refund completed (Ref: ${cleanRef})${payload.note ? ` — ${payload.note}` : ""}`,
-        });
+        return NextResponse.json({ error: "Refund ledger completion could not be confirmed. Inspect the escrow and audit before retrying; do not resend the transfer." }, { status: 503 });
       }
-
-      await admin.from("notifications").insert({
-        recipient_id: order.buyer_id,
-        type: "order_update",
-        title: `Refund Sent · Order #${order.order_number}`,
-        message: `Your refund for Order #${order.order_number} has been sent manually (Ref: ${cleanRef}). Check your M-Pesa messages.`,
-        action_url: `/orders/${order.id}`,
-        is_read: false,
-      });
-
-      await writeAdminAuditLog(admin, {
-        actorId: user.id,
-        actorEmail: user.email,
-        action: "ESCROW_MANUAL_REFUND_COMPLETED",
-        resourceType: "escrow_accounts",
-        resourceId: escrow.id,
-        changes: {
-          order_id: order.id,
-          order_number: order.order_number,
-          refund_reference: cleanRef,
-          amount: heldToDeduct,
-          note: payload.note || null,
-        },
-        req,
-      });
-
-      return NextResponse.json({
-        success: true,
-        message: `Marked Order #${order.order_number} refund completed (Ref: ${cleanRef}).`,
-      });
+      if (!Number.isFinite(Number(amount)) || Number(amount) <= 0) {
+        return NextResponse.json({ error: "Refund ledger response was incomplete. Check the escrow and audit before retrying; do not resend the transfer." }, { status: 503 });
+      }
+      return NextResponse.json({ success: true, message: `Refund receipt ${cleanRef} recorded for this order.`, amount: Number(amount) });
     }
 
     if (payload.action === "cancel_abandoned_order") {

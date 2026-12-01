@@ -34,6 +34,7 @@ interface SummaryPayload {
     pendingWithdrawalsSum: number;
     pendingPayments: number;
     refundPending: number;
+    refundReserveSum: number;
     openRecallClaims: number;
     pendingReports: number;
     pendingScammers: number;
@@ -245,6 +246,10 @@ export function AdminActionInbox() {
         })}
       </div>
 
+      {summary && <p className="rounded-xl border border-sx-border bg-sx-subtle px-4 py-3 text-xs text-sx-ink-soft">
+        Exact financial queues: {counts!.pendingWithdrawals} pending/processing payouts totaling {formatCurrency(counts!.pendingWithdrawalsSum)}; {counts!.refundPending} manual buyer refunds with {formatCurrency(counts!.refundReserveSum)} in held <strong>seller reserve</strong>. The reserve is not necessarily the buyer&apos;s gross refund amount; reconcile provider receipts and platform fees separately.
+      </p>}
+
       {/* Priority Queue + Recent Audit Stream */}
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
         <div className="xl:col-span-2 rounded-2xl border border-sx-border bg-sx-card overflow-hidden">
@@ -266,11 +271,21 @@ export function AdminActionInbox() {
             </div>
           ) : (summary?.actionItems?.length ?? 0) === 0 ? (
             <div className="p-10 text-center space-y-2">
-              <CheckCircle2 className="w-8 h-8 text-sx-green-text mx-auto" />
-              <p className="text-sm font-bold text-sx-ink">All queues are clear</p>
-              <p className="text-xs text-sx-muted">
-                No pending listing reviews, open disputes, unverified claims, or payouts require action right now.
-              </p>
+              {(summary?.totalActionNeeded ?? 0) > 0 ? (
+                <>
+                  <AlertTriangle className="w-8 h-8 text-sx-amber-text mx-auto" />
+                  <p className="text-sm font-bold text-sx-ink">Pending work outside this preview</p>
+                  <p className="text-xs text-sx-muted">
+                    {summary!.totalActionNeeded} items are due across the full queues. Use the exact KPI counts above to open each queue; this preview is not a complete ledger.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <CheckCircle2 className="w-8 h-8 text-sx-green-text mx-auto" />
+                  <p className="text-sm font-bold text-sx-ink">All queues are clear</p>
+                  <p className="text-xs text-sx-muted">No pending work is recorded in the available queues.</p>
+                </>
+              )}
             </div>
           ) : (
             <div className="divide-y divide-sx-border">

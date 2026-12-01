@@ -35,8 +35,14 @@ function getCurrentAppOrigin(): string {
 function RegisterForm() {
   const searchParams = useSearchParams();
   const redirect = getSafeRedirectPath(searchParams.get("redirect"));
-  const refParam = (searchParams.get("ref") || "").trim().replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 32);
+  const rawRef = searchParams.get("ref") || "";
+  const refParam = /^[a-z0-9_-]{3,50}$/i.test(rawRef) ? rawRef : "";
   const messageParam = searchParams.get("message");
+  const [referral, setReferral] = useState<{ code: string; state: "checking" | "verified" | "error"; name: string; message: string } | null>(null);
+  // A client-side query-param change must not reuse a verified result (or a
+  // signed cookie promise) from a different inviter while its fetch is pending.
+  const activeReferral = rawRef && refParam && referral?.code === refParam ? referral : null;
+  const referralState = !rawRef ? null : !refParam ? "error" : activeReferral?.state || "checking";
 
   const [fullName, setFullName] = useState("");
   const [username, setUsername] = useState("");
@@ -67,6 +73,28 @@ function RegisterForm() {
   const [resendCooldown, setResendCooldown] = useState(45);
   const [resending, setResending] = useState(false);
   const [resendMessage, setResendMessage] = useState("");
+
+  // Resolve the inviter and set a signed, HttpOnly first-signup cookie BEFORE
+  // email signup or the offsite Google redirect. An arbitrary ?ref= is never
+  // presented as a confirmed inviter.
+  useEffect(() => {
+    if (!rawRef) return;
+    if (!refParam) { setReferral({ code: rawRef, state: "error", name: "", message: "This invitation code is invalid." }); return; }
+    const controller = new AbortController();
+    setReferral({ code: refParam, state: "checking", name: "", message: "" });
+    fetch("/api/invite/capture", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: refParam }), signal: controller.signal,
+    }).then(async (response) => {
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || "Could not verify this invitation.");
+      if (!result.valid || !result.inviterName) throw new Error("Invalid invitation response.");
+      if (!controller.signal.aborted) setReferral({ code: refParam, state: "verified", name: result.inviterName, message: "" });
+    }).catch((error) => {
+      if (!controller.signal.aborted) setReferral({ code: refParam, state: "error", name: "", message: error instanceof Error ? error.message : "Invite verification failed." });
+    });
+    return () => controller.abort();
+  }, [rawRef, refParam]);
 
   // Restore pending OTP state if mobile browser reloaded the tab while user checked Gmail
   useEffect(() => {
@@ -129,6 +157,10 @@ function RegisterForm() {
 
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (rawRef && referralState !== "verified") {
+      setError("Verify this invitation first, or register without a referral link.");
+      return;
+    }
     setLoading(true);
     setError("");
 
@@ -489,9 +521,9 @@ function RegisterForm() {
         </div>
       )}
 
-      {refParam && (
-        <div className="p-3 rounded-xl bg-sx-green-tint border border-sx-green-border text-xs text-sx-green-text">
-          Invited by <strong className="font-bold">@{refParam}</strong>
+      {rawRef && (
+        <div role={referralState === "error" ? "alert" : "status"} className={`rounded-xl border p-3 text-xs ${referralState === "error" ? "border-sx-red-border bg-sx-red-tint text-sx-red-text" : "border-sx-green-border bg-sx-green-tint text-sx-green-text"}`}>
+          {referralState === "checking" ? "Verifying invitation…" : referralState === "verified" ? <>Invited by <strong>@{activeReferral?.name}</strong>. Credit is recorded only after a new account verifies its email.</> : <>{activeReferral?.message || "This invitation code is invalid."} <button type="button" className="font-bold underline" onClick={() => window.location.reload()}>Retry</button> or <Link href="/register" className="font-bold underline">register without using this link</Link>.</>}
         </div>
       )}
 
@@ -501,7 +533,7 @@ function RegisterForm() {
         label="Sign up with Google"
         intent="signup"
         consentConfirmed={termsAccepted && ageConfirmed}
-        disabled={!termsAccepted || !ageConfirmed}
+        disabled={!termsAccepted || !ageConfirmed || Boolean(rawRef && referralState !== "verified")}
       />
       {(!termsAccepted || !ageConfirmed) && (
         <p className="text-center text-[11px] text-sx-muted">
@@ -639,7 +671,7 @@ function RegisterForm() {
           </span>
         </label>
 
-        <Button type="submit" variant="primary" size="lg" className="w-full font-bold" isLoading={loading}>
+        <Button type="submit" variant="primary" size="lg" className="w-full font-bold" isLoading={loading} disabled={Boolean(rawRef && referralState !== "verified")}>
           Create Account
         </Button>
       </form>

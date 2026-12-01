@@ -206,6 +206,10 @@ export async function sendUserInvitationEmail(params: {
   inviteUrl: string;
   personalMessage?: string;
 }) {
+  const safeName = escapeEmailHtml(params.inviterName);
+  const safeMessage = params.personalMessage ? escapeEmailHtml(params.personalMessage) : "";
+  const safeCode = escapeEmailHtml(params.inviteCode);
+  const safeUrl = escapeEmailHtml(params.inviteUrl);
   const html = `
     <!DOCTYPE html>
     <html>
@@ -232,33 +236,32 @@ export async function sendUserInvitationEmail(params: {
                   <td style="padding: 32px 32px 24px;">
                     <h2 style="margin: 0 0 12px; font-size: 18px; font-weight: 700; color: #f8fafc;">You've Been Invited!</h2>
                     <p style="margin: 0 0 16px; font-size: 14px; line-height: 1.6; color: #cbd5e1;">
-                      <strong>${params.inviterName}</strong> has invited you to join eFootballMarket, a marketplace for seller-listed eFootball accounts. Account contents are not pre-audited; buyer protection applies only to eligible orders placed from a published listing and paid through marketplace checkout.
+                      <strong>${safeName}</strong> has invited you to join eFootballMarket, a marketplace for seller-listed eFootball accounts. Account contents are not pre-audited; buyer protection applies only to eligible orders placed from a published listing and paid through marketplace checkout.
                     </p>
 
-                    ${
-                      params.personalMessage
+                    ${safeMessage
                         ? `<div style="background-color: #0b1324; border-left: 4px solid #3b82f6; border-radius: 8px; padding: 14px 16px; margin: 20px 0; font-size: 13px; color: #94a3b8; font-style: italic;">
-                            "${params.personalMessage}"
+                            "${safeMessage}"
                           </div>`
-                        : ""
-                    }
+                        : ""}
 
                     <!-- Highlights Box -->
                     <div style="background-color: #0b1324; border: 1px solid #1e293b; border-radius: 12px; padding: 18px; margin: 20px 0;">
                       <p style="margin: 0 0 10px; font-size: 13px; font-weight: 700; color: #10b981;">What you get:</p>
                       <p style="margin: 4px 0; font-size: 13px; color: #cbd5e1;">1. Buyer protection for eligible marketplace checkout orders</p>
-                      <p style="margin: 4px 0; font-size: 13px; color: #cbd5e1;">2. 24-hour inspection for eligible marketplace orders</p>
-                      <p style="margin: 4px 0; font-size: 13px; color: #cbd5e1;">3. Konami ID transfer checklist and anti-scam guidance</p>
+                      <p style="margin: 4px 0; font-size: 13px; color: #cbd5e1;">2. A policy-defined inspection window for eligible marketplace orders</p>
+                      <p style="margin: 4px 0; font-size: 13px; color: #cbd5e1;">3. Konami account-risk and anti-scam guidance</p>
                     </div>
+                    <p style="font-size: 12px; line-height: 1.6; color: #fbbf24;">Konami's terms prohibit account sales and transfers except as expressly permitted. Marketplace checks cannot override those restrictions or guarantee access. <a href="https://legal.konami.com/games/efootball/terms/tou/202607/en-us.html" style="color: #fbbf24;">Read Konami's terms</a> before you proceed.</p>
 
                     <div style="text-align: center; margin: 28px 0 16px;">
-                      <a href="${params.inviteUrl}" style="background-color: #22c55e; color: #0b1220; padding: 14px 28px; border-radius: 10px; text-decoration: none; font-weight: 800; font-size: 14px; display: inline-block; box-shadow: 0 4px 14px rgba(34,197,94,0.35);">
+                      <a href="${safeUrl}" style="background-color: #22c55e; color: #0b1220; padding: 14px 28px; border-radius: 10px; text-decoration: none; font-weight: 800; font-size: 14px; display: inline-block; box-shadow: 0 4px 14px rgba(34,197,94,0.35);">
                         Accept Invitation &amp; Join Market
                       </a>
                     </div>
 
                     <p style="margin: 16px 0 0; font-size: 12px; color: #64748b; text-align: center;">
-                      Invite code: <strong style="color: #f59e0b;">${params.inviteCode}</strong>
+                      Invite code: <strong style="color: #f59e0b;">${safeCode}</strong>
                     </p>
                   </td>
                 </tr>
@@ -283,8 +286,8 @@ export async function sendUserInvitationEmail(params: {
     to: params.toEmail,
     subject: `${params.inviterName} invited you to eFootball Market Kenya`,
     html,
-    text: `${params.inviterName} has invited you to eFootball Market Kenya. Join here: ${params.inviteUrl}`,
-    idempotencyKey: `invite-${params.inviteCode}-${Date.now()}`,
+    text: `${params.inviterName} has invited you to eFootball Market Kenya. Konami's terms prohibit selling or transferring game accounts except as expressly permitted; marketplace checks cannot override them. Read https://legal.konami.com/games/efootball/terms/tou/202607/en-us.html. Join here: ${params.inviteUrl}`,
+    idempotencyKey: `invite-${params.inviteCode}`,
   });
 }
 

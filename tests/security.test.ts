@@ -271,7 +271,8 @@ test("Regression guards for profile upsert bug, scammer check constraint, and us
   assert.equal(adminListingsRoute.includes('status: "cancelled"'), false);
 
   const scammersRoute = readRepoFile("src/app/api/admin/scammers/route.ts");
-  assert.equal(scammersRoute.includes('nextStatus = action === "verify" ? "verified" : "dismissed"'), true);
+  assert.equal(scammersRoute.includes('action === "remove" ? "appealed_removed" : "dismissed"'), true);
+  assert.equal(scammersRoute.includes('isSafePublicIncidentSummary'), true);
   assert.equal(scammersRoute.includes('verified_status: "rejected"'), false);
 
   const scammerTab = readRepoFile("src/components/admin/AdminScammerTab.tsx");
@@ -299,7 +300,6 @@ test("Every isUserAdmin call passes is_suspended and SEO 404 guards remain intac
 
   for (const rel of [
     "src/app/(marketplace)/listings/[id]/page.tsx",
-    "src/app/(marketplace)/news/[slug]/page.tsx",
     "src/app/(marketplace)/orders/[id]/page.tsx",
     "src/app/(marketplace)/u/[username]/page.tsx",
   ]) {
@@ -327,6 +327,12 @@ test("Every isUserAdmin call passes is_suspended and SEO 404 guards remain intac
       `${rel} must check is_suspended`
     );
   }
+
+  const newsPage = readRepoFile("src/app/(marketplace)/news/[slug]/page.tsx");
+  assert.equal(newsPage.includes("isValidNewsIdentifier(slug)"), true);
+  assert.equal(newsPage.includes("notFound()"), true);
+  assert.equal(newsPage.includes("safelyDecodeSlug"), false, "Next.js route params are already decoded");
+  assert.equal(newsPage.includes("recordView(article.id)"), true);
 
   const migrationSql = readRepoFile("supabase/migrations/20261129_security_and_integrity_hardening.sql");
   assert.equal(
@@ -406,7 +412,7 @@ test("Site-wide visual, asset, and UX regression guards hold", () => {
   assert.equal(readRepoFile("src/app/(marketplace)/orders/[id]/page.tsx").includes("isUserAdmin"), true);
   assert.equal(readRepoFile("src/app/(marketplace)/orders/[id]/chat/page.tsx").includes("isUserAdmin"), true);
   assert.equal(readRepoFile("src/app/(marketplace)/pay/[id]/page.tsx").includes('listing.status !== "published"'), true);
-  assert.equal(readRepoFile("src/app/(marketplace)/news/[slug]/page.tsx").includes("safelyDecodeSlug"), true);
+  assert.equal(readRepoFile("src/app/(marketplace)/news/[slug]/page.tsx").includes("safeNewsLink"), true);
 
   // Walkthrough clip & legal TOC regression checks
   const clipPath = path.join(ROOT, "public/videos/konami-id-escrow-guide.webp");
@@ -1482,7 +1488,6 @@ test("Security, RLS, system_settings wiring, and payment hygiene audit regressio
 
   for (const guardedRoute of [
     "src/app/api/listings/route.ts",
-    "src/app/api/invite/route.ts",
     "src/app/api/listings/availability/route.ts",
     "src/app/api/offers/route.ts",
     "src/services/escrowService.ts",
@@ -1494,6 +1499,11 @@ test("Security, RLS, system_settings wiring, and payment hygiene audit regressio
       `${guardedRoute} must use get_my_profile() instead of direct restricted profile selects`
     );
   }
+  const invitationRoute = readRepoFile("src/app/api/invite/route.ts");
+  assert.equal(invitationRoute.includes("hasServiceRoleKey()"), true);
+  assert.equal(invitationRoute.includes("supabase.auth.getUser()"), true);
+  assert.equal(invitationRoute.includes('admin.from("profiles")'), true,
+    "Private inviter fields must come from a service-role client after auth");
 });
 
 test("Page 8 Seller Hub, Listing Creation, Edit Listing, and Payout safeguards (Section 21)", () => {
@@ -1582,8 +1592,6 @@ test("Pages 9-10 fallback resilience, buyer confirm modal, audit trail, and look
     "src/app/api/orders/[id]/route.ts",
     "src/app/api/orders/[id]/rate/route.ts",
     "src/app/api/escrow/dispute/route.ts",
-    "src/app/api/news/route.ts",
-    "src/app/api/news/[id]/route.ts",
   ]) {
     const src = readRepoFile(file);
     assert.equal(
@@ -1591,6 +1599,10 @@ test("Pages 9-10 fallback resilience, buyer confirm modal, audit trail, and look
       true,
       `${file} must use getCallerProfileSafe() for private profile role/suspension checks`
     );
+  }
+  for (const file of ["src/app/api/news/route.ts", "src/app/api/news/[id]/route.ts"]) {
+    assert.equal(readRepoFile(file).includes("requireAdminContext({ requireServiceRole: true })"), true,
+      `${file} must enforce the centralized private admin role/suspension gate`);
   }
 
   const buyerDashSrc = readRepoFile("src/components/dashboard/BuyerDashboardView.tsx");
@@ -1949,7 +1961,10 @@ test("Page 10 follow-up: private support case validation, access boundaries and 
   assert.match(adminRoute, /recipient_id: updated\.user_id/);
   assert.match(adminRoute, /catch \{\s*\/\/ Never tell staff a saved update failed/, "A notification outage must not turn a saved update into a false failure");
   const summaryRoute = readRepoFile("src/app/api/admin/summary/route.ts");
-  assert.match(summaryRoute, /openSupportRes\.error \|\| openSupportRowsRes\.error/);
+  assert.match(summaryRoute, /openSupportRes, pendingPaymentsRes/);
+  assert.match(summaryRoute, /openSupportRowsRes, pendingWithdrawalRowsRes/);
+  assert.match(summaryRoute, /countResults\.some\(\(res\) => res\.error \|\| !Number\.isSafeInteger\(res\.count\)/);
+  assert.match(summaryRoute, /rowResults\.some\(\(res\) => res\.error \|\| !Array\.isArray\(res\.data\)\)/);
   assert.match(readRepoFile("src/components/admin/AdminActionInbox.tsx"), /Queue counts and audit data are unavailable, not zero/);
   assert.match(readRepoFile("src/components/admin/AdminSidebar.tsx"), /Queue counts unavailable/);
   assert.ok(readRepoFile("src/app/privacy/page.tsx").includes("Private Support Cases"));

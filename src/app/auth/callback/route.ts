@@ -14,6 +14,7 @@ import {
 import { isKenyanMobileNumber, normalizePhoneNumber } from "@/lib/utils/phone";
 import { dispatchAdminWhatsAppAlert } from "@/lib/notifications/adminAlert";
 import { claimIdempotencyKey, completeIdempotencyKey } from "@/lib/security/rateLimiter";
+import { claimReferralForNewUser, REFERRAL_COOKIE } from "@/lib/referrals/attribution";
 
 export const dynamic = "force-dynamic";
 
@@ -306,6 +307,12 @@ export async function GET(request: NextRequest) {
 
     if (redirectedMissingGoogleAccount) {
       await endExchangedSession();
+    } else if (profileNeedsCompletion !== null && redirectTarget !== "/reset-password") {
+      const attribution = await claimReferralForNewUser(request, user.id);
+      if (attribution === "recorded" || attribution === "already_recorded" || attribution === "ineligible") {
+        response.cookies.set(REFERRAL_COOKIE, "", { path: "/", maxAge: 0 });
+      }
+      if (attribution === "unavailable") console.warn("Could not record referral after auth callback; sync-profile can retry.");
     }
 
     // A password-recovery exchange must reach its reset form first; profile

@@ -45,6 +45,7 @@ function ProfileContent() {
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
   const [username, setUsername] = useState("");
+  const [savedInviteUsername, setSavedInviteUsername] = useState("");
   const [phoneNumber, setPhoneNumber] = useState("");
   const [isVerifiedSeller, setIsVerifiedSeller] = useState(false);
   const [createdAt, setCreatedAt] = useState("");
@@ -108,6 +109,7 @@ function ProfileContent() {
           setFirstName(profile.first_name || "");
           setLastName(profile.last_name || "");
           setUsername(profile.username || "");
+          setSavedInviteUsername(profile.is_suspended ? "" : (profile.username || ""));
           setPhoneNumber(
             profile.phone_number && profile.phone_number !== "+254700000000"
               ? profile.phone_number
@@ -116,6 +118,7 @@ function ProfileContent() {
           setIsVerifiedSeller(profile.is_verified_seller || false);
           setProfileSetupReminder(setupWasRequested && getMissingProfileDetails(profile, user.email).length > 0);
         } else {
+          setSavedInviteUsername("");
           const meta = user.user_metadata || {};
           setFirstName(meta.first_name || "");
           setLastName(meta.last_name || "");
@@ -228,6 +231,7 @@ function ProfileContent() {
       }
 
       setUsername(cleanUsername);
+      setSavedInviteUsername(cleanUsername);
       if (profileSetupMode) {
         await finishProfileSetup();
       } else {
@@ -671,7 +675,7 @@ function ProfileContent() {
               <input
                 type="text"
                 readOnly
-                value={`${appOrigin}/register?ref=${encodeURIComponent(username || "you")}`}
+                value={savedInviteUsername ? `${appOrigin}/invite?ref=${encodeURIComponent(savedInviteUsername)}` : "Complete your profile to enable invites"}
                 className="flex-1 bg-sx-canvas border border-sx-border rounded-lg px-3 py-2 text-xs text-sx-ink font-mono select-all focus:outline-none"
               />
               <Button
@@ -679,7 +683,8 @@ function ProfileContent() {
                 variant="secondary"
                 size="sm"
                 onClick={async () => {
-                  const link = `${appOrigin}/register?ref=${encodeURIComponent(username || "you")}`;
+                  if (!savedInviteUsername) return;
+                  const link = `${appOrigin}/invite?ref=${encodeURIComponent(savedInviteUsername)}`;
                   try {
                     await navigator.clipboard.writeText(link);
                     setCopiedLink(true);
@@ -689,6 +694,7 @@ function ProfileContent() {
                   }
                 }}
                 className="shrink-0"
+                disabled={!savedInviteUsername}
               >
                 {copiedLink ? <Check className="w-3.5 h-3.5 text-sx-green-text" /> : <Copy className="w-3.5 h-3.5" />}
                 <span>{copiedLink ? "Copied" : "Copy"}</span>
@@ -698,10 +704,12 @@ function ProfileContent() {
             <button
               type="button"
               onClick={() => {
-                const text = `Join me on eFootballMarket.co.ke to browse seller-listed Konami eFootball squads. Account contents are not pre-audited; buyer protection applies only to eligible orders from published listings paid through marketplace checkout: ${appOrigin}/register?ref=${encodeURIComponent(username || "you")}`;
+                if (!savedInviteUsername) return;
+                const text = `Join me on eFootballMarket.co.ke to browse seller-listed Konami eFootball squads. Account contents are not pre-audited; buyer protection applies only to eligible orders from published listings paid through marketplace checkout: ${appOrigin}/invite?ref=${encodeURIComponent(savedInviteUsername)}`;
                 window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`, "_blank", "noopener,noreferrer");
               }}
-              className="w-full py-2.5 px-4 rounded-lg bg-[#25D366] hover:bg-[#20bd5a] text-slate-950 font-extrabold flex items-center justify-center gap-2 text-xs transition-colors"
+              disabled={!savedInviteUsername}
+              className="w-full py-2.5 px-4 rounded-lg bg-[#25D366] hover:bg-[#20bd5a] text-slate-950 font-extrabold flex items-center justify-center gap-2 text-xs transition-colors disabled:opacity-50"
             >
               <MessageCircle className="w-4 h-4" />
               <span>Share Invite on WhatsApp</span>

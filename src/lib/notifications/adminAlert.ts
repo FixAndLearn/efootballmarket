@@ -27,6 +27,7 @@ export type AdminEventType =
   | "ESCROW_RELEASED"
   | "DISPUTE_OPENED"
   | "POST_RELEASE_DISPUTE_OPENED"
+  | "SCAM_REPORT_SUBMITTED"
   | "NEW_OFFER_SUBMITTED"
   | "AVAILABILITY_PING"
   | "WANTED_REQUEST_POSTED"
@@ -126,6 +127,14 @@ export function formatAdminWhatsAppMessage(payload: AdminAlertPayload): string {
         `*Squad:* ${payload.listingTitle}`,
         `*Net to Seller:* ${formattedAmount}`,
         `*Result:* Deal complete without disputes!`,
+      ];
+      break;
+
+    case "SCAM_REPORT_SUBMITTED":
+      header = "*PRIVATE FRAUD REPORT — REVIEW NEEDED*";
+      lines = [
+        payload.details || "A report is waiting in the private moderation queue.",
+        "*Action:* Review evidence in the admin Scammer Reports queue before publishing anything.",
       ];
       break;
 
@@ -277,6 +286,7 @@ export async function dispatchAdminWhatsAppAlert(payload: AdminAlertPayload): Pr
     "NEW_OFFER_SUBMITTED",
     "DISPUTE_OPENED",
     "POST_RELEASE_DISPUTE_OPENED",
+    "SCAM_REPORT_SUBMITTED",
     "WITHDRAWAL_REQUESTED",
   ]);
   if (!ADMIN_EMAIL_EVENTS.has(payload.eventType)) return;

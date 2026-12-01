@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { parseFraudLookup } from "@/lib/fraud/lookup";
 import { Input } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
 import { Search, ShieldAlert, AlertTriangle, Flag, Mail, X } from "lucide-react";
@@ -18,10 +19,13 @@ interface ScammerReport {
 
 export function ScammerLookupTool() {
   const [query, setQuery] = useState("");
+  const [searchedQuery, setSearchedQuery] = useState("");
+  const lookupController = useRef<AbortController | null>(null);
   const [searched, setSearched] = useState(false);
   const [loading, setLoading] = useState(false);
   const [lookupError, setLookupError] = useState("");
   const [matches, setMatches] = useState<ScammerReport[]>([]);
+  const [totalMatches, setTotalMatches] = useState(0);
   const [showReportForm, setShowReportForm] = useState(false);
   const [reportPhone, setReportPhone] = useState("");
   const [reportAlias, setReportAlias] = useState("");
@@ -31,10 +35,14 @@ export function ScammerLookupTool() {
   const [reporterContact, setReporterContact] = useState("");
   const [submittingReport, setSubmittingReport] = useState(false);
   const [reportNotice, setReportNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [submittedReportId, setSubmittedReportId] = useState("");
+
+  useEffect(() => () => lookupController.current?.abort(), []);
 
   const handleReportSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setReportNotice(null);
+    setSubmittedReportId("");
     setSubmittingReport(true);
     try {
       const res = await fetch("/api/scammers", {
@@ -51,9 +59,11 @@ export function ScammerLookupTool() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Could not submit report.");
+      if (!data.reportId) throw new Error("Submission was not confirmed. Contact moderation before trying again.");
+      setSubmittedReportId(data.reportId);
       setReportNotice({
         ok: true,
-        text: data.message || "Submitted for moderator verification.",
+        text: `Private case ${data.reportId} recorded. Include this ID when sending screenshots to moderation. The report is not public.`,
       });
       setReportPhone("");
       setReportAlias("");
@@ -69,11 +79,9 @@ export function ScammerLookupTool() {
   const openOnlineReport = () => {
     const clean = query.trim();
     if (clean) {
-      if (/^[+\d\s-]{6,}$/.test(clean) && !reportPhone) {
-        setReportPhone(clean);
-      } else if (!reportAlias && !reportPhone) {
-        setReportAlias(clean);
-      }
+      const parsed = parseFraudLookup(clean);
+      if (parsed?.kind === "phone" && !reportPhone) setReportPhone(clean);
+      if (parsed?.kind === "alias" && !reportAlias) setReportAlias(clean);
     }
     setShowReportForm(true);
     setTimeout(() => {
@@ -85,28 +93,39 @@ export function ScammerLookupTool() {
     e.preventDefault();
     const cleanQuery = query.trim();
     if (!cleanQuery) return;
-    if (cleanQuery.length < 3) {
-      setLookupError("Enter at least 3 characters (phone digits or @username) to search.");
+    if (!parseFraudLookup(cleanQuery)) {
+      setLookupError("Enter a complete phone number or an exact @handle (at least 3 characters).");
       setSearched(false);
       return;
     }
 
+    lookupController.current?.abort();
+    const controller = new AbortController();
+    lookupController.current = controller;
     setLoading(true);
     setLookupError("");
     try {
-      const res = await fetch(`/api/scammers?q=${encodeURIComponent(cleanQuery)}`);
+      const res = await fetch(`/api/scammers?q=${encodeURIComponent(cleanQuery)}`, { signal: controller.signal, cache: "no-store" });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data.error || "Could not complete lookup right now. Please try again.");
-      }
-      setMatches(Array.isArray(data.scammers) ? data.scammers : []);
+      if (controller.signal.aborted) return;
+      if (!res.ok) throw new Error(data.error || "Lookup unavailable. Do not treat this as a clean result.");
+      if (!Array.isArray(data.scammers) || !Number.isSafeInteger(data.total) || data.total < data.scammers.length ||
+          (data.total > 0 && data.scammers.length === 0)) throw new Error("Incomplete lookup response. Retry before trading.");
+      setMatches(data.scammers);
+      setTotalMatches(data.total);
+      setSearchedQuery(cleanQuery);
       setSearched(true);
     } catch (err: any) {
+      if (controller.signal.aborted) return;
       setMatches([]);
+      setTotalMatches(0);
       setSearched(false);
-      setLookupError(err?.message || "Lookup service temporarily unavailable. Please try again.");
+      setLookupError(err?.message || "Lookup unavailable. Do not treat this as a clean result.");
     } finally {
-      setLoading(false);
+      if (lookupController.current === controller) {
+        setLoading(false);
+        lookupController.current = null;
+      }
     }
   };
 
@@ -122,11 +141,11 @@ export function ScammerLookupTool() {
             Check a Phone Number or Handle Before Trading
           </h2>
           <p className="text-xs sm:text-sm text-sx-muted">
-            Search verified reports of off-platform M-Pesa fraud or post-sale Konami ID recovery.
+            Search moderator-reviewed incident reports. A matching phone or handle does not establish who controls it today.
           </p>
         </div>
         <span className="text-[11px] font-mono text-sx-muted shrink-0">
-          Index Reviewed: Nov 2026
+          Reviewed reports only · no result is not a safety guarantee
         </span>
       </div>
 
@@ -137,7 +156,11 @@ export function ScammerLookupTool() {
             placeholder="Enter phone number (e.g. 0712...) or @username"
             value={query}
             onChange={(e) => {
+              lookupController.current?.abort();
+              setLoading(false);
               setQuery(e.target.value);
+              setMatches([]);
+              setTotalMatches(0);
               setSearched(false);
               setLookupError("");
             }}
@@ -148,10 +171,13 @@ export function ScammerLookupTool() {
               type="button"
               aria-label="Clear search query"
               onClick={() => {
+                lookupController.current?.abort();
+                setLoading(false);
                 setQuery("");
                 setSearched(false);
                 setLookupError("");
                 setMatches([]);
+                setTotalMatches(0);
               }}
               className="absolute right-3 top-1/2 -translate-y-1/2 p-1 rounded-full text-sx-muted hover:text-sx-ink hover:bg-sx-stone"
             >
@@ -179,10 +205,10 @@ export function ScammerLookupTool() {
                 <AlertTriangle className="w-6 h-6 text-sx-red-text shrink-0 mt-0.5" />
                 <div>
                   <h3 className="text-base font-bold text-sx-red-text">
-                    High Risk: {matches.length} Verified Incident {matches.length === 1 ? "Report" : "Reports"} Found
+                    {totalMatches} Reviewed Incident {totalMatches === 1 ? "Report" : "Reports"} Matched
                   </h3>
                   <p className="text-xs font-medium text-sx-ink-soft mt-0.5">
-                    Do NOT send direct M-Pesa transfers to this number or handle.
+                    Showing {matches.length}{totalMatches > matches.length ? " most recent matches" : " matches"}. Numbers and handles can change owners; a match is not proof about their current holder. Never send a direct M-Pesa payment to a stranger.
                   </p>
                 </div>
               </div>
@@ -226,7 +252,7 @@ export function ScammerLookupTool() {
                 <AlertTriangle className="w-5 h-5 text-sx-amber-text shrink-0 mt-0.5" />
                 <div className="space-y-1.5">
                   <h3 className="text-sm font-bold text-sx-ink">
-                    No Reports on File for &ldquo;{query}&rdquo; — Not a Safety Guarantee
+                    No Reports on File for &ldquo;{searchedQuery}&rdquo; — Not a Safety Guarantee
                   </h3>
                   <p className="text-xs text-sx-ink-soft leading-relaxed">
                     Scammers change SIM cards and handles frequently. Even with zero prior reports, <strong>never pay a personal M-Pesa number</strong>. Buyer protection applies only to orders created and paid through checkout on a published marketplace listing; direct social-media deals are not covered.
@@ -276,7 +302,9 @@ export function ScammerLookupTool() {
           <button
             type="button"
             onClick={() => {
-              if (query && !reportPhone) setReportPhone(query);
+              const parsed = parseFraudLookup(query);
+              if (parsed?.kind === "phone" && !reportPhone) setReportPhone(query);
+              if (parsed?.kind === "alias" && !reportAlias) setReportAlias(query);
               setShowReportForm((v) => !v);
             }}
             className="inline-flex items-center gap-1.5 font-bold text-sx-red-text hover:underline"
@@ -303,6 +331,7 @@ export function ScammerLookupTool() {
             </p>
             {reportNotice && (
               <div
+                role={reportNotice.ok ? "status" : "alert"}
                 className={`p-3 rounded-lg text-xs font-semibold ${
                   reportNotice.ok
                     ? "bg-sx-green-tint border border-sx-green-border text-sx-green-text"
@@ -314,36 +343,50 @@ export function ScammerLookupTool() {
             )}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <Input
-                placeholder="Scammer phone (0712...)"
+                aria-label="Reported phone number"
+                placeholder="Reported phone (0712...)"
                 value={reportPhone}
+                maxLength={32}
                 onChange={(e) => setReportPhone(e.target.value)}
               />
               <Input
+                aria-label="Reported handle"
                 placeholder="Username / Handle (@...)"
                 value={reportAlias}
+                maxLength={100}
                 onChange={(e) => setReportAlias(e.target.value)}
               />
               <Input
+                aria-label="Platform where the incident occurred"
                 placeholder="Platform (WhatsApp, TikTok, TG)"
                 value={reportPlatform}
+                maxLength={80}
                 onChange={(e) => setReportPlatform(e.target.value)}
               />
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <Input
+                aria-label="Reported amount lost in KES"
                 type="number"
+                min={0}
+                max={1_000_000_000}
                 placeholder="Amount lost in KES (optional)"
                 value={reportAmount}
                 onChange={(e) => setReportAmount(e.target.value)}
               />
               <Input
+                aria-label="Your private contact for moderator follow-up"
                 placeholder="Your WhatsApp / Email (for moderator follow-up)"
                 value={reporterContact}
+                maxLength={100}
                 onChange={(e) => setReporterContact(e.target.value)}
               />
             </div>
             <textarea
               required
+              aria-label="Factual incident summary"
+              minLength={15}
+              maxLength={1200}
               rows={3}
               value={reportSummary}
               onChange={(e) => setReportSummary(e.target.value)}
@@ -353,7 +396,7 @@ export function ScammerLookupTool() {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <a
                 href={`https://wa.me/254105472373?text=${encodeURIComponent(
-                  "Hello eFootballMarket Moderation, I submitted an online scam report and want to attach screenshot proof:"
+                  `Hello eFootballMarket Moderation, I submitted private scam report ${submittedReportId || "(include my report ID)"} and want to attach screenshot proof.`
                 )}`}
                 target="_blank"
                 rel="noopener noreferrer"

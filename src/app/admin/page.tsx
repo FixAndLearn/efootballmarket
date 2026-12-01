@@ -95,6 +95,7 @@ function AdminControlCenterContent() {
   const [disputes, setDisputes] = useState<any[]>([]);
   const [users, setUsers] = useState<any[]>([]);
   const [articles, setArticles] = useState<NewsArticle[]>([]);
+  const [newsLoadError, setNewsLoadError] = useState("");
   const [withdrawals, setWithdrawals] = useState<any[]>([]);
   const [b2cConfigured, setB2cConfigured] = useState(false);
 
@@ -172,11 +173,14 @@ function AdminControlCenterContent() {
   const loadNews = useCallback(async () => {
     setTabLoading(true);
     try {
-      const res = await fetch("/api/news", { cache: "no-store" });
-      if (res.ok) {
-        const data = await res.json();
-        setArticles(data.articles || []);
-      }
+      const res = await fetch("/api/news?mode=staff", { cache: "no-store" });
+      if (!res.ok) throw new Error("Editorial library is unavailable. Refresh before editing or publishing.");
+      const data = await res.json();
+      if (!Array.isArray(data.articles)) throw new Error("Editorial library response was incomplete.");
+      setArticles(data.articles);
+      setNewsLoadError("");
+    } catch (err) {
+      setNewsLoadError(err instanceof Error ? err.message : "Could not load the editorial library.");
     } finally {
       setTabLoading(false);
     }
@@ -718,13 +722,15 @@ function AdminControlCenterContent() {
         )
       )}
 
-      {activeTab === "news" && (
-        <AdminBloggerStudio
-          articles={articles}
-          onRefresh={() => void loadNews()}
-          onFeedback={setFeedback}
-        />
-      )}
+      {activeTab === "news" && (newsLoadError ? (
+        <div role="alert" className="rounded-xl border border-sx-red-border bg-sx-red-tint p-5 text-sm text-sx-red-text">
+          {newsLoadError} <button type="button" onClick={() => void loadNews()} className="ml-2 font-bold underline">Retry</button>
+        </div>
+      ) : tabLoading ? (
+        <p className="p-6 text-sm text-sx-muted">Loading the editorial library…</p>
+      ) : (
+        <AdminBloggerStudio articles={articles} onRefresh={() => void loadNews()} onFeedback={setFeedback} />
+      ))}
 
       {activeTab === "whatsapp" && <AdminWhatsAppChannelQueue />}
 

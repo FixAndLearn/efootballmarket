@@ -13,7 +13,9 @@ import {
   Sparkles,
 } from "lucide-react";
 import Link from "next/link";
-import { Suspense, useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { useAuth } from "@/hooks/useAuth";
+import { isKenyanMobileNumber } from "@/lib/utils/phone";
 import { useRouter } from "next/navigation";
 
 type VerificationRequest = {
@@ -42,6 +44,9 @@ const statusLabels: Record<string, string> = {
 
 function SellerVerificationContent() {
   const router = useRouter();
+  const { user, loading: authLoading } = useAuth();
+  const accountId = user?.id;
+  const requestEpoch = useRef(0);
   const [data, setData] = useState<VerificationData | null>(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -53,32 +58,60 @@ function SellerVerificationContent() {
   const [agreesToLiveCheck, setAgreesToLiveCheck] = useState(false);
 
   const loadStatus = useCallback(async () => {
+    const epoch = ++requestEpoch.current;
+    setLoading(true);
+    setError("");
     try {
       const response = await fetch("/api/seller-verification", { cache: "no-store" });
+      if (epoch !== requestEpoch.current) return;
       if (response.status === 401) {
         router.push("/login?redirect=/seller/verification");
         return;
       }
       const result = await response.json().catch(() => ({}));
+      if (epoch !== requestEpoch.current) return;
       if (!response.ok) throw new Error(result.error || "Could not load your verification status.");
+      if (!result.profile || !Array.isArray(result.requests)) throw new Error("Incomplete verification status. Please retry.");
       setData(result);
+      if (result.requests[0]?.status === "needs_info") {
+        setGameDisplayName(result.requests[0].game_display_name);
+        setPlatform(result.requests[0].game_platform);
+        setSellerNote(result.requests[0].seller_note || "");
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load your verification status.");
+      if (epoch === requestEpoch.current) setError(err instanceof Error ? err.message : "Could not load your verification status.");
     } finally {
-      setLoading(false);
+      if (epoch === requestEpoch.current) setLoading(false);
     }
   }, [router]);
 
-  useEffect(() => { void loadStatus(); }, [loadStatus]);
+  useEffect(() => {
+    const epochRef = requestEpoch;
+    epochRef.current++;
+    setData(null);
+    setLoading(true);
+    setSuccess("");
+    setError("");
+    setGameDisplayName("");
+    setSellerNote("");
+    setSubmitting(false);
+    if (!authLoading && !accountId) {
+      router.push("/login?redirect=/seller/verification");
+      return;
+    }
+    if (!authLoading && accountId) void loadStatus();
+    return () => { epochRef.current++; };
+  }, [authLoading, accountId, loadStatus, router]);
 
   const latestRequest = data?.requests?.[0] || null;
   const phone = data?.profile?.phone_number || "";
-  const hasPhone = Boolean(phone && phone !== "+254700000000");
+  const hasPhone = Boolean(phone && phone !== "+254700000000" && isKenyanMobileNumber(phone));
   const activeRequest = latestRequest && ["pending", "under_review"].includes(latestRequest.status);
-  const isVerified = Boolean(data?.profile?.is_efm_trust_verified || latestRequest?.status === "approved");
+  const isVerified = Boolean(data?.profile?.is_efm_trust_verified);
 
   const submitRequest = async (event: React.FormEvent) => {
     event.preventDefault();
+    const epoch = requestEpoch.current;
     setSubmitting(true);
     setError("");
     setSuccess("");
@@ -89,21 +122,28 @@ function SellerVerificationContent() {
         body: JSON.stringify({ gameDisplayName, platform, sellerNote, agreesToLiveCheck }),
       });
       const result = await response.json().catch(() => ({}));
+      if (epoch !== requestEpoch.current) return;
       if (!response.ok) throw new Error(result.error || "Could not submit your request.");
-      setSuccess("Request received. We’ll contact you using the number saved in your profile.");
+      setSuccess(result.resubmitted
+        ? "Your existing request was updated and returned to the review queue."
+        : "Request received. We’ll contact you using the number saved in your profile.");
       setGameDisplayName("");
       setSellerNote("");
       setAgreesToLiveCheck(false);
+      setSubmitting(false);
       await loadStatus();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not submit your request.");
+      if (epoch === requestEpoch.current) setError(err instanceof Error ? err.message : "Could not submit your request.");
     } finally {
-      setSubmitting(false);
+      if (epoch === requestEpoch.current) setSubmitting(false);
     }
   };
 
   if (loading) {
     return <div className="py-24 text-center text-sm text-sx-muted">Loading your trust-check portal…</div>;
+  }
+  if (!data) {
+    return <main className="mx-auto max-w-4xl px-4 py-16" role="alert"><h1 className="text-xl font-bold text-sx-ink">Trust-check status unavailable</h1><p className="mt-2 text-sm text-sx-red-text">{error || "Could not verify this account’s status."}</p><Button type="button" variant="outline" size="sm" className="mt-4" onClick={() => void loadStatus()}>Retry</Button></main>;
   }
 
   return (
@@ -148,7 +188,7 @@ function SellerVerificationContent() {
             <h2 className="mt-1 text-lg font-bold text-sx-ink">Verification status</h2>
           </div>
 
-          {error && <div role="alert" className="rounded-xl border border-sx-red-border bg-sx-red-tint p-3 text-xs text-sx-red-text">{error}</div>}
+          {error && <div role="alert" className="rounded-xl border border-sx-red-border bg-sx-red-tint p-3 text-xs text-sx-red-text">{error} {!data && <button type="button" onClick={() => void loadStatus()} className="ml-2 font-bold underline">Retry</button>}</div>}
           {success && <div role="status" className="rounded-xl border border-sx-green-border bg-sx-green-tint p-3 text-xs text-sx-green-text">{success}</div>}
 
           {isVerified && (
@@ -169,7 +209,7 @@ function SellerVerificationContent() {
           {!isVerified && latestRequest?.status === "needs_info" && (
             <div className="rounded-2xl border border-sx-amber-border bg-sx-amber-tint p-4">
               <p className="text-sm font-bold text-sx-amber-text">One more detail needed</p>
-              <p className="mt-1 text-xs text-sx-ink-soft">{latestRequest.admin_note || "Please submit an updated request with the requested detail."}</p>
+              <p className="mt-1 text-xs text-sx-ink-soft">{latestRequest.admin_note || "Please update this request with the requested detail below."}</p>
             </div>
           )}
 
@@ -207,7 +247,7 @@ function SellerVerificationContent() {
                 <input type="checkbox" checked={agreesToLiveCheck} onChange={(event) => setAgreesToLiveCheck(event.target.checked)} required className="mt-0.5 h-4 w-4 accent-emerald-600" />
                 <span className="text-[11px] leading-relaxed text-sx-muted">I agree to a short live check of my in-game profile and understand EFM will <strong className="text-sx-ink">never ask for my password, OTP, recovery code, or remote access</strong>.</span>
               </label>
-              <Button type="submit" variant="primary" size="md" isLoading={submitting} className="w-full font-bold sm:w-auto"><ShieldCheck className="h-4 w-4" /> Submit Trust Check request</Button>
+              <Button type="submit" variant="primary" size="md" isLoading={submitting} className="w-full font-bold sm:w-auto"><ShieldCheck className="h-4 w-4" /> {latestRequest?.status === "needs_info" ? "Update existing request" : "Submit Trust Check request"}</Button>
             </form>
           )}
 

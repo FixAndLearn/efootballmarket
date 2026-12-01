@@ -3,7 +3,7 @@
 import React, { useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { NewsArticle, NewsCategory } from "@/types/database";
-import { getCategoryLabel } from "@/lib/data/editorialGuides";
+import { EDITORIAL_GUIDES, getCategoryLabel } from "@/lib/data/editorialGuides";
 import { Button } from "@/components/ui/Button";
 import {
   Bold,
@@ -49,6 +49,8 @@ export function AdminBloggerStudio({
   onFeedback,
 }: AdminBloggerStudioProps) {
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [cloningSlug, setCloningSlug] = useState<string | null>(null);
+  const [isPublished, setIsPublished] = useState(true);
   const [title, setTitle] = useState("");
   const [category, setCategory] = useState<NewsCategory>("update");
   const [authorName, setAuthorName] = useState("eFootballMarket Editorial Desk");
@@ -56,7 +58,7 @@ export function AdminBloggerStudio({
   const [summary, setSummary] = useState("");
   const [content, setContent] = useState("");
   const [isPinned, setIsPinned] = useState(false);
-  const [broadcastNotif, setBroadcastNotif] = useState(true);
+  const [broadcastNotif, setBroadcastNotif] = useState(false);
   const [editorMode, setEditorMode] = useState<"write" | "preview">("write");
   const [saving, setSaving] = useState(false);
   const [uploadingCover, setUploadingCover] = useState(false);
@@ -69,14 +71,13 @@ export function AdminBloggerStudio({
   const coverInputRef = useRef<HTMLInputElement | null>(null);
   const inlineImgInputRef = useRef<HTMLInputElement | null>(null);
 
-  const isStaticGuide = (id: string) =>
-    id.startsWith("guide-") ||
-    id.startsWith("update-") ||
-    id.startsWith("announcement-") ||
-    id.startsWith("alert-");
+  const builtInGuideIds = useMemo(() => new Set(EDITORIAL_GUIDES.map((guide) => guide.id)), []);
+  const isStaticGuide = (id: string) => builtInGuideIds.has(id);
 
   const resetForm = () => {
     setEditingId(null);
+    setCloningSlug(null);
+    setIsPublished(true);
     setTitle("");
     setCategory("update");
     setAuthorName("eFootballMarket Editorial Desk");
@@ -84,17 +85,22 @@ export function AdminBloggerStudio({
     setSummary("");
     setContent("");
     setIsPinned(false);
-    setBroadcastNotif(true);
+    setBroadcastNotif(false);
     setEditorMode("write");
   };
 
   const handleLoadForEdit = (article: NewsArticle) => {
     if (isStaticGuide(article.id)) {
-      // Clone built-in guide as a fresh editable database post with same slug override
+      // The built-in guide stays immutable; this creates an editable database
+      // override using its canonical slug once published. Drafts do not hide it.
       setEditingId(null);
+      setCloningSlug(article.slug);
     } else {
       setEditingId(article.id);
+      setCloningSlug(null);
     }
+    setIsPublished(Boolean(article.is_published));
+    setBroadcastNotif(false);
     setTitle(article.title);
     setCategory(article.category);
     setAuthorName(article.author_name || "eFootballMarket Editorial Desk");
@@ -183,6 +189,10 @@ export function AdminBloggerStudio({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (cloningSlug && articles.some((article) => article.slug === cloningSlug && !isStaticGuide(article.id))) {
+      onFeedback({ type: "error", message: "An editable version of this guide already exists. Refresh and edit that post instead." });
+      return;
+    }
     setSaving(true);
     onFeedback(null);
 
@@ -200,6 +210,7 @@ export function AdminBloggerStudio({
             cover_image_url: coverImageUrl || null,
             author_name: authorName,
             is_pinned: isPinned,
+            is_published: isPublished,
           }),
         });
         const data = await res.json();
@@ -207,7 +218,7 @@ export function AdminBloggerStudio({
 
         onFeedback({
           type: "success",
-          message: "Blog post updated successfully!",
+          message: isPublished ? "Post updated and published." : "Draft saved; it is not live.",
         });
       } else {
         const res = await fetch("/api/news", {
@@ -221,17 +232,24 @@ export function AdminBloggerStudio({
             cover_image_url: coverImageUrl || undefined,
             author_name: authorName || "eFootballMarket Editorial Desk",
             is_pinned: isPinned,
-            broadcastNotification: broadcastNotif,
+            is_published: isPublished,
+            ...(cloningSlug ? { sourceGuideSlug: cloningSlug } : {}),
+            broadcastNotification: isPublished && broadcastNotif,
           }),
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || "Failed to publish post");
 
+        const broadcast = data.broadcast as { status: "not_requested" | "sent" | "partial" | "unavailable"; queued: number; eligible: number } | undefined;
         onFeedback({
-          type: "success",
-          message: broadcastNotif
-            ? "Blog post published & community notified!"
-            : "Blog post published live to /news and /blog!",
+          type: broadcast?.status === "partial" || broadcast?.status === "unavailable" ? "error" : "success",
+          message: broadcast?.status === "partial"
+            ? `Post published. ${broadcast.queued} of ${broadcast.eligible} notification(s) queued; delivery was incomplete. Check the notification log before retrying.`
+            : broadcast?.status === "unavailable"
+            ? "Post published, but notification delivery could not be confirmed. Check the log before retrying."
+            : broadcast?.status === "sent"
+            ? `Post published. ${broadcast.queued} notification(s) queued (not a guarantee of delivery).`
+            : isPublished ? "Post published to /news." : "Draft saved; it is not live.",
         });
       }
 
@@ -261,15 +279,15 @@ export function AdminBloggerStudio({
           is_pinned: !article.is_pinned,
         }),
       });
-      if (res.ok) {
-        onFeedback({
-          type: "success",
-          message: !article.is_pinned
-            ? "Pinned as Featured Spotlight!"
-            : "Unpinned post.",
-        });
-        onRefresh();
-      }
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Could not update pin");
+      onFeedback({
+        type: "success",
+        message: !article.is_pinned
+          ? article.is_published ? "Pinned as Featured Spotlight!" : "Draft marked for spotlight when published."
+          : "Unpinned post.",
+      });
+      onRefresh();
     } catch (err: any) {
       onFeedback({ type: "error", message: err.message });
     }
@@ -293,12 +311,12 @@ export function AdminBloggerStudio({
       const res = await fetch(`/api/news?id=${deleteCandidate.id}`, {
         method: "DELETE",
       });
-      if (res.ok) {
-        if (editingId === deleteCandidate.id) resetForm();
-        onFeedback({ type: "success", message: "Blog post deleted." });
-        setDeleteCandidate(null);
-        onRefresh();
-      }
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Could not delete post");
+      if (editingId === deleteCandidate.id) resetForm();
+      onFeedback({ type: "success", message: "Database post removed. If this was a guide override, the built-in guide is now live again." });
+      setDeleteCandidate(null);
+      onRefresh();
     } catch (err: any) {
       onFeedback({ type: "error", message: err.message });
     } finally {
@@ -333,7 +351,7 @@ export function AdminBloggerStudio({
         </div>
 
         <div className="flex items-center gap-2.5 shrink-0">
-          {editingId && (
+          {(editingId || cloningSlug) && (
             <Button variant="outline" size="sm" onClick={resetForm}>
               <Plus className="w-3.5 h-3.5" />
               <span>New Post</span>
@@ -356,7 +374,7 @@ export function AdminBloggerStudio({
               <h3 className="text-base font-bold text-sx-ink font-display flex items-center gap-2">
                 <Sparkles className="w-4 h-4 text-sx-green-text" />
                 <span>
-                  {editingId ? "Editing Published Blog Post" : "Create New Blog Post"}
+                  {editingId ? "Edit Blog Post" : cloningSlug ? "Customize Built-in Guide" : "Create New Blog Post"}
                 </span>
               </h3>
               <p className="text-xs text-sx-muted mt-0.5">
@@ -627,8 +645,13 @@ export function AdminBloggerStudio({
                 />
               </div>
 
+              {cloningSlug && <p className="text-xs text-sx-muted">Publishing this version replaces the built-in guide at /news/{cloningSlug}. Saving a draft leaves the built-in guide live. Delete the override to restore the original.</p>}
               {/* Toggles */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="p-3 rounded-xl bg-sx-canvas border border-sx-border flex items-center justify-between gap-3 cursor-pointer">
+                  <div><p className="text-xs font-bold text-sx-ink">Published</p><p className="text-[11px] text-sx-muted">Turn off to save privately as a draft.</p></div>
+                  <input type="checkbox" checked={isPublished} onChange={(e) => setIsPublished(e.target.checked)} className="w-4 h-4 accent-emerald-500 cursor-pointer" />
+                </label>
                 <label className="p-3 rounded-xl bg-sx-canvas border border-sx-border flex items-center justify-between gap-3 cursor-pointer">
                   <div>
                     <p className="text-xs font-bold text-sx-ink">
@@ -646,7 +669,7 @@ export function AdminBloggerStudio({
                   />
                 </label>
 
-                {!editingId && (
+                {!editingId && isPublished && (
                   <label className="p-3 rounded-xl bg-sx-canvas border border-sx-border flex items-center justify-between gap-3 cursor-pointer">
                     <div>
                       <p className="text-xs font-bold text-sx-ink">
@@ -675,22 +698,18 @@ export function AdminBloggerStudio({
               >
                 <Send className="w-4 h-4" />
                 <span>
-                  {editingId
-                    ? "Save Changes to Blog Post"
-                    : broadcastNotif
-                    ? "Publish Post & Notify Community"
-                    : "Publish Blog Post"}
+                  {!isPublished ? "Save Draft" : editingId ? "Save & Publish Changes" : broadcastNotif ? "Publish & Notify Community" : "Publish Blog Post"}
                 </span>
               </Button>
             </form>
           )}
         </div>
 
-        {/* RIGHT: PUBLISHED BLOG & GUIDES LIBRARY */}
+        {/* RIGHT: BUILT-IN GUIDES AND DATABASE POSTS (INCLUDING DRAFTS) */}
         <div className="lg:col-span-5 rounded-2xl bg-sx-subtle border border-sx-border p-5 sm:p-6 space-y-4">
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-sm font-bold text-sx-ink font-display">
-              Live Blog &amp; Guides ({filteredLibrary.length})
+              Editorial Library ({filteredLibrary.length})
             </h3>
             <select
               value={libraryFilter}
@@ -728,8 +747,11 @@ export function AdminBloggerStudio({
                       )}
                       {builtIn && (
                         <span className="text-[10px] px-1.5 py-0.5 rounded bg-sx-stone text-sx-muted font-medium">
-                          Evergreen
+                          Built-in
                         </span>
+                      )}
+                      {!item.is_published && !builtIn && (
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-sx-stone text-sx-muted font-medium">Draft</span>
                       )}
                     </div>
 
@@ -754,7 +776,7 @@ export function AdminBloggerStudio({
                         className="p-1.5 rounded-md text-sx-muted hover:text-sx-ink hover:bg-sx-stone transition-colors cursor-pointer"
                         title={
                           builtIn
-                            ? "Customize a copy of this guide"
+                            ? "Customize this guide with a draft or published override"
                             : "Edit post"
                         }
                       >
@@ -774,14 +796,9 @@ export function AdminBloggerStudio({
                   </div>
 
                   <h4 className="text-xs sm:text-[13px] font-bold text-sx-ink line-clamp-2 leading-snug">
-                    <Link
-                      href={`/news/${item.slug}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="hover:text-sx-green-text transition-colors"
-                    >
-                      {item.title}
-                    </Link>
+                    {item.is_published ? (
+                      <Link href={`/news/${item.slug}`} target="_blank" rel="noopener noreferrer" className="hover:text-sx-green-text transition-colors">{item.title}</Link>
+                    ) : item.title}
                   </h4>
 
                   <div className="flex items-center justify-between text-[11px] text-sx-muted pt-1 border-t border-sx-border/60">
@@ -794,7 +811,7 @@ export function AdminBloggerStudio({
                     </span>
                     <span className="inline-flex items-center gap-1 text-sx-green-text font-medium">
                       <CheckCircle2 className="w-3 h-3" />
-                      <span>Published</span>
+                      <span>{item.is_published ? "Published" : "Draft · staff only"}</span>
                     </span>
                   </div>
                 </div>
@@ -814,7 +831,7 @@ export function AdminBloggerStudio({
               </button>
             </div>
             <p className="text-xs text-sx-ink-soft">
-              Delete <strong>&quot;{deleteCandidate.title}&quot;</strong> permanently? This removes the article from <code className="font-mono">/news</code> and <code className="font-mono">/blog</code>.
+              Delete <strong>&quot;{deleteCandidate.title}&quot;</strong> permanently? Database posts are removed from /news and /blog. Deleting a guide override restores the original built-in guide.
             </p>
             <div className="flex justify-end gap-2">
               <Button type="button" variant="outline" size="sm" onClick={() => setDeleteCandidate(null)}>
