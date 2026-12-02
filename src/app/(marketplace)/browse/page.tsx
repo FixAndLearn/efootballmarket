@@ -261,7 +261,7 @@ export default async function BrowsePage({ searchParams }: BrowsePageProps) {
           <p className="text-xs sm:text-sm text-sx-muted flex items-center gap-1.5">
             <ShieldCheck className="w-3.5 h-3.5 text-sx-green-text shrink-0" />
             <span>
-              Pay into M-Pesa Till <strong>1572931</strong> · Inspect the squad &amp; Link Data in-game for <strong>24 hours</strong> before the seller is paid.
+              Follow the protected checkout instructions only when available. Some prior checkouts need reconciliation; seller payouts are currently paused.
             </span>
           </p>
         </div>

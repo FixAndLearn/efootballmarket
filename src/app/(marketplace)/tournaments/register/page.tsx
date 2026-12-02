@@ -1012,11 +1012,13 @@ function RegisterTournamentPageInner() {
                           <div className="p-4 rounded-2xl bg-pitch-card border border-pitch-border text-xs space-y-2">
                             <div className="flex items-center justify-between gap-2">
                               <span className="font-bold flex items-center gap-1.5"><Wallet className="w-4 h-4 text-sx-green-text" /> Account balance</span>
-                              <span>KES {(profile?.available_balance || 0).toLocaleString()} available</span>
+                              <span>{profile ? `KES ${(profile.available_balance || 0).toLocaleString()} available` : "Balance unavailable"}</span>
                             </div>
-                            <p className="text-sx-muted">{(profile?.available_balance || 0) >= selectedTourney.entry_fee_kes
-                              ? "Eligible entries can be paid from your account balance."
-                              : "Insufficient account balance. No M-Pesa prompt will be sent."}</p>
+                            <p className="text-sx-muted">{!profile
+                              ? "Sign in and load your account balance to check eligibility. No M-Pesa prompt will be sent."
+                              : (profile.available_balance || 0) >= selectedTourney.entry_fee_kes
+                                ? "Eligible entries can be paid from your account balance."
+                                : "Insufficient account balance. No M-Pesa prompt will be sent."}</p>
                           </div>
                         </div>
                       ) : (
@@ -1055,7 +1057,8 @@ function RegisterTournamentPageInner() {
                             type="submit"
                             variant="gold"
                             size="lg"
-                            className="w-full font-bold cursor-pointer shadow-xl shadow-amber-500/10 flex items-center justify-center gap-2"
+                            className="w-full font-bold shadow-xl shadow-amber-500/10 flex items-center justify-center gap-2"
+                            disabled={authLoading || (selectedTourney.entry_fee_kes > 0 && (!profile || (profile.available_balance || 0) < selectedTourney.entry_fee_kes))}
                             isLoading={submitting}
                           >
                             {selectedTourney.entry_fee_kes === 0 ? (

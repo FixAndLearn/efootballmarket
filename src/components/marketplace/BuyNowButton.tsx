@@ -48,7 +48,7 @@ export function BuyNowButton({ listingId, priceFormatted, compact = false }: Buy
 
       <p className="text-[11px] text-sx-muted text-center flex items-center justify-center gap-1.5 pt-0.5">
         <ShieldCheck className="w-3.5 h-3.5 text-sx-green-text" />
-        KES 0 buyer fee · Instant M-Pesa STK Push or Till 1572931
+        KES 0 buyer fee · Follow the protected checkout instructions
       </p>
     </div>
   );

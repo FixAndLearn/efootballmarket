@@ -233,3 +233,31 @@ test("earlier tournament M-Pesa attempts cannot trigger a new payment", async ({
   await expect(page.getByRole("heading", { name: "Earlier M-Pesa payment" })).toBeVisible();
   expect(paymentPosts).toBe(0);
 });
+
+test("insufficient tournament balance cannot look like an available payment", async ({ page }) => {
+  test.skip(Boolean(process.env.PLAYWRIGHT_BASE_URL), "Synthetic browser auth must only run on the local test build");
+  const userId = id(310);
+  await mockBrowserAccount(page, userId);
+  await page.route(/\/rest\/v1\/rpc\/get_my_profile(?:\?.*)?$/, (route) => route.fulfill({
+    status: 200, headers: JSON_HEADERS, body: JSON.stringify([{ id: userId, role: "seller", username: "player", available_balance: 0, phone_number: "+254712345678" }]),
+  }));
+  let posts = 0;
+  await page.route(/\/api\/tournaments\/payment-status\?/, (route) => route.fulfill({ status: 200, headers: JSON_HEADERS, body: JSON.stringify({ status: "none" }) }));
+  await page.route(/\/api\/tournaments(?:\?.*)?$/, (route) => {
+    if (route.request().method() === "POST") { posts++; return route.fulfill({ status: 500 }); }
+    return route.fulfill({ status: 200, headers: JSON_HEADERS, body: JSON.stringify({ tournaments: [{
+      id: id(311), title: "Paid Cup", tournament_type: "cup", entry_fee_kes: 20,
+      prize_pool_kes: 30, status: "registration_open", max_players: 8, registered_count: 0, participants: [],
+    }, {
+      id: id(312), title: "Free Cup", tournament_type: "cup", entry_fee_kes: 0,
+      prize_pool_kes: 0, status: "registration_open", max_players: 8, registered_count: 0, participants: [],
+    }] }) });
+  });
+  await page.goto(`/tournaments/register?id=${id(311)}`);
+  await expect(page.getByText("KES 0 available")).toBeVisible();
+  await expect(page.getByText("Insufficient account balance. No M-Pesa prompt will be sent.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Pay KES 20 from Balance & Join" })).toBeDisabled();
+  await page.getByLabel("Switch Tournament:").selectOption(id(312));
+  await expect(page.getByRole("button", { name: "Confirm Free Registration" })).toBeEnabled();
+  expect(posts).toBe(0);
+});

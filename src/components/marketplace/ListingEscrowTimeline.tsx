@@ -27,7 +27,7 @@ const FAQ_ITEMS = [
   },
   {
     q: "Can a seller pull back the account after I pay?",
-    a: "Check Link Data, rebind your Konami ID and enable 2FA before confirming. Confirmation credits 80% of the seller's net proceeds; 20% remains held for 7 days. If the account is recovered during that window, file an account-recovery claim in your Order Room immediately.",
+    a: "Check Link Data, rebind your Konami ID and enable 2FA before confirming. Eligible confirmations may credit 80% to seller balance; final release of the remaining hold is paused for reconciliation. If the account is recovered, file an account-recovery claim in your Order Room immediately.",
   },
 ];
 
@@ -41,8 +41,8 @@ export function ListingEscrowTimeline({
     {
       num: "01",
       icon: Smartphone,
-      title: "Pay Till 1572931",
-      detail: `${priceFormatted} · KES 0 fee`,
+      title: "Protected Checkout",
+      detail: `${priceFormatted} · Follow checkout instructions only`,
       tone: "text-sx-green-text bg-sx-green-tint border-sx-green-border",
     },
     {
@@ -66,7 +66,7 @@ export function ListingEscrowTimeline({
       num: "04",
       icon: CheckCircle2,
       title: "Confirm or Dispute",
-      detail: "80% net now · 20% held 7d",
+      detail: "Final held release paused for review",
       tone: "text-sx-green-text bg-sx-green-tint border-sx-green-border",
     },
   ];

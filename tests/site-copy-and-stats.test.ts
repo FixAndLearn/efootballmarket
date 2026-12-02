@@ -31,7 +31,8 @@ test("checkout and listing describe manual refund review and the 80\/20 hold wit
   assert.doesNotMatch(listing, /100% M-Pesa refund|instant cancellation|100% protected payout/);
   assert.doesNotMatch(checkout, /Release or 100% Refund|payment stays held safely inside Till/);
   assert.match(listing, /M-Pesa refund is arranged manually/);
-  assert.match(listing, /80% net now · 20% held 7d/);
+  assert.match(listing, /Final held release paused for review/);
+  assert.doesNotMatch(listing, /80% net now|title: "Pay Till/);
   assert.match(checkout, /An upheld dispute may qualify for a manual refund/);
   assert.doesNotMatch(checkout, /No payment was taken|Release Hold|cancel_unpaid/);
   assert.match(checkout, /Only send the exact amount when the Till instructions appear/);
@@ -124,4 +125,16 @@ test("private order rooms poll state safely and purchase checkout never reuses a
     "An unpublished Realtime table must not be the source of order state");
   assert.match(checkout, /\.eq\("order_type", "purchase"\)/);
   assert.match(checkout, /\.is\("swap_buyer_listing_id", null\)/);
+});
+
+
+test("blocked listing actions and payment guidance agree with current safety pauses", () => {
+  const detail = source("src/app/(marketplace)/listings/[id]/page.tsx");
+  const sticky = source("src/components/marketplace/ListingStickyBottomBar.tsx");
+  const browse = source("src/app/(marketplace)/browse/page.tsx");
+  assert.match(detail, /checkoutBlocked=\{!checkoutHistoryVerified \|\| hasPriorCheckout \|\| Boolean\(listing.reserved_until\)\}/);
+  assert.match(sticky, /checkoutBlocked \? \(/);
+  assert.match(sticky, /Contact Escrow Desk/);
+  assert.match(browse, /seller payouts are currently paused/);
+  assert.doesNotMatch(browse, /Pay into M-Pesa Till/);
 });

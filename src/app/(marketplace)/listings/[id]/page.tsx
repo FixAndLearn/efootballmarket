@@ -844,7 +844,7 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
                     )}
                   </div>
                   <span className="px-2 py-0.5 rounded bg-sx-green-tint border border-sx-green-border text-[10px] font-mono font-bold text-sx-green-text uppercase shrink-0">
-                    Till 1572931
+                    Protected checkout
                   </span>
                 </div>
               </div>
@@ -864,7 +864,7 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
                   </span>
                 </div>
                 <div className="pt-1.5 border-t border-sx-border flex items-center justify-between font-bold text-sx-ink">
-                  <span>Total M-Pesa Till 1572931</span>
+                  <span>Listing total</span>
                   <span className="font-mono text-sm">
                     {formatCurrency(listing.price, listing.currency)}
                   </span>
@@ -1198,7 +1198,11 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
       <RecentlyViewedRow excludeId={listing.id} minItems={1} />
 
       {/* Smart Mobile Sticky Action Bar (auto-hides whenever inline Purchase Card is visible on screen) */}
-      <ListingStickyBottomBar listing={listing} isOwner={isOwner} />
+      <ListingStickyBottomBar
+        listing={listing}
+        isOwner={isOwner}
+        checkoutBlocked={!checkoutHistoryVerified || hasPriorCheckout || Boolean(listing.reserved_until)}
+      />
     </div>
   );
 }
