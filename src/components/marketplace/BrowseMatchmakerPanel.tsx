@@ -114,7 +114,7 @@ export function BrowseMatchmakerPanel({
               { id: "epics" as const, label: "Most Epics" },
               { id: "ovr" as const, label: "Highest OVR" },
               { id: "budget" as const, label: "Lowest KES" },
-              { id: "swap" as const, label: "Swap Open" },
+              { id: "swap" as const, label: "Swaps Paused" },
             ].map((opt) => (
               <button
                 key={opt.id}

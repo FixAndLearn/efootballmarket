@@ -2,7 +2,6 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 import {
   ArrowRight,
@@ -65,10 +64,8 @@ export function SellerDashboardView({
   incomingOffers,
   userId,
   platformFeePercent = 5,
-  minWithdrawalAmount = 200,
   inspectionHours = 24,
 }: SellerDashboardViewProps) {
-  const router = useRouter();
   const [isWithdrawModalOpen, setIsWithdrawModalOpen] = useState(false);
   const [selectedFlyerListing, setSelectedFlyerListing] = useState<Listing | null>(null);
   const [inventoryFilter, setInventoryFilter] = useState<InventoryFilter>("all");
@@ -157,7 +154,7 @@ export function SellerDashboardView({
         <div className="p-5 rounded-xl bg-sx-canvas border border-sx-border flex flex-col justify-between">
           <div>
             <span className="block text-xs font-bold uppercase tracking-wider text-sx-muted">
-              Available to Withdraw
+              Recorded Available Balance
             </span>
             <span className="text-2xl sm:text-3xl font-extrabold text-sx-green-text font-mono mt-1.5 block">
               {formatCurrency(sellerProfile.available_balance)}
@@ -169,19 +166,15 @@ export function SellerDashboardView({
               size="sm"
               className="w-full"
               onClick={() => setIsWithdrawModalOpen(true)}
-              disabled={
-                sellerProfile.available_balance < minWithdrawalAmount &&
-                sellerProfile.escrow_balance <= 0
-              }
             >
               <ArrowUpRight className="w-4 h-4" />
-              <span>Withdraw to M-Pesa</span>
+              <span>Withdrawal Pause Details</span>
             </Button>
             <Link
               href="/seller/earnings"
               className="block text-center text-[11px] font-semibold text-sx-green-text hover:underline"
             >
-              Payout history &amp; min KES {minWithdrawalAmount.toLocaleString()} &rarr;
+              Payout history &amp; reconciliation &rarr;
             </Link>
           </div>
         </div>
@@ -196,7 +189,7 @@ export function SellerDashboardView({
             </span>
           </div>
           <span className="text-[11px] text-sx-muted mt-4 block">
-            Released to M-Pesa wallet once buyer verifies squad
+            Held for order inspection and dispute review; not an immediate M-Pesa payout
           </span>
         </div>
 
@@ -665,13 +658,8 @@ export function SellerDashboardView({
       <WithdrawModal
         availableBalance={sellerProfile.available_balance}
         escrowBalance={sellerProfile.escrow_balance}
-        minWithdrawalAmount={minWithdrawalAmount}
-        defaultPhoneNumber={sellerProfile.phone_number || ""}
         isOpen={isWithdrawModalOpen}
         onClose={() => setIsWithdrawModalOpen(false)}
-        onSuccess={() => {
-          router.refresh();
-        }}
       />
 
       {selectedFlyerListing && (

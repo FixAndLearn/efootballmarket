@@ -253,9 +253,9 @@ export function HeroSpotlightDeck({
               </span>
             )}
             {active.allows_swap && (
-              <span className="px-2 py-0.5 rounded-md bg-indigo-600/90 text-[10px] font-bold text-white inline-flex items-center gap-1">
+              <span className="px-2 py-0.5 rounded-md bg-amber-700/95 text-[10px] font-bold text-white inline-flex items-center gap-1">
                 <Repeat2 className="w-2.5 h-2.5" />
-                <span>Swap</span>
+                <span>Swap Paused</span>
               </span>
             )}
           </div>

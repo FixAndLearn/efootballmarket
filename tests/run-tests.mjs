@@ -51,7 +51,7 @@ Module._resolveFilename = function (request, parent, isMain, options) {
 `
   );
 
-  const testFiles = ["security.test.js", "safety-workflows.test.js", "fraud-lookup-route.test.js", "invitation-route.test.js", "admin-orders-route.test.js", "recall-reserve-routes.test.js", "sitemap-integrity.test.js", "migration-integrity.test.js", "notifications.test.js", "notifications-privacy.test.js"]
+  const testFiles = ["security.test.js", "safety-workflows.test.js", "fraud-lookup-route.test.js", "invitation-route.test.js", "admin-orders-route.test.js", "recall-reserve-routes.test.js", "dispute-resolution-safety.test.js", "sitemap-integrity.test.js", "migration-integrity.test.js", "cron-safety-migration.test.js", "cron-safety-routes.test.js", "unpaid-cancel-routes.test.js", "site-copy-and-stats.test.js", "platform-settings-safety.test.js", "delivery-safety.test.js", "manual-checkout-safety.test.js", "payment-initiation-safety.test.js", "payment-status-safety.test.js", "payout-safety-routes.test.js", "tournament-payment-safety.test.js", "notifications.test.js", "notifications-privacy.test.js"]
     .map((name) => path.join(outDir, "tests", name));
   const result = spawnSync(
     process.execPath,

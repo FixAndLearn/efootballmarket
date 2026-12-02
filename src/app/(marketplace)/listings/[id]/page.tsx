@@ -18,7 +18,6 @@ import { ListingGallery } from "@/components/marketplace/ListingGallery";
 import { VerifiedSellerBadge } from "@/components/marketplace/VerifiedSellerBadge";
 import { ReportListingButton } from "@/components/marketplace/ReportListingButton";
 import { MakeOfferButton } from "@/components/marketplace/MakeOfferButton";
-import { ProposeSwapModal } from "@/components/marketplace/ProposeSwapModal";
 import { SellerReviewsSection } from "@/components/marketplace/SellerReviewsSection";
 import { ChatSellerWhatsAppButton } from "@/components/marketplace/ChatSellerWhatsAppButton";
 import { SellerListingOffersPanel } from "@/components/marketplace/SellerListingOffersPanel";
@@ -171,6 +170,27 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
 
   if (!listing) {
     notFound();
+  }
+
+  // Public listing status is not proof that an old Till transfer cleared.
+  // Check the complete order history before rendering an actionable checkout
+  // button. No private order ID or payment data is sent to the public page.
+  let checkoutHistoryVerified = !hasServiceRoleKey() && process.env.NODE_ENV !== "production";
+  let hasPriorCheckout = false;
+  if (listing.status === "published" && hasServiceRoleKey()) {
+    try {
+      const { count, error } = await createAdminClient()
+        .from("orders")
+        .select("id", { count: "exact", head: true })
+        .or(`listing_id.eq.${listing.id},swap_buyer_listing_id.eq.${listing.id}`);
+      if (!error && typeof count === "number") {
+        checkoutHistoryVerified = true;
+        hasPriorCheckout = count > 0;
+      }
+    } catch {
+      // An unavailable history check blocks the public CTA. Checkout's
+      // protected RPC still owns the final, atomic decision.
+    }
   }
 
   let relatedListings: Listing[] = [];
@@ -984,15 +1004,21 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
                   </Link>
                 </div>
               </div>
-            ) : listing.reserved_until && new Date(listing.reserved_until) > new Date() ? (
+            ) : !checkoutHistoryVerified || hasPriorCheckout || Boolean(listing.reserved_until) ? (
               <div className="p-4 rounded-xl bg-sx-amber-tint border border-sx-amber-border text-center space-y-3">
                 <Clock className="w-5 h-5 text-sx-amber-text mx-auto" />
-                <h3 className="text-sm font-bold text-sx-ink">Reserved · Checkout in progress</h3>
+                <h3 className="text-sm font-bold text-sx-ink">
+                  {!checkoutHistoryVerified ? "Checkout Temporarily Unavailable" : "Prior Checkout Under Reconciliation"}
+                </h3>
                 <p className="text-xs text-sx-muted">
-                  Another buyer is paying for this squad right now. If they do not
-                  complete payment it frees up again within 30 minutes.
+                  {!checkoutHistoryVerified
+                    ? "We cannot verify this squad's prior orders right now. Do not send a payment until its checkout is confirmed."
+                    : "A prior checkout or reservation may still have a Till transfer in flight. An expired timer does not free this squad for another payment; check your Order Room or contact the Escrow Desk."}
                 </p>
                 <div className="flex flex-col items-center gap-2 pt-1">
+                  <Link href={user ? "/dashboard/buyer" : "/contact"} className="text-xs font-semibold text-sx-green-text underline">
+                    {user ? "Check My Order Room" : "Contact the Escrow Desk"}
+                  </Link>
                   <SaveSearchAlertButton
                     filters={{
                       platform: listing.platform,
@@ -1068,14 +1094,14 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
               <div className="p-3.5 rounded-xl bg-sx-subtle border border-sx-green-border space-y-2.5">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-sx-green-text">
                   <ArrowRightLeft className="w-3.5 h-3.5" />
-                  <span>Open to Squad Swap + Cash Top-Up</span>
+                  <span>Swap preferences · Escrow swaps temporarily paused</span>
                 </div>
                 {listing.swap_preferences && (
                   <p className="text-[11px] text-sx-ink-soft leading-relaxed">
                     Preferences: &ldquo;{listing.swap_preferences}&rdquo;
                   </p>
                 )}
-                <ProposeSwapModal listing={listing} />
+                <p className="text-[11px] text-sx-amber-text">We are not accepting new swaps or cash top-ups until both squads can be protected in one settlement. Please purchase through verified checkout or contact the Escrow Desk.</p>
               </div>
             )}
 

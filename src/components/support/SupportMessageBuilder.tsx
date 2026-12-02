@@ -58,7 +58,7 @@ function getFaqs(inspectionHours: number) {
   return [
     {
       q: "My M-Pesa STK Push prompt timed out or failed — what should I do?",
-      a: "Wait 30 seconds and check your M-Pesa SMS inbox before retrying so you do not pay twice. If Safaricom already deducted funds for Till 1572931, check your Order Room or share the M-Pesa receipt code with support right away.",
+      a: "Do not start another STK prompt or send a new Till transfer just because the first prompt timed out. Check your M-Pesa SMS and Order Room for a verified settlement. If funds were deducted or the status is uncertain, share the order number and existing receipt with the Escrow Desk for statement reconciliation.",
     },
     {
       q: "When is a seller M-Pesa withdrawal paid out?",

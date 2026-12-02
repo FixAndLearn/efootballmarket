@@ -26,7 +26,7 @@ export default async function SellerGuidelinesPage() {
     <StandaloneDocLayout
       badge="Seller Handbook"
       title="Seller Standards & M-Pesa Payout Rules"
-      subtitle="Everything sellers need to prepare a Clean Konami ID, capture accurate permanent-card screenshots, verify Escrow Funded status safely, complete the 12-hour Order Vault handover, and withdraw net M-Pesa earnings."
+      subtitle="How sellers prepare a Clean Konami ID, verify order funding, complete the 12-hour vault handover, and track balances while new M-Pesa withdrawals are paused for reconciliation."
       keyFacts={[
         { value: "KES 0", label: "Free Squad Listing" },
         {
@@ -119,17 +119,17 @@ export default async function SellerGuidelinesPage() {
           <li>
             <strong>Flat Capped Commission:</strong> Listing and relisting cost <strong>KES 0</strong>. When a sale completes, our{" "}
             <strong>{feeSchedule}</strong> seller fee is deducted from the agreed price{feeCap > 0 ? ` — capped at KES ${feeCap.toLocaleString()}` : ""}. Minimum M-Pesa withdrawal is{" "}
-            <strong>KES {settings.minWithdrawalAmount.toLocaleString()}</strong>. Check exact payouts using our{" "}
+            <strong>KES {settings.minWithdrawalAmount.toLocaleString()}</strong> when requests resume; new requests are paused now. Estimate net proceeds using our{" "}
             <Link href="/pricing#seller-pays" className="font-semibold text-sx-green-text underline">
               Fee &amp; Payout Calculator
             </Link>
             .
           </li>
           <li>
-            <strong>80% Immediate Credit + 20% 7-Day Hold:</strong> Once the buyer confirms (or {settings.escrowInspectionHours}h elapses cleanly), <strong>80%</strong> of your net payout moves to your available Seller Balance immediately. The remaining <strong>20% stays held for 7 days</strong> and releases automatically if no account recovery claim is opened.
+            <strong>80% Immediate Credit + 20% 7-Day Hold:</strong> When the buyer confirms a verified handover without an open dispute, <strong>80%</strong> of your net payout moves to your available Seller Balance. The remaining <strong>20% stays held for 7 days</strong>. Neither the {settings.escrowInspectionHours}h inspection timer nor the 7-day deadline automatically releases money while scheduled decisions are paused; the Escrow Desk reviews the remainder.
           </li>
           <li>
-            <strong>Manual M-Pesa Withdrawal Review:</strong> Submit a withdrawal request from <strong>Payouts &amp; Earnings</strong> to send your available balance to your M-Pesa number. Requests are reviewed and processed manually by our Nairobi desk; processing times vary.
+            <strong>M-Pesa withdrawals paused:</strong> New requests and payout dispatch are temporarily unavailable while the Escrow Desk reconciles provider transfers. An available balance is not an M-Pesa payment. Existing withdrawal IDs remain visible in <strong>Payouts &amp; Earnings</strong>; contact the Escrow Desk with the ID and receipt rather than requesting another transfer.
           </li>
         </ul>
       </section>
@@ -144,7 +144,7 @@ export default async function SellerGuidelinesPage() {
           <li>Double-listing or selling an already-funded squad on social media during an active 12h handover window.</li>
         </ul>
         <p className="text-xs text-sx-muted">
-          Violations trigger immediate payout freezes, full buyer refunds from held balances, permanent seller bans, and verified entries on{" "}
+          Violations may lead to payout freezes, reviewed buyer-refund decisions where funds are available, account sanctions, and evidence-backed entries on{" "}
           <Link href="/scammer-check" className="font-semibold text-sx-green-text underline">
             Scammer Check
           </Link>

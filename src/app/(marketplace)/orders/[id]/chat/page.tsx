@@ -108,16 +108,18 @@ export default async function OrderDedicatedChatPage({
     isBuyer
       ? primaryClient
           .from("payments")
-          .select("raw_callback")
+          .select("raw_callback", { count: "exact" })
           .eq("order_id", order.id)
           .order("created_at", { ascending: false })
-          .limit(1)
-          .maybeSingle()
-      : Promise.resolve({ data: null }),
+      : Promise.resolve({ data: [], count: 0, error: null }),
   ]);
 
-  const submittedReceipt =
-    (paymentRes?.data as any)?.raw_callback?.buyer_submitted_receipt || null;
+  const completePaymentRead = !paymentRes.error && Array.isArray(paymentRes.data) &&
+    paymentRes.count === paymentRes.data.length;
+  const submittedReceipt = completePaymentRead
+    ? paymentRes.data.find((p: any) => p.raw_callback?.buyer_submitted_receipt)
+      ?.raw_callback?.buyer_submitted_receipt || null
+    : null;
   const viewerPhone = isBuyer
     ? String(viewerProfile?.phone_number || "").trim()
     : "";
@@ -211,6 +213,7 @@ export default async function OrderDedicatedChatPage({
         orderNumber={order.order_number}
         orderStatus={order.status}
         isBuyer={isBuyer}
+        isSwapTopUp={order.order_type === "swap"}
         counterpartyName={counterpartyName}
         totalAmount={order.total_amount}
         currency={order.currency}

@@ -34,7 +34,7 @@ const SETTING_META: Record<
     unit: "hours",
     min: 1,
     max: 168,
-    helper: "Hours after seller delivery before auto-release eligibility.",
+    helper: "Buyer inspection interval after delivery; payout at expiry is deferred for review.",
   },
   min_withdrawal_amount: {
     label: "Minimum Seller Withdrawal",
@@ -323,7 +323,7 @@ export function AdminSettingsTab({ onFeedback }: AdminSettingsTabProps) {
             </div>
           )}
           <p className="text-[11px] text-sx-muted">
-            Daily Vercel Cron (`/api/cron/housekeeping` at 02:00 UTC) automatically releases elapsed escrow windows, expires stale offers, cancels unpaid orders, and prunes expired runtime keys.
+            Daily Vercel Cron (`/api/cron/housekeeping` at 02:00 UTC) expires pending offers and reports overdue inspections, unpaid orders, and recall holds for reconciliation. It does not automatically release funds, cancel orders, or relist squads.
           </p>
         </div>
       </div>

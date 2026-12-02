@@ -3,71 +3,37 @@
 import { Button } from "@/components/ui/Button";
 import { WithdrawModal } from "@/components/seller/WithdrawModal";
 import { formatCurrency } from "@/lib/utils";
-import { ArrowUpRight } from "lucide-react";
-import { useRouter } from "next/navigation";
+import { ShieldAlert } from "lucide-react";
 import { useState } from "react";
 
 export interface EarningsWithdrawSectionProps {
   availableBalance: number;
   escrowBalance: number;
-  minWithdrawalAmount?: number;
-  defaultPhoneNumber?: string;
 }
 
-export function EarningsWithdrawSection({
-  availableBalance,
-  escrowBalance,
-  minWithdrawalAmount = 200,
-  defaultPhoneNumber = "",
-}: EarningsWithdrawSectionProps) {
-  const router = useRouter();
+export function EarningsWithdrawSection({ availableBalance, escrowBalance }: EarningsWithdrawSectionProps) {
   const [isOpen, setIsOpen] = useState(false);
 
   return (
-    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-6 rounded-xl bg-sx-canvas border border-sx-green-border">
+    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-6 rounded-xl bg-sx-canvas border border-sx-amber-border">
       <div className="space-y-1">
-        <div className="flex items-center gap-2 flex-wrap">
-          <span className="text-xs uppercase font-bold text-sx-muted tracking-wider">
-            Withdrawable Available Balance
-          </span>
-          {escrowBalance > 0 && (
-            <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium bg-sx-amber-tint text-sx-amber-text border border-sx-amber-border">
-              {formatCurrency(escrowBalance)} Locked in Escrow
-            </span>
-          )}
-        </div>
+        <span className="text-xs uppercase font-bold text-sx-muted tracking-wider">
+          Recorded Available Balance
+        </span>
         <div className="text-3xl font-extrabold text-sx-green-text font-display font-mono">
           {formatCurrency(availableBalance)}
         </div>
-        <p className="text-xs text-sx-muted">
-          Submit a withdrawal request for manual review; processing time varies and no instant transfer is sent by this form.
+        <p className="text-xs text-sx-amber-text flex items-start gap-1.5">
+          <ShieldAlert className="w-4 h-4 shrink-0" />
+          New M-Pesa withdrawals are paused. No additional balance is reserved by this page;
+          existing requests require provider-statement reconciliation.
         </p>
       </div>
-
-      <div>
-        <Button
-          variant="gold"
-          size="lg"
-          onClick={() => setIsOpen(true)}
-          className="w-full sm:w-auto font-bold"
-          disabled={availableBalance < minWithdrawalAmount && escrowBalance <= 0}
-        >
-          <ArrowUpRight className="w-5 h-5 mr-1.5" />
-          Withdraw Funds to M-Pesa
-        </Button>
-      </div>
-
-      <WithdrawModal
-        availableBalance={availableBalance}
-        escrowBalance={escrowBalance}
-        minWithdrawalAmount={minWithdrawalAmount}
-        defaultPhoneNumber={defaultPhoneNumber}
-        isOpen={isOpen}
-        onClose={() => setIsOpen(false)}
-        onSuccess={() => {
-          router.refresh();
-        }}
-      />
+      <Button type="button" variant="outline" size="sm" onClick={() => setIsOpen(true)}>
+        Why are withdrawals paused?
+      </Button>
+      <WithdrawModal availableBalance={availableBalance} escrowBalance={escrowBalance}
+        isOpen={isOpen} onClose={() => setIsOpen(false)} />
     </div>
   );
 }

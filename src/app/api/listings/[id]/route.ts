@@ -102,6 +102,12 @@ export async function PATCH(
       );
     }
 
+    if (parsed.data.allows_swap === true) {
+      return NextResponse.json({
+        error: "New swap proposals and cash top-ups are paused. Remove the swap option before saving this listing.",
+      }, { status: 409 });
+    }
+
     const adminSupabase = createAdminClient();
     const primaryClient = hasServiceRoleKey() ? adminSupabase : supabase;
 

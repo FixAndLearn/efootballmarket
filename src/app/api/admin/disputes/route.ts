@@ -13,7 +13,7 @@ export async function GET() {
     const { data: disputes, error } = await client
       .from("disputes")
       .select(
-        "*, order:orders(id, order_number, total_amount, seller_net_amount, currency, status, created_at, listing:listings(id, title, platform, overall_team_strength), buyer:profiles!buyer_id(id, username, phone_number), seller:profiles!seller_id(id, username, phone_number, available_balance, escrow_balance))"
+        "*, order:orders(id, order_number, total_amount, seller_net_amount, currency, status, order_type, created_at, listing:listings(id, title, platform, overall_team_strength), buyer:profiles!buyer_id(id, username, phone_number), seller:profiles!seller_id(id, username, phone_number, available_balance, escrow_balance))"
       )
       .order("created_at", { ascending: false });
 
@@ -26,7 +26,7 @@ export async function GET() {
       orderIds.length > 0
         ? client
             .from("escrow_accounts")
-            .select("order_id, escrow_state, net_amount, held_amount, initial_release_amount, recall_deadline")
+            .select("order_id, escrow_state, net_amount, held_amount, initial_release_amount, recall_deadline, released_at, completed_at")
             .in("order_id", orderIds)
         : Promise.resolve({ data: [] as any[] }),
       disputeIds.length > 0
@@ -137,6 +137,44 @@ export async function PATCH(req: NextRequest) {
     }
 
     const { disputeId, orderId, action, notes } = parsed.data;
+    // The old RPC credits 80% to the seller even for "dismiss" when no initial
+    // release exists. It may also reopen a disputed recall window without
+    // proving current delivery. Do not offer either seller-release shortcut
+    // until a new atomic, statement-backed ruling protocol is rehearsed.
+    if (action !== "refund_buyer") {
+      return NextResponse.json({
+        error: "Seller-release and dismissal rulings are paused. Leave the dispute open and the held balance frozen; contact finance for reconciliation.",
+      }, { status: 409 });
+    }
+
+    // A completed/post-release order may have no recoverable reserve. The old
+    // RPC can still label it refund_pending, although the manual-refund RPC
+    // then refuses a zero-held payout. Never promise a refund from absent
+    // escrow funds. The DB write guard repeats this check transactionally.
+    const [orderProof, escrowProof] = await Promise.all([
+      adminSupabase.from("orders").select("status, order_type").eq("id", orderId).maybeSingle(),
+      adminSupabase.from("escrow_accounts")
+        .select("escrow_state, net_amount, initial_release_amount, held_amount, released_at, completed_at")
+        .eq("order_id", orderId).maybeSingle(),
+    ]);
+    if (orderProof.error || escrowProof.error) {
+      return NextResponse.json({ error: "Could not verify the disputed order and its held reserve. No ruling was recorded." }, { status: 503 });
+    }
+    const order = orderProof.data;
+    const escrow = escrowProof.data;
+    const held = Number(escrow?.held_amount);
+    const initial = Number(escrow?.initial_release_amount);
+    const net = Number(escrow?.net_amount);
+    if (order?.order_type !== "purchase" || order.status !== "disputed" ||
+        escrow?.escrow_state !== "disputed" || escrow.completed_at ||
+        !Number.isFinite(net) || net <= 0 ||
+        !(Number.isFinite(held) && held > 0 && held <= net ||
+          Number.isFinite(initial) && initial === 0 && !escrow.released_at)) {
+      return NextResponse.json({
+        error: "This disputed purchase has no verified held reserve for an automated refund decision. Escalate to finance for manual review.",
+      }, { status: 409 });
+    }
+
     const { data: resolution, error: resolutionError } = await adminSupabase.rpc(
       "resolve_escrow_dispute",
       {

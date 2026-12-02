@@ -19,10 +19,13 @@ const CACHE_TTL_MS = 30_000;
 
 let cachedSettings: { value: PlatformSettings; expiresAt: number } | null = null;
 
-function clampSetting(raw: unknown, min: number, max: number, fallback: number): number {
+function parseSetting(raw: unknown, min: number, max: number): number | null {
+  // Number(null) and Number("") are zero; clamping those to the minimum
+  // would silently turn a missing 24h inspection policy into a 1h deadline.
+  if ((typeof raw !== "number" && typeof raw !== "string") ||
+      (typeof raw === "string" && !raw.trim())) return null;
   const num = Number(raw);
-  if (!Number.isFinite(num)) return fallback;
-  return Math.min(max, Math.max(min, num));
+  return Number.isFinite(num) && num >= min && num <= max ? num : null;
 }
 
 export function invalidatePlatformSettingsCache(): void {
@@ -30,9 +33,13 @@ export function invalidatePlatformSettingsCache(): void {
 }
 
 export async function getPlatformSettings(
-  clientOverride?: SupabaseClient
+  clientOverride?: SupabaseClient,
+  options: { fresh?: boolean } = {}
 ): Promise<PlatformSettings> {
-  if (cachedSettings && Date.now() < cachedSettings.expiresAt) {
+  // Financial decisions must re-read the current policy. A cached value can
+  // conceal a database outage or a recently extended inspection period.
+  if (options.fresh) cachedSettings = null;
+  else if (cachedSettings && Date.now() < cachedSettings.expiresAt) {
     return cachedSettings.value;
   }
 
@@ -64,25 +71,19 @@ export async function getPlatformSettings(
       }
     }
 
+    const platformFeePercent = parseSetting(map.get("platform_fee_percent"), 0, 25);
+    const escrowInspectionHours = parseSetting(map.get("escrow_inspection_hours"), 1, 168);
+    const minWithdrawalAmount = parseSetting(map.get("min_withdrawal_amount"), 50, 50000);
+    // Incomplete/corrupt policy is a degraded source, not a confirmed DB
+    // value. Financial routes and scheduled release explicitly refuse defaults.
+    if (platformFeePercent === null || escrowInspectionHours === null || minWithdrawalAmount === null) {
+      return DEFAULT_PLATFORM_SETTINGS;
+    }
+
     const resolved: PlatformSettings = {
-      platformFeePercent: clampSetting(
-        map.get("platform_fee_percent"),
-        0,
-        25,
-        DEFAULT_PLATFORM_SETTINGS.platformFeePercent
-      ),
-      escrowInspectionHours: clampSetting(
-        map.get("escrow_inspection_hours"),
-        1,
-        168,
-        DEFAULT_PLATFORM_SETTINGS.escrowInspectionHours
-      ),
-      minWithdrawalAmount: clampSetting(
-        map.get("min_withdrawal_amount"),
-        50,
-        50000,
-        DEFAULT_PLATFORM_SETTINGS.minWithdrawalAmount
-      ),
+      platformFeePercent,
+      escrowInspectionHours,
+      minWithdrawalAmount,
       source: "database",
     };
 

@@ -211,7 +211,9 @@ for (const theme of ["light", "dark"] as ThemeMode[]) {
         // deliberately returns 5xx rather than claiming an empty/published
         // index when DB reads cannot be verified; audit it with a configured
         // data source or against an external deployment instead.
-        if (route.path === "/news" && !process.env.PLAYWRIGHT_BASE_URL &&
+        const localTarget = !process.env.PLAYWRIGHT_BASE_URL ||
+          ["localhost", "127.0.0.1"].includes(new URL(process.env.PLAYWRIGHT_BASE_URL).hostname);
+        if (route.path === "/news" && localTarget &&
             (!process.env.NEXT_PUBLIC_SUPABASE_URL ||
              process.env.NEXT_PUBLIC_SUPABASE_URL.includes("placeholder") ||
              !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY)) {
@@ -1006,7 +1008,7 @@ test("Interactive upgrades — compare, listing detail, checkout & order 404 flo
       await expect(page.locator("#checkout-buyer-name")).toHaveCount(0);
       await phoneInput.fill("0712345678");
       await expect(page.getByText(/Ready for M-Pesa STK Push: \+254 712 345 678/)).toBeVisible();
-      await page.getByRole("button", { name: "Manual Till 1572931", exact: true }).click();
+      await page.getByRole("button", { name: "Manual Till", exact: true }).click();
       await expect(page.locator("#manual-receipt-code")).toBeVisible();
       await page.getByRole("button", { name: "Instant STK Push", exact: true }).click();
       const p4Audit = await auditContrastAndLayout(page);

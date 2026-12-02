@@ -51,7 +51,6 @@ export function AdminOrdersTab({ onFeedback }: AdminOrdersTabProps) {
   const [refundRef, setRefundRef] = useState("");
   const [refundNote, setRefundNote] = useState("");
   const [cancelTarget, setCancelTarget] = useState<any | null>(null);
-  const [cancelReason, setCancelReason] = useState("");
   const [releaseTarget, setReleaseTarget] = useState<any | null>(null);
 
   const loadOrders = useCallback(async () => {
@@ -126,7 +125,6 @@ export function AdminOrdersTab({ onFeedback }: AdminOrdersTabProps) {
       setRefundRef("");
       setRefundNote("");
       setCancelTarget(null);
-      setCancelReason("");
       setReleaseTarget(null);
       window.dispatchEvent(new CustomEvent("efm:admin-refresh"));
       await loadOrders();
@@ -284,7 +282,7 @@ export function AdminOrdersTab({ onFeedback }: AdminOrdersTabProps) {
                       )}
                       {canReleaseExpired && (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sx-green-tint border border-sx-green-border text-sx-green-text text-[10px] font-bold">
-                          Window Elapsed · Releasable
+                          Window Elapsed · Verify Ledger
                         </span>
                       )}
                     </div>
@@ -390,7 +388,7 @@ export function AdminOrdersTab({ onFeedback }: AdminOrdersTabProps) {
                           onClick={() => setReleaseTarget(o)}
                         >
                           <Unlock className="w-3.5 h-3.5" />
-                          <span>Release Expired Escrow</span>
+                          <span>Review Escrow Deadline</span>
                         </Button>
                       )}
                       {canCancelAbandoned && (
@@ -400,12 +398,11 @@ export function AdminOrdersTab({ onFeedback }: AdminOrdersTabProps) {
                           size="sm"
                           onClick={() => {
                             setCancelTarget(o);
-                            setCancelReason("");
                           }}
                           className="text-sx-red-text"
                         >
                           <XCircle className="w-3.5 h-3.5" />
-                          <span>Cancel Abandoned Order</span>
+                          <span>Reconcile Pending Checkout</span>
                         </Button>
                       )}
                     </div>
@@ -511,84 +508,32 @@ export function AdminOrdersTab({ onFeedback }: AdminOrdersTabProps) {
         </div>
       )}
 
-      {/* Modal: Cancel Abandoned Order */}
+      {/* Stale checkouts and expired windows require an external-money review.
+          Display the evidence queue, but never offer a client-side release. */}
       {cancelTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
           <div className="w-full max-w-md rounded-2xl border border-sx-border bg-sx-card p-6 space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-sx-ink">Cancel Abandoned Order</h3>
-              <button type="button" onClick={() => setCancelTarget(null)} className="text-sx-muted hover:text-sx-ink">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+            <h3 className="text-base font-bold text-sx-ink">Reconcile Pending Checkout</h3>
             <p className="text-xs text-sx-ink-soft">
-              Cancelling <strong>#{cancelTarget.order_number}</strong> marks any pending payment attempt as failed and returns{" "}
-              <strong>{cancelTarget.listing?.title || "the squad"}</strong> to published if reserved.
+              Order <strong>#{cancelTarget.order_number}</strong> may have a Manual Till transfer even without a payment row or receipt claim. Check the provider and Till statement and contact the buyer before changing the order or its listing. This screen cannot cancel it automatically.
             </p>
-            <input
-              type="text"
-              value={cancelReason}
-              onChange={(e) => setCancelReason(e.target.value)}
-              placeholder="Optional reason (e.g. Buyer abandoned checkout)"
-              className="w-full rounded-xl border border-sx-border bg-sx-canvas px-3 py-2 text-xs text-sx-ink focus:outline-none focus:border-sx-green"
-            />
-            <div className="flex justify-end gap-2">
-              <Button type="button" variant="outline" size="sm" onClick={() => setCancelTarget(null)}>
-                Keep Open
-              </Button>
-              <Button
-                type="button"
-                variant="danger"
-                size="sm"
-                isLoading={busy}
-                onClick={() =>
-                  void runAction({
-                    action: "cancel_abandoned_order",
-                    orderId: cancelTarget.id,
-                    reason: cancelReason.trim() || undefined,
-                  })
-                }
-              >
-                Cancel Order &amp; Unlock Squad
-              </Button>
-            </div>
+            <Button type="button" variant="outline" size="sm" onClick={() => setCancelTarget(null)}>
+              Keep Open
+            </Button>
           </div>
         </div>
       )}
 
-      {/* Modal: Release Expired Escrow */}
       {releaseTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
           <div className="w-full max-w-md rounded-2xl border border-sx-border bg-sx-card p-6 space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-sx-ink">Release Expired Escrow</h3>
-              <button type="button" onClick={() => setReleaseTarget(null)} className="text-sx-muted hover:text-sx-ink">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+            <h3 className="text-base font-bold text-sx-ink">Verify Escrow Deadline</h3>
             <p className="text-xs text-sx-ink-soft">
-              The protection/inspection window for Order <strong>#{releaseTarget.order_number}</strong> has elapsed with no open dispute. This invokes the atomic escrow release RPC to credit seller{" "}
-              <strong>@{releaseTarget.seller?.username || "seller"}</strong>.
+              Order <strong>#{releaseTarget.order_number}</strong> needs a fresh, row-locked deadline, delivery and dispute check. The legacy staff shortcut could pay 100% or release the recall remainder early. Manual release is paused here; investigate the ledger before taking any financial action.
             </p>
-            <div className="flex justify-end gap-2">
-              <Button type="button" variant="outline" size="sm" onClick={() => setReleaseTarget(null)}>
-                Cancel
-              </Button>
-              <Button
-                type="button"
-                variant="primary"
-                size="sm"
-                isLoading={busy}
-                onClick={() =>
-                  void runAction({
-                    action: "release_expired_escrow",
-                    orderId: releaseTarget.id,
-                  })
-                }
-              >
-                Confirm Escrow Release
-              </Button>
-            </div>
+            <Button type="button" variant="outline" size="sm" onClick={() => setReleaseTarget(null)}>
+              Keep Held
+            </Button>
           </div>
         </div>
       )}

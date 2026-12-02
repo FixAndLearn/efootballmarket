@@ -246,7 +246,7 @@ export function parseSquadQuery(rawInput: string): ParsedSquadQuery {
       label: `${minCoins.toLocaleString("en-KE")}+ Coins`,
     });
   }
-  if (allowsSwap) chips.push({ key: "swap", label: "Swap Open" });
+  if (allowsSwap) chips.push({ key: "swap", label: "Swaps Paused" });
   if (konamiStatus === "unlinked") chips.push({ key: "konami", label: "Unlinked ID" });
   if (sortBy === "price_asc") chips.push({ key: "sort", label: "Lowest Price" });
   if (sortBy === "strength_desc") chips.push({ key: "sort", label: "Highest OVR" });

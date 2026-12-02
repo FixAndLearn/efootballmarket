@@ -1024,13 +1024,17 @@ test("Page 2 browse filter validation, tokenizer, API parity, and HTML guards ho
   assert.equal(uploadSrc.includes("listing_image_fingerprints"), true);
 
   const escrowServiceSrc = readRepoFile("src/services/escrowService.ts");
-  assert.equal(escrowServiceSrc.includes("confirmSwapSide"), true);
-  assert.equal(escrowServiceSrc.includes("swap_buyer_confirmed_at"), true);
+  assert.equal(escrowServiceSrc.includes("confirmSwapSide"), false,
+    "No legacy swap confirmation may call the purchase-only payout RPC");
+  assert.equal(escrowServiceSrc.includes("swap_buyer_confirmed_at"), false,
+    "No service method may write a swap payout confirmation while swaps are paused");
   assert.equal(escrowServiceSrc.includes("deliverySide"), true);
 
   const controllerSrc = readRepoFile("src/components/escrow/OrderEscrowController.tsx");
   assert.equal(controllerSrc.includes("2-Sided Swap Escrow Room"), true);
-  assert.equal(controllerSrc.includes("/api/escrow/swap-confirm"), true);
+  assert.equal(controllerSrc.includes("/api/escrow/swap-confirm"), false,
+    "No swap top-up may release through the legacy purchase-only payout path");
+  assert.equal(controllerSrc.includes("Swap Delivery &amp; Confirmation Paused"), true);
 
   const dropAlertsSrc = readRepoFile("src/app/api/drop-alerts/route.ts");
   assert.equal(dropAlertsSrc.includes("guest_drop_alerts"), true);
@@ -1094,15 +1098,19 @@ test("Page 2 browse filter validation, tokenizer, API parity, and HTML guards ho
   assert.equal(directCheckoutApiSrc.includes("manualMode: true"), true);
 
   const ordersApiSrc = readRepoFile("src/app/api/orders/[id]/route.ts");
-  assert.equal(ordersApiSrc.includes("release_listing_reservation"), true);
+  assert.equal(ordersApiSrc.includes('rpc("cancel_unpaid_order_atomic"'), false,
+    "Self-cancellation cannot prove an offline Till transfer did not happen");
+  assert.equal(ordersApiSrc.includes('rpc("release_listing_reservation"'), false);
 
   const directCheckoutFormSrc = readRepoFile("src/components/marketplace/DirectCheckoutForm.tsx");
   assert.equal(directCheckoutFormSrc.includes("activePendingOrder"), true);
   assert.equal(directCheckoutFormSrc.includes('forceCheck: "true"'), true);
   assert.equal(directCheckoutFormSrc.includes("handleSubmitReceiptCode"), true);
-  assert.equal(directCheckoutFormSrc.includes("handleReleaseHold"), true);
-  assert.equal(directCheckoutFormSrc.includes("cancel_unpaid"), true);
-  assert.equal(directCheckoutFormSrc.includes("direct-checkout-order-"), true);
+  assert.equal(directCheckoutFormSrc.includes("handleReleaseHold"), false);
+  assert.equal(directCheckoutFormSrc.includes("cancel_unpaid"), false);
+  assert.equal(directCheckoutFormSrc.includes("manualInstructionsReady"), true);
+  assert.equal(directCheckoutFormSrc.includes("direct-checkout-order-"), false,
+    "Private orders are not published to Realtime; a status change is not provider proof");
   assert.equal(directCheckoutFormSrc.includes("checkout-buyer-name"), false);
   assert.equal(directCheckoutFormSrc.includes("What Happens After You Pay"), true);
 
@@ -1213,7 +1221,7 @@ test("Page 2 browse filter validation, tokenizer, API parity, and HTML guards ho
   assert.equal(escrowControllerSrc.includes('currentStatus === "recall_window"'), true);
   assert.equal(escrowControllerSrc.includes('currentStatus === "buyer_reviewing"'), true);
   assert.equal(escrowControllerSrc.includes('currentStatus === "cancelled" || currentStatus === "refunded"'), true);
-  assert.equal(escrowControllerSrc.includes("cancel_unpaid"), true);
+  assert.equal(escrowControllerSrc.includes("cancel_unpaid"), false);
   assert.equal(escrowControllerSrc.includes("EscrowLiveCountdown"), true);
   assert.equal(escrowControllerSrc.includes("Update / Re-Encrypt Credentials"), true);
 
@@ -1330,10 +1338,10 @@ test("Page 2 browse filter validation, tokenizer, API parity, and HTML guards ho
   assert.equal(tournamentHostSrc.includes("⏱"), false);
 
   const tournamentStkSrc = readRepoFile("src/app/api/tournaments/stkpush/route.ts");
-  assert.equal(tournamentStkSrc.includes("STALE_PENDING_AGE_MS"), true);
-  assert.equal(tournamentStkSrc.includes("claimIdempotencyKey"), true);
-  assert.equal(tournamentStkSrc.includes("isIncomingProviderConfigured"), true);
-  assert.equal(tournamentStkSrc.includes("isValidUuid"), true);
+  assert.equal(tournamentStkSrc.includes("TOURNAMENT_STK_PAUSED"), true);
+  assert.equal(tournamentStkSrc.includes("initiateStkPush"), false);
+  assert.equal(tournamentRegisterSrc.includes("New M-Pesa prompts are paused"), true);
+  assert.equal(tournamentRegisterSrc.includes("setPaymentMethod"), false);
 
   const tournamentServiceSrc = readRepoFile("src/services/tournamentService.ts");
   assert.equal(tournamentServiceSrc.includes("hasConfiguredSupabase"), true);
@@ -1400,9 +1408,10 @@ test("Admin Control Center overhaul (Phase 1-3 unification, RBAC & UI regression
 
   const adminWithdrawalsUiSrc = readRepoFile("src/components/admin/AdminWithdrawalsTab.tsx");
   assert.equal(adminWithdrawalsUiSrc.includes("confirm("), false);
-  assert.equal(adminWithdrawalsUiSrc.includes("manualReference"), true);
+  assert.equal(adminWithdrawalsUiSrc.includes("New withdrawal requests, B2C dispatches"), true);
   assert.equal(adminWithdrawalsUiSrc.includes("b2cConfigured"), true);
-  assert.equal(adminWithdrawalsUiSrc.includes("rejectModalTarget"), true);
+  assert.equal(adminWithdrawalsUiSrc.includes("rejectModalTarget"), false);
+  assert.equal(adminWithdrawalsUiSrc.includes("manualReference"), false);
   assert.equal(adminWithdrawalsUiSrc.includes("animate-pulse"), false);
 
   const adminDisputesUiSrc = readRepoFile("src/components/admin/AdminDisputesTab.tsx");
@@ -1447,9 +1456,6 @@ test("Security, RLS, system_settings wiring, and payment hygiene audit regressio
 
   for (const wiredFile of [
     "src/app/api/payments/direct-checkout/route.ts",
-    "src/app/api/offers/route.ts",
-    "src/app/api/withdrawals/route.ts",
-    "src/app/seller/earnings/page.tsx",
     "src/services/escrowService.ts",
     "src/services/orderService.ts",
     "src/app/api/cron/housekeeping/route.ts",
@@ -1458,6 +1464,12 @@ test("Security, RLS, system_settings wiring, and payment hygiene audit regressio
     const src = readRepoFile(wiredFile);
     assert.equal(src.includes("getPlatformSettings"), true, `${wiredFile} must wire live system_settings`);
   }
+
+  const sellerWithdrawalRoute = readRepoFile("src/app/api/withdrawals/route.ts");
+  assert.equal(sellerWithdrawalRoute.includes("New withdrawal requests are paused"), true);
+  assert.equal(sellerWithdrawalRoute.includes('rpc("request_seller_withdrawal"'), false);
+  const earningsPage = readRepoFile("src/app/seller/earnings/page.tsx");
+  assert.equal(earningsPage.includes("New withdrawal requests and payouts are paused"), true);
 
   const adminSettingsApi = readRepoFile("src/app/api/admin/settings/route.ts");
   assert.equal(adminSettingsApi.includes("invalidatePlatformSettingsCache"), true);
@@ -1560,8 +1572,9 @@ test("Page 8 Seller Hub, Listing Creation, Edit Listing, and Payout safeguards (
   assert.equal(flyerSrc.includes('if (event.key === "Escape") onClose()'), true);
 
   const withdrawSrc = readRepoFile("src/components/seller/WithdrawModal.tsx");
-  assert.equal(withdrawSrc.includes("availableBalance < minWithdrawalAmount"), true);
-  assert.equal(withdrawSrc.includes("availableBalance < 10"), false);
+  assert.equal(withdrawSrc.includes("New withdrawals are paused"), true);
+  assert.equal(withdrawSrc.includes('fetch("/api/withdrawals"'), false);
+  assert.equal(withdrawSrc.includes("We are not accepting new withdrawal requests"), true);
 
   const pingPanelSrc = readRepoFile("src/components/seller/SellerAvailabilityPingsPanel.tsx");
   assert.equal(pingPanelSrc.includes("animate-bounce"), false);
@@ -1626,7 +1639,11 @@ test("Pages 9-10 fallback resilience, buyer confirm modal, audit trail, and look
   assert.equal(scammerToolSrc.includes("if (!res.ok)"), true);
 
   const housekeepingSrc = readRepoFile("src/app/api/cron/housekeeping/route.ts");
-  assert.equal(housekeepingSrc.includes("/^[A-Z0-9]{10}$/"), true);
+  assert.equal(housekeepingSrc.includes('rpc("cancel_unpaid_order_atomic"'), false,
+    "Cron cannot prove that a missing payment row means no Manual Till transfer occurred");
+  assert.equal(housekeepingSrc.includes('rpc("housekeeping_unlock_unfunded_listing"'), false);
+  assert.equal(housekeepingSrc.includes('.from("payments")'), false,
+    "Cron must not expire a provider or manual claim without reconciliation");
 
   const inviteSrc = readRepoFile("src/app/invite/page.tsx");
   assert.equal(inviteSrc.includes("/api/settings/public"), true);
@@ -1676,7 +1693,9 @@ test("Page 8 & Page 9 hardening: buyer recall/rated badges, notifications error/
   assert.equal(profileSrc.includes('"noopener,noreferrer"'), true);
 
   const sellerGuidelinesSrc = readRepoFile("src/app/seller/guidelines/page.tsx");
-  assert.equal(sellerGuidelinesSrc.includes("settings.escrowInspectionHours}h elapses cleanly"), true);
+  assert.equal(sellerGuidelinesSrc.includes("settings.escrowInspectionHours}h elapses cleanly"), false,
+    "An elapsed inspection timer cannot claim to release a paused payout");
+  assert.equal(sellerGuidelinesSrc.includes("scheduled decisions are paused"), true);
 
   const sellerDashViewSrc = readRepoFile("src/components/seller/SellerDashboardView.tsx");
   assert.equal(sellerDashViewSrc.includes("${inspectionHours}h Buyer Inspection"), true);

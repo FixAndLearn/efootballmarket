@@ -180,6 +180,12 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (parsed.data.allows_swap) {
+      return NextResponse.json({
+        error: "New swap proposals and cash top-ups are paused. Save this listing as a purchase listing without swap preferences.",
+      }, { status: 409 });
+    }
+
     if (parsed.data.status !== "draft" && parsed.data.image_urls.length < 1) {
       return NextResponse.json(
         { error: "Please upload at least one squad screenshot before submitting for review." },

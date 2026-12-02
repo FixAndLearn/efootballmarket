@@ -901,7 +901,7 @@ export function CompareSquadsWorkspace({
                         </span>
                         <span className="block text-[11px] text-sx-muted">
                           {sq.allows_swap
-                            ? "Open to Account Swap + Top-Up"
+                            ? "Historical Swap Preference (Paused)"
                             : "Cash Sale Only"}
                         </span>
                       </td>

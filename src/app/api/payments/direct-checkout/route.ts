@@ -13,6 +13,7 @@ import {
 import { calculateEscrowCommission } from "@/lib/utils/commission";
 import { getPlatformSettings } from "@/lib/settings/platformSettings";
 import { canProvisionGoogleProfile } from "@/lib/auth/googleConsent";
+import { isValidUuid } from "@/lib/security/guards";
 import { z } from "zod";
 
 export const dynamic = "force-dynamic";
@@ -28,23 +29,13 @@ const directCheckoutSchema = z.object({
 export async function POST(req: NextRequest) {
   let claimedKey: { key: string; ownerToken: string } | null = null;
   let providerRequestStarted = false;
-  let reservedCheckout: { listingId: string; orderId: string } | null = null;
 
   const releaseUnusedClaim = async () => {
     if (providerRequestStarted) return;
-    if (reservedCheckout) {
-      const reservation = reservedCheckout;
-      reservedCheckout = null;
-      try {
-        const { error } = await createAdminClient().rpc("release_listing_reservation", {
-          p_listing_id: reservation.listingId,
-          p_order_id: reservation.orderId,
-        });
-        if (error) console.warn("Listing reservation release failed:", error.message);
-      } catch {
-        console.warn("Could not release the unused listing reservation.");
-      }
-    }
+    // Do not drop a listing reservation on an ambiguous failure. The Manual
+    // Till number may already be known and a transfer can exist even when no
+    // local payment row was saved. Reuse this order or reconcile it with the
+    // Till statement; never make the squad available to a competing buyer.
     if (!claimedKey) return;
     const claim = claimedKey;
     claimedKey = null;
@@ -77,8 +68,8 @@ export async function POST(req: NextRequest) {
     }
 
     const { listingId, phoneNumber, buyerName, offerId, paymentMode } = parsed.data;
-    if (process.env.NODE_ENV === "production" && !hasServiceRoleKey()) {
-      return NextResponse.json({ error: "Secure payment processing is temporarily unavailable." }, { status: 503 });
+    if (!hasServiceRoleKey()) {
+      return NextResponse.json({ error: "Protected checkout is unavailable without a service connection. No payment was started." }, { status: 503 });
     }
     const adminSupabase = createAdminClient();
 
@@ -109,8 +100,8 @@ export async function POST(req: NextRequest) {
     } = await serverSupabase.auth.getUser();
 
     const normPhone = normalizePhoneNumber(phoneNumber);
-    if (!normPhone.isValid) {
-      return NextResponse.json({ error: "Enter a valid M-Pesa phone number." }, { status: 400 });
+    if (!normPhone.isValid || !/^254[17]\d{8}$/.test(normPhone.digits)) {
+      return NextResponse.json({ error: "Enter a valid Kenyan M-Pesa mobile number." }, { status: 400 });
     }
     const internationalPhone = normPhone.international;
     const cleanDigits = normPhone.digits;
@@ -215,9 +206,18 @@ export async function POST(req: NextRequest) {
     }
     const idempotencyInput =
       suppliedIdempotencyKey || `${listingId}:${cleanDigits}:${finalPrice}:${paymentMode}`;
-    const idempotencyKey = `direct-checkout:${buyerId}:${idempotencyInput}`;
+    // Never replay a cached pre-migration checkout as though it passed the
+    // new atomic order/fee/reservation guard. Manual responses are never
+    // replayed even inside this version: a transfer may already be in flight.
+    const idempotencyKey = `${paymentMode === "manual" ? "direct-manual-v3" : "direct-checkout-v2"}:${buyerId}:${idempotencyInput}`;
     const idempotencyClaim = await claimIdempotencyKey<any>(idempotencyKey, 300000, 300000);
     if (idempotencyClaim.status === "cached") {
+      if (paymentMode === "manual") {
+        return NextResponse.json({
+          error: "Manual Till checkout was already prepared. Open your Order Room and submit your receipt; do not pay twice.",
+          orderId: idempotencyClaim.response?.orderId || null,
+        }, { status: 409 });
+      }
       return NextResponse.json({ ...idempotencyClaim.response, idempotent: true });
     }
     if (idempotencyClaim.status === "in_progress") {
@@ -229,20 +229,33 @@ export async function POST(req: NextRequest) {
 
     claimedKey = { key: idempotencyKey, ownerToken: idempotencyClaim.ownerToken };
 
-    const platformSettings = await getPlatformSettings(adminSupabase);
+    const platformSettings = await getPlatformSettings(adminSupabase, { fresh: true });
+    if (platformSettings.source !== "database") {
+      await releaseUnusedClaim();
+      return NextResponse.json(
+        { error: "Checkout fees cannot be verified right now. No payment was started; please retry later." },
+        { status: 503 }
+      );
+    }
     const calculatedPlatformFee = calculateEscrowCommission(
       finalPrice,
       platformSettings.platformFeePercent
     );
 
-    // 4. Reuse existing recent `payment_pending` order for this buyer + listing + price, or create atomically
+    // 4. Reuse a pending order only if the versioned DB guard can still
+    // reserve it. New orders/holds/escrow are created together in one RPC:
+    // a losing checkout must not leave a cancelled order that forever blocks
+    // the winning buyer's protected listing.
     let order: any = null;
+    let preparedNewOrderId: string | null = null;
     const { data: reusableOrder, error: reusableOrderError } = await adminSupabase
       .from("orders")
       .select("*")
       .eq("buyer_id", buyerId)
       .eq("listing_id", listing.id)
       .eq("status", "payment_pending")
+      .eq("order_type", "purchase")
+      .is("swap_buyer_listing_id", null)
       .eq("total_amount", finalPrice)
       .order("created_at", { ascending: false })
       .limit(1)
@@ -260,7 +273,7 @@ export async function POST(req: NextRequest) {
       // Re-acquire/refresh its reservation before every payment attempt. An old
       // payment_pending order may have outlived the original 30-minute hold.
       const { data: reserved, error: reserveError } = await adminSupabase.rpc(
-        "reserve_listing_for_checkout",
+        "reserve_protected_purchase_checkout_v2",
         { p_listing_id: listing.id, p_order_id: reusableOrder.id, p_hold_minutes: 30 }
       );
       if (reserveError) {
@@ -271,83 +284,63 @@ export async function POST(req: NextRequest) {
       if (reserved !== true) {
         await releaseUnusedClaim();
         return NextResponse.json(
-          { error: "Another buyer is checking out this squad right now. It becomes available again in a few minutes if they do not complete payment." },
+          { error: "This squad has an unsettled checkout. No new payment was requested; contact the Escrow Desk if you already paid." },
           { status: 409 }
         );
       }
-      reservedCheckout = { listingId: listing.id, orderId: reusableOrder.id };
       order = reusableOrder;
     } else {
       const timestamp = Date.now().toString(36).toUpperCase();
       const random = Math.floor(Math.random() * 1000).toString().padStart(3, "0");
       const orderNumber = `EFM-${timestamp}-${random}`;
 
-      const { data: createdOrder, error: orderError } = await adminSupabase
-        .from("orders")
-        .insert({
-          order_number: orderNumber,
-          listing_id: listing.id,
-          buyer_id: buyerId,
-          seller_id: listing.seller_id,
-          total_amount: finalPrice,
-          platform_fee: calculatedPlatformFee,
-          seller_net_amount: Math.max(0, finalPrice - calculatedPlatformFee),
-          currency: listing.currency || "KES",
-          status: "payment_pending",
-        })
-        .select()
-        .single();
-
-      if (orderError || !createdOrder) {
-        await releaseUnusedClaim();
-        return NextResponse.json(
-          { error: "Could not create the checkout order. Please try again." },
-          { status: 500 }
-        );
-      }
-
-      // Take a 30-minute reservation on the listing. Two buyers paying for one
-      // squad means either a refund or a missing account, and with volume
-      // growing that stops being theoretical.
-      //
-      // This runs BEFORE any payment is initiated. It changes no payment code:
-      // it only decides whether this checkout is allowed to start. Losing the
-      // race returns 409 and the order we just created is cancelled.
-      const { data: reserved, error: reserveError } = await adminSupabase.rpc(
-        "reserve_listing_for_checkout",
-        { p_listing_id: listing.id, p_order_id: createdOrder.id, p_hold_minutes: 30 }
+      // Without the proposed migration this symbol is missing, so checkout
+      // fails before a payment row, Till instruction or provider request. The
+      // RPC locks the listing, checks ALL prior orders (even legacy cancelled
+      // ones), validates the accepted offer and current fee, then inserts the
+      // order, hold and pending escrow as one transaction.
+      const { data: createdId, error: preparationError } = await adminSupabase.rpc(
+        "create_protected_purchase_order_v2",
+        {
+          p_listing_id: listing.id,
+          p_buyer_id: buyerId,
+          p_order_number: orderNumber,
+          p_total_amount: finalPrice,
+          p_platform_fee: calculatedPlatformFee,
+          p_buyer_phone: cleanDigits,
+          p_offer_id: offerId || null,
+          p_hold_minutes: 30,
+        }
       );
-
-      if (reserveError) {
-        // Fail closed before any M-Pesa initiation if the single-buyer hold
-        // cannot be established. No payment code is altered or invoked here.
-        console.error("Could not reserve listing for checkout:", reserveError.message);
-        await adminSupabase
-          .from("orders")
-          .update({ status: "cancelled", updated_at: new Date().toISOString() })
-          .eq("id", createdOrder.id)
-          .eq("status", "payment_pending");
+      if (preparationError || (createdId !== null && !isValidUuid(createdId))) {
+        console.error("Could not atomically prepare protected checkout:", preparationError?.message || "invalid order ID");
         await releaseUnusedClaim();
-        return NextResponse.json({ error: "Checkout protection is temporarily unavailable. Please try again shortly." }, { status: 503 });
-      } else if (reserved !== true) {
-        await adminSupabase
-          .from("orders")
-          .update({ status: "cancelled", updated_at: new Date().toISOString() })
-          .eq("id", createdOrder.id)
-          .eq("status", "payment_pending");
-        await releaseUnusedClaim();
-        return NextResponse.json(
-          {
-            error:
-              "Another buyer is checking out this squad right now. It becomes available again in a few minutes if they do not complete payment.",
-          },
-          { status: 409 }
-        );
+        return NextResponse.json({ error: "Protected checkout could not be prepared. No payment was started." }, { status: 503 });
       }
-
-      reservedCheckout = { listingId: listing.id, orderId: createdOrder.id };
+      if (!createdId) {
+        await releaseUnusedClaim();
+        return NextResponse.json({
+          error: "This squad has a prior or concurrent checkout that needs reconciliation. No new payment was requested; contact the Escrow Desk if you already paid.",
+        }, { status: 409 });
+      }
+      preparedNewOrderId = createdId;
+      const { data: createdOrder, error: orderReadError } = await adminSupabase
+        .from("orders")
+        .select("*")
+        .eq("id", createdId)
+        .maybeSingle();
+      if (orderReadError || !createdOrder ||
+          createdOrder.id !== createdId || createdOrder.buyer_id !== buyerId ||
+          createdOrder.seller_id !== listing.seller_id ||
+          createdOrder.listing_id !== listing.id ||
+          createdOrder.status !== "payment_pending" ||
+          createdOrder.order_type !== "purchase" ||
+          Number(createdOrder.total_amount) !== finalPrice ||
+          Number(createdOrder.platform_fee) !== calculatedPlatformFee) {
+        await releaseUnusedClaim();
+        return NextResponse.json({ error: "Protected order could not be verified. No payment was started; contact the Escrow Desk." }, { status: 503 });
+      }
       order = createdOrder;
-
     }
 
     // Ensure every order, including a reused pending order, has a consistent
@@ -378,6 +371,11 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "Existing escrow setup does not match this checkout." }, { status: 409 });
       }
     } else {
+      if (preparedNewOrderId) {
+        await releaseUnusedClaim();
+        return NextResponse.json({ error: "Protected escrow ledger could not be verified. No payment was started." }, { status: 503 });
+      }
+      // Repair only a legacy pending order, not a newly prepared checkout.
       const { error: escrowInsertError } = await adminSupabase.from("escrow_accounts").insert({
         order_id: order.id,
         buyer_id: buyerId,
@@ -396,6 +394,54 @@ export async function POST(req: NextRequest) {
     }
 
     if (paymentMode === "manual") {
+      if (!preparedNewOrderId) {
+        await releaseUnusedClaim();
+        return NextResponse.json({
+          error: "An existing order may already have shown Till instructions. Do not pay twice; submit any receipt in your Order Room or ask the Escrow Desk to reconcile it.",
+          orderId: order.id,
+        }, { status: 409 });
+      }
+      // The instructions and amount are only returned after a durable attempt
+      // row exists. Manual Till payments do not have an STK checkout ID; a
+      // missing receipt claim must never make this order safe to cancel or
+      // allow another checkout to inherit the listing after 30 minutes.
+      const { data: attempts, error: attemptsError, count: attemptCount } = await adminSupabase
+        .from("payments")
+        .select("id, status, checkout_request_id, merchant_request_id, raw_callback", { count: "exact" })
+        .eq("order_id", order.id);
+      if (attemptsError || !Array.isArray(attempts) || attemptCount !== attempts.length) {
+        await releaseUnusedClaim();
+        return NextResponse.json({ error: "Could not check payment history. Till instructions were not issued; contact support if you already paid." }, { status: 503 });
+      }
+      // This order was just created in one DB transaction. ANY existing
+      // attempt means a concurrent request might already have shown Till
+      // instructions or started a provider push. Never replay the details,
+      // even if that row looks like an old Manual Till intent.
+      if (attempts.length > 0) {
+        await releaseUnusedClaim();
+        return NextResponse.json({ error: "A payment attempt already exists. Do not pay twice; submit any receipt in your Order Room or ask the Escrow Desk to reconcile it." }, { status: 409 });
+      }
+      const { data: intent, error: intentError } = await adminSupabase
+        .from("payments")
+        .insert({
+          order_id: order.id,
+          payment_method: "mpesa",
+          phone_number: cleanDigits,
+          amount: finalPrice,
+          currency: order.currency || "KES",
+          status: "pending",
+          raw_callback: {
+            verification_state: "manual_till_instructions_issued",
+            instructions_issued_at: new Date().toISOString(),
+          },
+        })
+        .select("id")
+        .maybeSingle();
+      if (intentError || !intent) {
+        await releaseUnusedClaim();
+        return NextResponse.json({ error: "Could not record a Manual Till payment attempt. Do not pay yet; contact support if you already transferred." }, { status: 503 });
+      }
+
       dispatchAdminWhatsAppAlert({
         eventType: "NEW_ORDER_CREATED",
         orderId: order.id,
@@ -413,7 +459,7 @@ export async function POST(req: NextRequest) {
         totalAmount: finalPrice,
         checkoutRequestId: "",
         customerMessage:
-          "30-minute hold locked. Send payment to Buy Goods Till 1572931 and submit your M-Pesa confirmation code below.",
+          "Order and payment attempt recorded. Send the exact amount once to Buy Goods Till 1572931, then submit your M-Pesa confirmation code; the order stays pending until verified.",
         tillNumber: "1572931",
         redirectUrl: `/orders/${order.id}`,
       };
@@ -436,7 +482,8 @@ export async function POST(req: NextRequest) {
       cleanDigits,
       () => {
         providerRequestStarted = true;
-      }
+      },
+      Boolean(preparedNewOrderId)
     );
 
     // Automated WhatsApp alert to Brian Okibo (+254105472373)
@@ -456,7 +503,7 @@ export async function POST(req: NextRequest) {
       totalAmount: finalPrice,
       checkoutRequestId: paymentResult.checkoutRequestId,
       customerMessage: paymentResult.customerMessage,
-      tillNumber: "1572931",
+      // STK requests do not authorize a second, manual Till transfer.
       redirectUrl: `/orders/${order.id}`,
     };
 
@@ -469,8 +516,8 @@ export async function POST(req: NextRequest) {
     // Do not expose or log provider errors that may contain credential-bearing URLs.
     console.error("Direct checkout failed.");
     return NextResponse.json(
-      { error: "Could not process checkout. Please try again later." },
-      { status: 500 }
+      { error: "Checkout could not be confirmed. A payment may already be in flight; do not transfer again. Check your Order Room or contact the Escrow Desk with your receipt." },
+      { status: 503 }
     );
   }
 }

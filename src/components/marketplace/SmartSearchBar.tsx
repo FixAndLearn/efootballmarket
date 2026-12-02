@@ -36,7 +36,7 @@ const POPULAR_QUERIES = [
   { label: "Gullit", href: "/browse?search=Gullit", query: "Gullit" },
   { label: "Vieira", href: "/browse?search=Vieira", query: "Vieira" },
   { label: "Messi", href: "/browse?search=Messi", query: "Messi" },
-  { label: "Swap Open", href: "/browse?swap=1", query: "" },
+  { label: "Swaps Paused", href: "/browse?swap=1", query: "" },
 ];
 
 interface ServiceIntentMatch {
@@ -78,8 +78,8 @@ function getIntentMatches(rawQuery: string): ServiceIntentMatch[] {
 
   if (q.includes("swap") || q.includes("trade") || q.includes("exchange") || q.includes("top up") || q.includes("top-up")) {
     matches.push({
-      title: "Browse Squads Open to Account Swap",
-      subtitle: "Clean Konami ID trade-in + M-Pesa top-up listings",
+      title: "Historical Swap Preferences (Paused)",
+      subtitle: "No new trade-in proposals or M-Pesa top-ups; contact the Escrow Desk for existing orders",
       href: "/browse?swap=1",
       icon: Repeat2,
     });

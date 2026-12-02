@@ -30,10 +30,10 @@ function post() {
     body: JSON.stringify({ description, evidenceUrls: [] }),
   });
 }
-function patch() {
+function patch(outcome: "upheld" | "rejected" = "upheld") {
   return new NextRequest("https://www.efootballmarket.co.ke/api/admin/recall-claims", {
     method: "PATCH", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ claimId, outcome: "upheld", notes }),
+    body: JSON.stringify({ claimId, outcome, notes }),
   });
 }
 
@@ -103,6 +103,11 @@ test("admin decision calls only the reserve-only resolution RPC and never report
     },
   } });
   try {
+    const rejected = await staffRoute.PATCH(patch("rejected"));
+    assert.equal(rejected.status, 409);
+    assert.match((await rejected.json()).error, /seller payout is paused/);
+    assert.deepEqual(called, [], "Claim rejection must not invoke the legacy seller-crediting RPC");
+
     const noReserve = await staffRoute.PATCH(patch());
     assert.equal(noReserve.status, 503);
     assert.match((await noReserve.json()).error, /Funds remain unchanged/);

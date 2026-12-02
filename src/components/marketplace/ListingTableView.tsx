@@ -81,10 +81,10 @@ export function ListingTableView({ listings, onQuickInspect }: ListingTableViewP
                           <span>{listing.manager_name || "Manager unlisted"}</span>
                           {listing.allows_swap && (
                             <span
-                              title={listing.swap_preferences || "Open to squad trade-in"}
-                              className="text-sx-green-text font-semibold"
+                              title="Historical preference only — new swaps and top-ups are paused"
+                              className="text-sx-amber-text font-semibold"
                             >
-                              &middot; Swap Open
+                              &middot; Swap Paused
                             </span>
                           )}
                           {Number(listing.views_count || 0) >= 180 && (

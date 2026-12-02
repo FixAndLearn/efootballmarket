@@ -372,7 +372,7 @@ export class TournamentService {
     if (!isFree && registrationMethod !== "wallet") {
       return {
         success: false,
-        error: "Payment required: For M-Pesa entry, initiate an STK Push. Wallet registrations require an available balance.",
+        error: "Paid entry requires an available account balance. New tournament M-Pesa prompts are paused; contact support about any earlier payment.",
       };
     }
 
@@ -490,39 +490,40 @@ export class TournamentService {
       updated_at: new Date().toISOString(),
     };
 
-    let databaseInsertSucceeded = false;
-    try {
-      const supabase = await getSupabase();
-      const { data, error } = await supabase
-        .from("tournament_payments")
-        .insert({
-          tournament_id: newPayment.tournament_id,
-          user_id: newPayment.user_id,
-          gamer_tag: newPayment.gamer_tag,
-          friend_id: newPayment.friend_id,
-          phone_number: newPayment.phone_number,
-          amount: newPayment.amount,
-          checkout_request_id: newPayment.checkout_request_id,
-          merchant_request_id: newPayment.merchant_request_id,
-          status: "pending",
-        })
-        .select()
-        .single();
-
-      if (error || !data) throw error || new Error("Tournament payment insert returned no row.");
-      databaseInsertSucceeded = true;
-      newPayment = data as TournamentPayment;
-    } catch (err) {
-      console.warn("Supabase insert tournament_payments notice:", err);
+    // The normalized row must be durably inserted BEFORE a provider call.
+    // A shared JSON snapshot alone cannot enforce once-only initiation or
+    // settle through the normalized atomic settlement RPC. In particular,
+    // never use that fallback when the database rejects an initiation guard.
+    if (!hasServiceRoleKey()) {
+      throw new Error("Secure tournament payment initiation is unavailable.");
     }
+    const { data, error } = await createAdminClient()
+      .from("tournament_payments")
+      .insert({
+        tournament_id: newPayment.tournament_id,
+        user_id: newPayment.user_id,
+        gamer_tag: newPayment.gamer_tag,
+        friend_id: newPayment.friend_id,
+        phone_number: newPayment.phone_number,
+        amount: newPayment.amount,
+        checkout_request_id: newPayment.checkout_request_id,
+        merchant_request_id: newPayment.merchant_request_id,
+        status: "pending",
+      })
+      .select()
+      .single();
+
+    if (error || !data) {
+      throw new Error("The tournament payment request was not recorded. No new M-Pesa prompt was sent; contact support before retrying.");
+    }
+    newPayment = data as TournamentPayment;
 
     try {
       await insertSharedTournamentPayment(newPayment);
     } catch (err) {
-      if (!databaseInsertSucceeded) {
-        console.error("Could not persist tournament payment reservation in shared fallback state.");
-        throw new Error("The payment request was not sent because it could not be safely recorded. Contact support before retrying.");
-      }
+      // The normalized payment is authoritative; only its settlement RPC
+      // may mark a participant paid. Snapshot unavailability is not a new
+      // payment method and must never authorize another provider request.
       console.warn("Shared tournament payment snapshot notice:", err);
     }
 
@@ -796,66 +797,6 @@ export class TournamentService {
       participant,
       payment: updatedPayment,
     };
-  }
-
-  /**
-   * Mark a tournament payment as failed/cancelled without adding participant.
-   */
-  static async failTournamentPayment(
-    checkoutRequestId: string,
-    reason?: string
-  ): Promise<{ success: boolean }> {
-    const payment = await this.getTournamentPayment(checkoutRequestId);
-    if (!payment) return { success: false };
-
-    if (payment.status !== "pending") return { success: false };
-
-    const now = new Date().toISOString();
-    const safeReason = String(reason || "Payment cancelled or timed out").slice(0, 300);
-    let databaseUpdated = false;
-    try {
-      const supabase = await getSupabase();
-      const { data: updatedPayment, error } = await supabase
-        .from("tournament_payments")
-        .update({
-          status: "failed",
-          result_desc: safeReason,
-          updated_at: now,
-        })
-        .eq("id", payment.id)
-        .eq("status", "pending")
-        .select("id")
-        .maybeSingle();
-      if (error || !updatedPayment) throw error || new Error("Payment row was not updated.");
-      databaseUpdated = true;
-    } catch (err) {
-      console.warn("Supabase fail tournament_payments notice:", err);
-    }
-
-    try {
-      const updated = await updateSharedTournamentPayment(payment, (current) => {
-        if (current.status !== "pending") return current;
-        return {
-          ...current,
-          status: "failed",
-          result_desc: safeReason,
-          updated_at: now,
-        };
-      });
-      payment.status = updated.status;
-      payment.result_desc = updated.result_desc;
-      payment.updated_at = updated.updated_at;
-      return { success: updated.status === "failed" };
-    } catch (err) {
-      if (databaseUpdated) {
-        payment.status = "failed";
-        payment.result_desc = safeReason;
-        payment.updated_at = now;
-        console.warn("Shared failed-payment snapshot notice:", err);
-        return { success: true };
-      }
-      return { success: false };
-    }
   }
 
   /**

@@ -52,11 +52,11 @@ export default async function EscrowGuaranteePage() {
             <strong>Safaricom PLC vs eFootballMarket Kenya:</strong> Safaricom is the licensed payment processor transferring your KES payment to Till 1572931; Safaricom does not manage orders or arbitrate disputes. eFootballMarket holds received funds in its platform settlement account while your order is open.
           </li>
           <li>
-            <strong>Automated vs Manual Desk Actions:</strong> Receipt matching, squad locking, the 12h delivery timer, and the {escrowInspectionHours}h inspection clock run automatically. Seller withdrawal requests and approved refunds under our{" "}
+            <strong>Automated vs Manual Desk Actions:</strong> Verified receipt matching, squad locking, the 12h delivery timer, and the {escrowInspectionHours}h inspection clock are separate from a payout. New seller withdrawal requests and B2C dispatch are paused for reconciliation; an existing request or timeout does not confirm a transfer. Approved buyer refunds under our{" "}
             <Link href="/dispute-policy" className="font-semibold text-sx-green-text underline">
               Refund &amp; Dispute Policy
             </Link>{" "}
-            are reviewed and processed manually by our Nairobi operations desk.
+            require separate manual handling; check the M-Pesa statement rather than treating an order status as a receipt.
           </li>
         </ul>
       </section>
@@ -69,7 +69,7 @@ export default async function EscrowGuaranteePage() {
           {[
             {
               stage: "Stage 1 · Pay Till 1572931",
-              detail: "Complete STK Push or Buy Goods Till 1572931 payment (KES 0 buyer fee). Once server-verified, the squad locks immediately so no one else can claim it.",
+              detail: "Start in the Checkout Terminal so your order and payment attempt are recorded before any STK or Manual Till 1572931 transfer (KES 0 buyer fee). Do not pay a second time on an existing order. The squad enters escrow only after verified settlement.",
             },
             {
               stage: "Stage 2 · 12h Seller Delivery",

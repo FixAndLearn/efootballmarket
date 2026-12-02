@@ -464,7 +464,7 @@ export function ListingFilters({
     {
       key: "swap",
       val: "1",
-      label: "Swap Open",
+      label: "Swaps Paused",
       count: facets?.presetCounts.swap,
     },
   ].filter((chip) => chip.count === undefined || chip.count > 0 || searchParams.get(chip.key) === chip.val);
@@ -877,7 +877,7 @@ export function ListingFilters({
             <span className="inline-flex items-center gap-1.5 text-xs font-bold text-sx-ink">
               <Repeat2 className="w-3.5 h-3.5 text-sx-green-text" />
               <span>
-                Open to Squad Swap
+                Historical Swap Preferences (Paused)
                 {facets ? ` (${facets.presetCounts.swap})` : ""}
               </span>
             </span>

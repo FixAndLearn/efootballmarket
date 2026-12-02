@@ -262,11 +262,11 @@ export function computeHomeMarketTiers(listings: Listing[]): HomeMarketTier[] {
     const floor = Math.min(...swapOpen.map((l) => Number(l.price)));
     tiers.push({
       id: "swap",
-      title: "Swap-Open Squads",
+      title: "Swaps Paused",
       count: swapOpen.length,
       floorPriceKes: floor,
       headlineStat: `From KES ${Math.round(floor).toLocaleString("en-KE")}`,
-      sublabel: `${swapOpen.length} open to squad trade-in`,
+      sublabel: `${swapOpen.length} historical swap preference${swapOpen.length === 1 ? "" : "s"}; no new proposals`,
       browseHref: "/browse?swap=1",
     });
   }

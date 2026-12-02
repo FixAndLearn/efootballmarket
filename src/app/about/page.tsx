@@ -97,7 +97,7 @@ export default async function AboutPage() {
             .
           </li>
           <li>
-            <strong>Automated vs Administrator Steps:</strong> STK Push matching, locking the squad, starting the <strong>12-hour seller delivery timer</strong>, and starting the <strong>{escrowInspectionHours}-hour buyer inspection timer</strong> (the moment credentials are submitted in the Order Room) run automatically. On release, seller proceeds are credited to the available balance. Sellers request M-Pesa withdrawals separately; withdrawal requests and approved refunds are reviewed and handled manually by the desk. Processing times vary. An order status records a refund decision, not proof that an M-Pesa transfer was sent; check the request status or contact support. Dispute evidence is reviewed by the desk.
+            <strong>Automated vs Administrator Steps:</strong> STK Push matching, locking the squad, starting the <strong>12-hour seller delivery timer</strong>, and starting the <strong>{escrowInspectionHours}-hour buyer inspection timer</strong> (the moment credentials are submitted in the Order Room) run automatically. On release, seller proceeds are credited to the available balance. Seller balance credits are not M-Pesa transfers. New withdrawal requests and payout dispatch are paused while prior provider transfers are reconciled; existing requests remain visible in Seller Earnings. Approved buyer refunds require separate manual handling. An order status records a refund decision, not proof that an M-Pesa transfer was sent; contact the Escrow Desk with the order or withdrawal ID and any receipt. Dispute evidence is reviewed by the desk.
           </li>
         </ul>
       </section>

@@ -270,8 +270,8 @@ async function CommunityActivitySection() {
             },
             {
               icon: ArrowLeftRight,
-              title: "Swap-Open Squads",
-              desc: "Filter accounts open to clean Konami ID trade-ins + top-ups.",
+              title: "Swap Preferences (Paused)",
+              desc: "Browse historical trade-in preferences only; new proposals and top-ups are paused.",
               href: "/browse?swap=1",
             },
           ].map((tool) => {
@@ -519,7 +519,7 @@ export default async function HomePage() {
                     { label: "3200+ OVR", href: "/browse?minStrength=3200" },
                     { label: "Android", href: "/browse?platform=android" },
                     { label: "iOS", href: "/browse?platform=ios" },
-                    { label: "Swap Open", href: "/browse?swap=1" },
+                    { label: "Swaps Paused", href: "/browse?swap=1" },
                     { label: "Scammer Check", href: "/scammer-check" },
                   ].map((pill) => (
                     <Link

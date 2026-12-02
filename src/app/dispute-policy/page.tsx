@@ -19,7 +19,7 @@ export default async function DisputePolicyPage() {
     <StandaloneDocLayout
       badge="Refunds & Disputes"
       title="Buyer Refund & Dispute Policy"
-      subtitle="Clear rules explaining how checkout escrow holds pause automatically when a problem occurs, when full or partial M-Pesa refunds apply, what screen recording proof resolves claims fastest, and how the 7-day 20% recovery hold protects you after release."
+      subtitle="Clear rules explaining how a pre-release dispute pauses the escrow payout, when a manually arranged M-Pesa refund may apply, what screen recording proof helps review, and how the 7-day 20% recovery hold works after confirmation."
       keyFacts={[
         { value: `${escrowInspectionHours} Hours`, label: "Pre-Release Inspection" },
         { value: "20% · 7 Days", label: "Post-Confirm Hold" },

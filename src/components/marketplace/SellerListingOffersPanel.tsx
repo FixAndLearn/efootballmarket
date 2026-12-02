@@ -323,20 +323,10 @@ export function SellerListingOffersPanel({
                   {!isCountering && !isDeclining && (
                     <div className="flex items-center gap-2 flex-wrap">
                       {String(offer.note || "").startsWith("[SWAP PROPOSAL]") ? (
-                        <Button
-                          variant="gold"
-                          size="sm"
-                          className="flex-1 font-bold text-xs py-2"
-                          disabled={actionLoading === offer.id}
-                          onClick={() => handleAction(offer.id, "accept_swap")}
-                        >
-                          {actionLoading === offer.id ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          ) : (
-                            <Repeat2 className="w-3.5 h-3.5 mr-1" />
-                          )}
-                          <span>Accept Swap (+ KES {offer.offered_price.toLocaleString()}) &amp; Open Escrow Room</span>
-                        </Button>
+                        <p className="text-xs text-sx-amber-text flex items-center gap-2">
+                          <Repeat2 className="w-4 h-4 shrink-0" />
+                          Swap acceptance and cash top-ups are paused pending two-listing escrow reconciliation. You can decline this proposal.
+                        </p>
                       ) : (
                         <Button
                           variant="gold"

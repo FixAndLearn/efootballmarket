@@ -136,7 +136,8 @@ export default function EditListingPage() {
         setFormation(l.formation || "4-2-1-3");
         setKeyPlayersInput(Array.isArray(l.key_players_list) ? l.key_players_list.join(", ") : "");
         setKonamiStatus((l.konami_id_status as any) || "unlinked");
-        setAllowsSwap(Boolean(l.allows_swap));
+        // Keep old swap preferences out of future edits while swaps are paused.
+        setAllowsSwap(false);
         setSwapPreferences(l.swap_preferences || "");
         setStatus(l.status || "published");
         setOriginalStatus(l.status || "published");
@@ -344,8 +345,8 @@ export default function EditListingPage() {
           konamiStatus === "unlinked"
             ? "buyer_email_bindable"
             : "transferable_full_access",
-        allows_swap: allowsSwap,
-        swap_preferences: allowsSwap ? swapPreferences.trim() || null : null,
+        allows_swap: false,
+        swap_preferences: null,
         status,
         image_urls: images.map((img) => img.url),
       };
@@ -642,7 +643,7 @@ export default function EditListingPage() {
                     </span>
                   </div>
                   <div className="flex justify-between font-bold text-sx-ink border-t border-sx-green-border pt-1">
-                    <span>Your Net M-Pesa Payout:</span>
+                    <span>Estimated Net Seller Proceeds (withdrawals paused):</span>
                     <span className="text-sx-green-text font-mono">
                       KES {(Number(price) - calculateEscrowCommission(Number(price), platformFeePercent)).toLocaleString()}
                     </span>
@@ -871,18 +872,19 @@ export default function EditListingPage() {
           </div>
 
           <div className="p-3.5 rounded-xl bg-sx-canvas border border-sx-border space-y-2.5">
-            <label className="flex items-start gap-2.5 cursor-pointer text-xs text-sx-ink">
+            <label className="flex items-start gap-2.5 cursor-not-allowed text-xs text-sx-ink">
               <input
                 type="checkbox"
-                checked={allowsSwap}
-                onChange={(e) => setAllowsSwap(e.target.checked)}
-                className="mt-0.5 w-4 h-4 accent-emerald-500 cursor-pointer"
+                checked={false}
+                disabled
+                className="mt-0.5 w-4 h-4 accent-emerald-500 cursor-not-allowed"
               />
               <span className="font-semibold inline-flex items-center gap-1.5">
                 <Repeat2 className="w-3.5 h-3.5 text-sx-green-text" />
-                <span>Open to Squad Swap + Cash Top-Up</span>
+                <span>Squad Swap + Cash Top-Up (Paused)</span>
               </span>
             </label>
+            <p className="text-[11px] text-sx-amber-text">Saving this listing keeps purchase checkout available, but will remove any old swap invitation. Existing swap orders need Escrow Desk review.</p>
             {allowsSwap && (
               <div className="space-y-2">
                 <Input

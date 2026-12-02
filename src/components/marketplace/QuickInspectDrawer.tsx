@@ -278,7 +278,7 @@ export function QuickInspectDrawer({
               {listing.allows_swap && (
                 <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-sx-green-tint border border-sx-green-border text-xs font-semibold text-sx-green-text">
                   <Repeat2 className="w-3.5 h-3.5" />
-                  <span>Swap Open</span>
+                  <span>Swap Paused</span>
                 </span>
               )}
               {Number(listing.views_count || 0) > 0 && (
@@ -393,12 +393,12 @@ export function QuickInspectDrawer({
                   href={`/listings/${listing.id}`}
                   className="text-[11px] font-bold text-sx-green-text hover:underline"
                 >
-                  Pitch Trade-In &rarr;
+                  View Paused Swap Terms &rarr;
                 </Link>
               </div>
               <p className="text-xs text-sx-ink leading-relaxed">
                 {listing.swap_preferences?.trim() ||
-                  "Seller accepts clean Konami ID squad trade-ins or swap + M-Pesa top-up via the listing offer panel."}
+                  "Seller's historical trade-in preferences are shown for context. New swap proposals and top-ups are paused."}
               </p>
             </div>
           )}

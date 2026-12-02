@@ -384,7 +384,7 @@ export default async function BrowsePage({ searchParams }: BrowsePageProps) {
                   title="Remove swap filter"
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-sx-green-tint border border-sx-green-border text-sx-green-text font-semibold transition-colors"
                 >
-                  <span>Swap Open</span>
+                  <span>Swaps Paused</span>
                   <X className="w-3 h-3" />
                 </Link>
               )}

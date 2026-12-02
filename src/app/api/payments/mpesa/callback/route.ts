@@ -21,7 +21,7 @@ export const dynamic = "force-dynamic";
 
 const MAX_CALLBACK_BODY_BYTES = 64 * 1024;
 const PAYMENT_SELECT =
-  "id, order_id, amount, checkout_request_id, merchant_request_id, status, order:orders(total_amount, status)";
+  "id, order_id, amount, checkout_request_id, merchant_request_id, status, order:orders(total_amount, status, order_type, swap_buyer_listing_id)";
 
 function strictTransactionId(value?: string | null): string {
   const raw = String(value || "").trim();
@@ -226,6 +226,14 @@ export async function POST(req: NextRequest) {
     if (!tournamentPayment && !marketplacePayment) {
       return rejected("No matching payment record", 404);
     }
+    if (marketplacePayment) {
+      const linkedOrder = Array.isArray(marketplacePayment.order)
+        ? marketplacePayment.order[0] : marketplacePayment.order;
+      if (!linkedOrder || linkedOrder.order_type !== "purchase" ||
+          linkedOrder.swap_buyer_listing_id) {
+        return rejected("Legacy swap top-up needs atomic dual-listing settlement review. Provider transfer may have occurred; reconcile it with the Escrow Desk.", 503);
+      }
+    }
 
     // Paywave webhooks are triggers, not settlement proof. Query its API before
     // either marking a payment failed or settling it as successful.
@@ -250,10 +258,10 @@ export async function POST(req: NextRequest) {
         : !parsed.isSuccess;
     if (isVerifiedFailure) {
       if (tournamentPayment) {
-        await TournamentService.failTournamentPayment(
-          transactionId,
-          paywaveStatus?.resultDesc ?? parsed.resultDesc
-        );
+        // A negative callback does not prove that no funds were collected.
+        // Keep the existing attempt intact and request reconciliation rather
+        // than acknowledging a state transition that was never recorded.
+        return rejected("Tournament payment outcome needs reconciliation", 503);
       } else {
         const paymentService = new PaymentService(adminSupabase!);
         await paymentService.processFailureCallback(

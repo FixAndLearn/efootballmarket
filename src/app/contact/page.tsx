@@ -20,7 +20,7 @@ import {
 export const metadata: Metadata = {
   title: "Marketplace Help & Support Kenya",
   description:
-    "Get help with active marketplace orders, custom squad requests, marketplace swap proposals, tournaments, and buyer protection for eligible marketplace checkout orders from eFootballMarket Kenya.",
+    "Get help with active marketplace orders, existing swap-order reconciliation, custom squad requests, tournaments, and buyer protection for eligible marketplace checkout orders from eFootballMarket Kenya.",
   alternates: {
     canonical: "https://www.efootballmarket.co.ke/contact",
   },
@@ -43,11 +43,11 @@ export default async function ContactPage() {
     },
     {
       icon: ArrowLeftRight,
-      title: "Marketplace Swap Offers",
-      desc: "Browse squads marked open to swaps and send a proposal from a listing page. Proposals do not hold funds; buyer protection applies only to orders paid through marketplace checkout.",
-      actionLabel: "Browse Swap-Open Squads",
-      href: "/browse?swap=1",
-      external: false,
+      title: "Existing Swap Orders (Paused)",
+      desc: "New swap proposals, top-ups, and credential handovers are paused. If you already paid or shared credentials on a swap order, contact the Escrow Desk with the order number and any receipt for two-listing reconciliation.",
+      actionLabel: "Contact Escrow Desk",
+      href: buildSupportWhatsAppUrl("Hello eFootballMarket Escrow Desk, I need help with an existing swap order. My order number and any M-Pesa receipt are:"),
+      external: true,
     },
     {
       icon: Trophy,
@@ -70,7 +70,7 @@ export default async function ContactPage() {
           Direct Services &amp; Support
         </h1>
         <p className="text-sm sm:text-base text-sx-muted leading-relaxed max-w-2xl">
-          Reach <strong>eFootballMarket support</strong> for active marketplace orders, M-Pesa Till <strong>1572931</strong> verification, custom squad requests, swap proposals, or scammer reports.
+          Reach <strong>eFootballMarket support</strong> for active marketplace orders, M-Pesa Till <strong>1572931</strong> verification, custom squad requests, existing swap-order reconciliation, or scammer reports.
         </p>
       </header>
 

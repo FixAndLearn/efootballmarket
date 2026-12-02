@@ -149,7 +149,9 @@ export function ListingGrid({
   );
 
   const visibleListings = showDuplicates ? listings : duplicateGroup.primary;
-  const marketSnapshot = useMemo(() => computeMarketSnapshot(listings), [listings]);
+  // Price stats must describe the cards the buyer can actually see; folded
+  // duplicate reposts are included only after the buyer chooses Show all.
+  const marketSnapshot = useMemo(() => computeMarketSnapshot(visibleListings), [visibleListings]);
 
   const matchmakerPicks = useMemo(() => {
     if (!showMatchmaker || listings.length === 0) return [];
@@ -241,7 +243,7 @@ export function ListingGrid({
       count: facets?.presetCounts.android,
     },
     {
-      label: "Swap Open",
+      label: "Swaps Paused",
       href: "/browse?swap=1",
       count: facets?.presetCounts.swap,
     },
@@ -287,7 +289,7 @@ export function ListingGrid({
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sx-muted">
             <span className="inline-flex items-center gap-1.5 font-bold text-sx-ink">
               <TrendingUp className="w-3.5 h-3.5 text-sx-green-text shrink-0" />
-              <span>Market Range:</span>
+              <span>Page Range:</span>
             </span>
             <span className="font-mono font-semibold text-sx-ink">
               KES {marketSnapshot.minPrice.toLocaleString("en-KE")} &ndash;{" "}
@@ -295,7 +297,7 @@ export function ListingGrid({
             </span>
             <span aria-hidden="true">&middot;</span>
             <span>
-              Median{" "}
+              Page median{" "}
               <strong className="font-mono text-sx-ink">
                 KES {marketSnapshot.medianPrice.toLocaleString("en-KE")}
               </strong>
@@ -338,7 +340,7 @@ export function ListingGrid({
                 className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sx-canvas border border-sx-border hover:border-sx-green-border text-[11px] font-semibold text-sx-ink transition-colors"
               >
                 <Repeat2 className="w-3 h-3 text-sx-green-text" />
-                <span>Swap Open ({facets.presetCounts.swap})</span>
+                <span>Swaps Paused ({facets.presetCounts.swap})</span>
               </Link>
             )}
 

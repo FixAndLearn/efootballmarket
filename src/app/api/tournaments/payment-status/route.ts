@@ -221,7 +221,17 @@ export async function GET(req: NextRequest) {
         );
         if (!confirmResult.success) {
           return NextResponse.json(
-            { status: "pending", resultCode: 100, resultDesc: "Payment confirmation is pending." },
+            {
+              status: "pending",
+              needsReconciliation: true,
+              ...(isPaymentOwner ? { hasPriorAttempt: true } : {}),
+              ...(isPaymentOwner && payment.checkout_request_id
+                ? { checkoutRequestId: payment.checkout_request_id }
+                : {}),
+              resultCode: 100,
+              resultDesc:
+                "The provider reports a payment, but the entry could not be recorded. Do not pay again; contact support with your receipt for reconciliation.",
+            },
             { headers: NO_CACHE_HEADERS }
           );
         }
@@ -249,9 +259,11 @@ export async function GET(req: NextRequest) {
         );
       }
 
-      // Check for genuine cancellation (ONLY if NOT pending)
+      // A negative response, cancellation or timeout is not evidence that
+      // funds were NOT collected. Never write 'failed' or invite a second
+      // payment from a status query; retain the intent for reconciliation.
       const descLower = String(liveStatus?.resultDesc || "").toLowerCase();
-      const isGenuineFailure =
+      const providerReportedFailure = Boolean(
         liveStatus &&
         !liveStatus.isSuccess &&
         !descLower.includes("pending") &&
@@ -259,31 +271,37 @@ export async function GET(req: NextRequest) {
           descLower.includes("cancelled") ||
           descLower.includes("cancel") ||
           descLower.includes("rule limited") ||
-          descLower.includes("timeout"));
-
-      if (isGenuineFailure && forceCheck) {
-        await TournamentService.failTournamentPayment(
-          idToPoll,
-          liveStatus.resultDesc || "Transaction cancelled"
-        );
-
+          descLower.includes("timeout"))
+      );
+      if (providerReportedFailure) {
         return NextResponse.json(
           {
-            status: "failed",
-            resultCode: liveStatus.resultCode || 1032,
-            resultDesc: liveStatus.resultDesc || "Transaction was cancelled.",
+            status: "pending",
+            needsReconciliation: true,
+            ...(isPaymentOwner ? { hasPriorAttempt: true } : {}),
+            resultCode: 100,
+            resultDesc:
+              "The provider did not confirm this prompt. Check your M-Pesa statement and contact support before any other payment; a timeout is not proof funds were not collected.",
+            ...(isPaymentOwner && payment.checkout_request_id
+              ? { checkoutRequestId: payment.checkout_request_id }
+              : {}),
           },
           { headers: NO_CACHE_HEADERS }
         );
       }
     }
 
-    // 4. Default state: Still waiting for PIN confirmation
+    // 4. Default state: an older 'failed' row can still settle on a later
+    // provider success. No new STK prompt or wallet debit may replace it.
     return NextResponse.json(
       {
         status: "pending",
         resultCode: 100,
-        resultDesc: "Waiting for M-Pesa PIN confirmation...",
+        resultDesc: payment
+          ? "Payment has not been confirmed. Check your M-Pesa statement or contact support before another payment."
+          : "No tournament M-Pesa payment record was found.",
+        ...(payment?.status === "failed" ? { needsReconciliation: true } : {}),
+        ...(isPaymentOwner ? { hasPriorAttempt: true } : {}),
         ...(isPaymentOwner && payment?.checkout_request_id
           ? { checkoutRequestId: payment.checkout_request_id }
           : {}),

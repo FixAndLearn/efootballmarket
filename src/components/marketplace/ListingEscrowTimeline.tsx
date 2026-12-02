@@ -19,15 +19,15 @@ interface ListingEscrowTimelineProps {
 const FAQ_ITEMS = [
   {
     q: "What if OVR, Epics, or Coins don't match?",
-    a: "Do NOT tap Confirm Delivery. Open a dispute right inside your order room within the 24-hour window with a screenshot — Till 1572931 holds your full payment so you get a 100% M-Pesa refund.",
+    a: "Do not confirm delivery. Open a dispute in your Order Room during the inspection window and attach evidence. This pauses release while a moderator reviews the case. If upheld, a full or agreed partial M-Pesa refund is arranged manually.",
   },
   {
     q: "What if the seller takes longer than 12 hours?",
-    a: "Every order starts a strict 12-hour delivery SLA timer. If the seller hasn't placed working credentials in the encrypted vault within 12 hours, the order qualifies for instant cancellation and full refund.",
+    a: "The seller has up to 12 hours after payment confirmation to deliver working credentials. If they miss the deadline, open a dispute or contact support for a full-refund review; cancellation and the M-Pesa refund are not instant.",
   },
   {
     q: "Can a seller pull back the account after I pay?",
-    a: "We ban Google Play-linked ('Googling') pull-back accounts and guide you step-by-step to swap the Konami ID email to yours + turn on 2FA during your 24-hour check before payout ever leaves escrow.",
+    a: "Check Link Data, rebind your Konami ID and enable 2FA before confirming. Confirmation credits 80% of the seller's net proceeds; 20% remains held for 7 days. If the account is recovered during that window, file an account-recovery claim in your Order Room immediately.",
   },
 ];
 
@@ -65,8 +65,8 @@ export function ListingEscrowTimeline({
     {
       num: "04",
       icon: CheckCircle2,
-      title: "Confirm or Refund",
-      detail: "100% protected payout",
+      title: "Confirm or Dispute",
+      detail: "80% net now · 20% held 7d",
       tone: "text-sx-green-text bg-sx-green-tint border-sx-green-border",
     },
   ];

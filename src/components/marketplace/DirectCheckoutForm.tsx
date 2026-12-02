@@ -7,7 +7,6 @@ import Link from "next/link";
 import { WhatsAppIcon } from "@/components/support/WhatsAppSupport";
 import { Button } from "@/components/ui/Button";
 import { DetailTabLink } from "@/components/ui/DetailTabLink";
-import { createClient } from "@/lib/supabase/client";
 import {
   formatCurrency,
   formatSmartListingTitle,
@@ -37,7 +36,6 @@ import {
   RefreshCw,
   Receipt,
   BadgeCheck,
-  X,
 } from "lucide-react";
 
 export interface ActivePendingCheckoutOrder {
@@ -45,7 +43,6 @@ export interface ActivePendingCheckoutOrder {
   order_number: string;
   total_amount: number;
   created_at: string;
-  reserved_until: string | null;
   checkout_request_id?: string | null;
   hasPaymentAttempt?: boolean;
 }
@@ -59,16 +56,6 @@ interface DirectCheckoutFormProps {
   autoDetectedOffer?: ListingOffer | null;
   valueIndex?: SquadValueIndexResult | null;
   fairValueLabel?: string | null;
-}
-
-function formatHoldRemaining(reservedUntilIso?: string | null, nowMs?: number): string | null {
-  if (!reservedUntilIso || !nowMs) return null;
-  const targetMs = Date.parse(reservedUntilIso);
-  if (!Number.isFinite(targetMs) || targetMs <= nowMs) return null;
-  const totalSeconds = Math.floor((targetMs - nowMs) / 1000);
-  const mins = Math.floor(totalSeconds / 60);
-  const secs = totalSeconds % 60;
-  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
 }
 
 export function DirectCheckoutForm({
@@ -91,8 +78,7 @@ export function DirectCheckoutForm({
   const [phoneTouched, setPhoneTouched] = useState(false);
   const [loading, setLoading] = useState(false);
   const [manualReserving, setManualReserving] = useState(false);
-  const [releasingHold, setReleasingHold] = useState(false);
-  const [holdNotice, setHoldNotice] = useState("");
+  const [checkoutAttemptUncertain, setCheckoutAttemptUncertain] = useState(false);
   const [error, setError] = useState("");
   const [copiedField, setCopiedField] = useState<"" | "link" | "till" | "amount">("");
 
@@ -121,6 +107,8 @@ export function DirectCheckoutForm({
   const [createdOrderNumber, setCreatedOrderNumber] = useState(
     activePendingOrder?.order_number || ""
   );
+  const [manualOrderReadyId, setManualOrderReadyId] = useState("");
+  const [manualReadyAmount, setManualReadyAmount] = useState<number | null>(null);
   const [countdown, setCountdown] = useState(60);
   const [checkingNow, setCheckingNow] = useState(false);
 
@@ -148,17 +136,13 @@ export function DirectCheckoutForm({
     message: string;
     receiptNumber: string;
   } | null>(null);
-
-  // Live hold timer for resumed orders
-  const [nowMs, setNowMs] = useState<number>(0);
-  useEffect(() => {
-    if (!activeOrderState?.reserved_until) return;
-    setNowMs(Date.now());
-    const id = setInterval(() => setNowMs(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, [activeOrderState?.reserved_until]);
-
-  const holdCountdown = formatHoldRemaining(activeOrderState?.reserved_until, nowMs);
+  // Never restore Till details from an old payment row. A stored intent does
+  // not prove the original instructions were received or that no transfer is
+  // still in flight. Only the successful response that just created this order
+  // and its durable attempt can show the number and amount on this page.
+  const manualInstructionsReady = Boolean(createdOrderId &&
+    manualOrderReadyId === createdOrderId && manualReadyAmount !== null &&
+    manualReadyAmount > 0 && !receiptResult);
 
   // Restore saved checkout draft if guest signed in and returned
   useEffect(() => {
@@ -238,43 +222,8 @@ export function DirectCheckoutForm({
     };
   }, [offerId]);
 
-  // Supabase Realtime listener for instant settlement confirmation (catches late callbacks past 60s too)
-  useEffect(() => {
-    if (!createdOrderId || stkStatus === "confirmed") return;
-    if (stkStatus !== "polling" && stkStatus !== "failed") return;
-
-    try {
-      const supabase = createClient();
-      const channel = supabase
-        .channel(`direct-checkout-order-${createdOrderId}`)
-        .on(
-          "postgres_changes",
-          {
-            event: "UPDATE",
-            schema: "public",
-            table: "orders",
-            filter: `id=eq.${createdOrderId}`,
-          },
-          (payload: any) => {
-            const nextStatus = payload.new?.status;
-            if (
-              nextStatus &&
-              !["payment_pending", "cancelled", "refunded"].includes(nextStatus)
-            ) {
-              handlePaymentConfirmed(createdOrderId);
-            }
-          }
-        )
-        .subscribe();
-
-      return () => {
-        supabase.removeChannel(channel);
-      };
-    } catch {
-      // Realtime fallback: 3s polling continues cleanly
-    }
-  }, [createdOrderId, stkStatus, handlePaymentConfirmed]);
-
+  // An order status change is not a provider receipt (and orders are not in
+  // the Realtime publication). The status endpoint checks settlement evidence.
   // Live STK polling loop
   useEffect(() => {
     if (stkStatus !== "polling" || !checkoutRequestId) return;
@@ -286,7 +235,7 @@ export function DirectCheckoutForm({
           clearInterval(pollInterval);
           setStkStatus("failed");
           setError(
-            "M-Pesa prompt reached 60s without auto-confirmation. Tap 'Check Payment Status' if you entered your PIN, or submit your M-Pesa code below."
+            "The 60-second timer ended without confirmation; it does not prove the transfer failed. Do not pay again. Check the original payment status or submit your existing receipt."
           );
           return 0;
         }
@@ -301,9 +250,10 @@ export function DirectCheckoutForm({
             createdOrderId ? `&orderId=${encodeURIComponent(createdOrderId)}` : ""
           }`
         );
+        if (!res.ok) return;
         const data = await res.json();
 
-        if (data.status === "completed" || data.status === "success") {
+        if (data.status === "completed") {
           clearInterval(pollInterval);
           clearInterval(timerInterval);
           handlePaymentConfirmed(createdOrderId);
@@ -311,7 +261,7 @@ export function DirectCheckoutForm({
           clearInterval(pollInterval);
           clearInterval(timerInterval);
           setStkStatus("failed");
-          setError(data.message || "Payment prompt was cancelled or declined.");
+          setError(`${data.resultDesc || "The original STK prompt was not confirmed."} This does not prove no other Till transfer occurred. Do not pay again; contact the Escrow Desk if you transferred.`);
         }
       } catch {
         // continue polling
@@ -469,6 +419,7 @@ export function DirectCheckoutForm({
   const registerHref = `/register?redirect=${encodeURIComponent(returnPath)}`;
 
   const normalizedPhone = normalizePhoneNumber(phoneNumber);
+  const isKenyanMpesaPhone = normalizedPhone.isValid && /^254[17]\d{8}$/.test(normalizedPhone.digits);
   const showPhoneFeedback =
     phoneTouched || phoneNumber.trim().length >= 9;
 
@@ -477,7 +428,6 @@ export function DirectCheckoutForm({
   const handleTriggerPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
-    setHoldNotice("");
     setPhoneTouched(true);
     persistDraft("stk");
     completedRef.current = false;
@@ -487,11 +437,19 @@ export function DirectCheckoutForm({
       return;
     }
 
-    if (!normalizedPhone.isValid) {
+    if (!isKenyanMpesaPhone) {
       setError("Enter a valid Kenyan mobile number (e.g. 0712 345 678 or 0110 123 456).");
       return;
     }
+    if (activeOrderState || createdOrderId || checkoutAttemptUncertain) {
+      setError("An earlier checkout may have created an order or started a transfer. Even without a saved attempt, Manual Till details may have been shown. Check your Order Room or ask the Escrow Desk to reconcile; do not request another payment.");
+      return;
+    }
 
+    // A lost response does not prove the protected order or provider request
+    // was never created. Keep this tab closed to new transfers until the
+    // original attempt is checked in the Order Room.
+    setCheckoutAttemptUncertain(true);
     setLoading(true);
     try {
       const res = await fetch("/api/payments/direct-checkout", {
@@ -512,25 +470,28 @@ export function DirectCheckoutForm({
         return;
       }
       if (!res.ok) {
-        throw new Error(data.error || "Could not initiate M-Pesa STK Push.");
+        if (data.orderId) setCreatedOrderId(data.orderId);
+        throw new Error(data.error || "Could not confirm the original M-Pesa STK request. Do not pay again.");
+      }
+      if (!data.orderId || !data.checkoutRequestId) {
+        throw new Error("The checkout response is incomplete. A payment may be in flight; do not request another prompt.");
       }
 
       setCreatedOrderId(data.orderId);
       setCreatedOrderNumber(data.orderNumber || "");
-      setCheckoutRequestId(data.checkoutRequestId || "");
-      setActiveOrderState((prev) =>
-        prev && prev.id === data.orderId
-          ? {
-              ...prev,
-              checkout_request_id: data.checkoutRequestId || null,
-              hasPaymentAttempt: true,
-            }
-          : prev
-      );
+      setCheckoutRequestId(data.checkoutRequestId);
+      setActiveOrderState({
+        id: data.orderId,
+        order_number: data.orderNumber || "",
+        total_amount: Number(data.totalAmount) || payablePrice,
+        created_at: new Date().toISOString(),
+        checkout_request_id: data.checkoutRequestId,
+        hasPaymentAttempt: true,
+      });
       setCountdown(60);
       setStkStatus("polling");
     } catch (err: any) {
-      setError(err.message || "Payment request failed. Please try again.");
+      setError(err?.message || "Payment outcome is uncertain. Check your Order Room and M-Pesa SMS; do not start another payment until the Escrow Desk reconciles it.");
     } finally {
       setLoading(false);
     }
@@ -538,21 +499,25 @@ export function DirectCheckoutForm({
 
   const handleLockManualOrder = async () => {
     setError("");
-    setHoldNotice("");
     persistDraft("manual");
 
+    if (activeOrderState || createdOrderId || checkoutAttemptUncertain) {
+      setError("An earlier checkout may already have shown Till instructions. Do not prepare another transfer; submit an existing receipt in its Order Room or contact the Escrow Desk.");
+      return;
+    }
     if (!currentUserId) {
       router.push(loginHref);
       return;
     }
 
-    const fallbackPhone = normalizedPhone.isValid ? normalizedPhone.digits : "";
+    const fallbackPhone = isKenyanMpesaPhone ? normalizedPhone.digits : "";
     if (!fallbackPhone) {
       setPhoneTouched(true);
       setError("Enter your M-Pesa phone number below first so we can tie Till 1572931 receipts to your Order Room.");
       return;
     }
 
+    setCheckoutAttemptUncertain(true);
     setManualReserving(true);
     try {
       const res = await fetch("/api/payments/direct-checkout", {
@@ -572,44 +537,30 @@ export function DirectCheckoutForm({
         return;
       }
       if (!res.ok) {
-        throw new Error(data.error || "Could not lock squad hold for Manual Till checkout.");
+        if (data.orderId) setCreatedOrderId(data.orderId);
+        throw new Error(data.error || "Could not prepare a Manual Till payment attempt.");
+      }
+      const confirmedAmount = Number(data.totalAmount);
+      if (!data.manualMode || !data.orderId || !Number.isFinite(confirmedAmount) ||
+          confirmedAmount <= 0) {
+        throw new Error("Manual payment attempt or exact order amount could not be confirmed. Do not pay yet.");
       }
 
       setCreatedOrderId(data.orderId);
       setCreatedOrderNumber(data.orderNumber || "");
+      setActiveOrderState({
+        id: data.orderId,
+        order_number: data.orderNumber || "",
+        total_amount: confirmedAmount,
+        created_at: new Date().toISOString(),
+        hasPaymentAttempt: true,
+      });
+      setManualReadyAmount(confirmedAmount);
+      setManualOrderReadyId(data.orderId);
     } catch (err: any) {
-      setError(err?.message || "Could not lock 30-minute hold. Please try again.");
+      setError(err?.message || "Could not prepare a protected order. Do not pay yet; contact the Escrow Desk if you already transferred.");
     } finally {
       setManualReserving(false);
-    }
-  };
-
-  const handleReleaseHold = async (targetOrderId?: string) => {
-    const orderToCancel = targetOrderId || createdOrderId || activeOrderState?.id;
-    if (!orderToCancel || releasingHold) return;
-    setReleasingHold(true);
-    setError("");
-    setHoldNotice("");
-    try {
-      const res = await fetch(`/api/orders/${encodeURIComponent(orderToCancel)}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "cancel_unpaid" }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || data?.success !== true) {
-        throw new Error(data?.error || "Could not release this unpaid hold.");
-      }
-      setActiveOrderState(null);
-      setCreatedOrderId("");
-      setCreatedOrderNumber("");
-      setCheckoutRequestId("");
-      setHoldNotice("30-minute squad hold released. No payment was taken.");
-      router.refresh();
-    } catch (err: any) {
-      setError(err?.message || "Could not release this unpaid hold.");
-    } finally {
-      setReleasingHold(false);
     }
   };
 
@@ -624,19 +575,20 @@ export function DirectCheckoutForm({
       const res = await fetch(`/api/payments/status?${params.toString()}`, {
         cache: "no-store",
       });
+      if (!res.ok) throw new Error("Status check failed");
       const data = await res.json();
-      if (data.status === "completed" || data.status === "success") {
+      if (data.status === "completed") {
         handlePaymentConfirmed(createdOrderId);
       } else if (data.status === "failed") {
         setStkStatus("failed");
-        setError(data.message || "M-Pesa reports this prompt was cancelled or timed out.");
+        setError(`${data.resultDesc || "The original STK prompt was not confirmed."} This does not prove no other Till transfer occurred. Do not pay again; contact the Escrow Desk if you transferred.`);
       } else {
         setError(
           "Provider still shows pending confirmation. If you just entered your M-Pesa PIN, wait 5 seconds and tap Check Status again—or enter your M-Pesa code below."
         );
       }
     } catch {
-      setError("Could not reach payment verification right now. Please retry in a moment.");
+      setError("Could not verify payment status. A transfer may still be in flight; do not pay again. Check your original Order Room or contact the Escrow Desk.");
     } finally {
       setCheckingNow(false);
     }
@@ -645,7 +597,6 @@ export function DirectCheckoutForm({
   const handleSubmitReceiptCode = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
-    setHoldNotice("");
     setReceiptResult(null);
 
     if (!currentUserId) {
@@ -655,40 +606,22 @@ export function DirectCheckoutForm({
     }
 
     const cleanReceipt = manualReceiptCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
-    if (!/^[A-Z0-9]{8,12}$/.test(cleanReceipt)) {
-      setError("Enter a valid 8–12 character Safaricom M-Pesa code (e.g. UA82X9K1PQ).");
+    if (!/^(?=.*[A-Z])(?=.*\d)[A-Z0-9]{10}$/.test(cleanReceipt)) {
+      setError("Enter the 10-character Safaricom M-Pesa receipt code with letters and digits (e.g. UJI9EA6SM1).");
       return;
     }
 
-    let orderIdToVerify = createdOrderId;
+    // Once the buyer presents a receipt, do not re-expose the transfer
+    // instructions even if the statement lookup fails and they try again.
+    setManualOrderReadyId("");
+    // A receipt belongs to the original order; never create a fresh checkout
+    // merely to attach a historical Till transfer. Existing pending orders
+    // come from the authenticated server-side lookup, not buyer-supplied IDs.
+    const orderIdToVerify = createdOrderId || activeOrderState?.id || "";
     setReceiptSubmitting(true);
     try {
       if (!orderIdToVerify) {
-        const phoneDigits = normalizedPhone.isValid ? normalizedPhone.digits : "";
-        if (!phoneDigits) {
-          setPhoneTouched(true);
-          throw new Error(
-            "Enter the M-Pesa phone number you paid from so we can attach your receipt to your private Order Room."
-          );
-        }
-        const reserveRes = await fetch("/api/payments/direct-checkout", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            listingId: listing.id,
-            phoneNumber: phoneDigits,
-            buyerName: resolvedBuyerName,
-            offerId: activeOfferEffectiveId,
-            paymentMode: "manual",
-          }),
-        });
-        const reserveData = await reserveRes.json();
-        if (!reserveRes.ok || !reserveData.orderId) {
-          throw new Error(reserveData.error || "Could not reserve squad order for your receipt.");
-        }
-        orderIdToVerify = reserveData.orderId;
-        setCreatedOrderId(reserveData.orderId);
-        setCreatedOrderNumber(reserveData.orderNumber || "");
+        throw new Error("No existing Order Room could be verified for this receipt. Do not prepare another payment; contact the Escrow Desk with your M-Pesa code.");
       }
 
       const verifyRes = await fetch("/api/payments/status", {
@@ -729,15 +662,6 @@ export function DirectCheckoutForm({
   };
 
   const displayTitle = formatSmartListingTitle(listing);
-
-  const canReleaseHold = Boolean(
-    createdOrderId &&
-      !activeOrderState?.hasPaymentAttempt &&
-      !checkoutRequestId &&
-      !receiptResult &&
-      stkStatus !== "polling" &&
-      stkStatus !== "confirmed"
-  );
 
   const whatsappSupportHref = `https://wa.me/254105472373?text=${encodeURIComponent(
     `Hello eFootballMarket Support, I need assistance checking out "${displayTitle}" (${
@@ -862,21 +786,6 @@ export function DirectCheckoutForm({
         </div>
       )}
 
-      {/* Hold Released Confirmation */}
-      {holdNotice && (
-        <div className="p-3.5 rounded-xl bg-sx-stone border border-sx-border text-xs text-sx-ink flex items-center justify-between gap-3">
-          <span>{holdNotice}</span>
-          <button
-            type="button"
-            onClick={() => setHoldNotice("")}
-            className="text-sx-muted hover:text-sx-ink cursor-pointer"
-            aria-label="Dismiss notice"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
-
       {/* Active Hold Resume Banner (when buyer owns a live payment_pending reservation) */}
       {activeOrderState && (
         <div className="p-3.5 sm:p-4 rounded-xl bg-sx-green-tint border border-sx-green-border flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -884,19 +793,20 @@ export function DirectCheckoutForm({
             <Clock className="w-4 h-4 text-sx-green-text shrink-0 mt-0.5" />
             <div>
               <strong className="font-bold text-sx-ink block">
-                Your Active Checkout Order ({activeOrderState.order_number})
-                {holdCountdown ? ` · Hold ${holdCountdown} remaining` : ""}
+                Your Pending Checkout Order ({activeOrderState.order_number})
               </strong>
               <span className="text-sx-ink-soft">
-                {activeOrderState.total_amount !== payablePrice && !activeOrderState.hasPaymentAttempt
-                  ? `Existing unpaid hold is locked at ${formatCurrency(
+                {activeOrderState.total_amount !== payablePrice
+                  ? `The original order was prepared at ${formatCurrency(
                       activeOrderState.total_amount,
                       listing.currency
-                    )}. Release Hold first to check out at ${formatCurrency(
+                    )}; the current quote is ${formatCurrency(
                       payablePrice,
                       listing.currency
-                    )}.`
-                  : "This squad is reserved for you. Retry STK Push, verify your M-Pesa confirmation code, or open your Order Room."}
+                    )}. This price change does not make another transfer safe. Contact the Escrow Desk to reconcile the original order.`
+                  : activeOrderState.hasPaymentAttempt
+                  ? "A payment attempt is recorded, but its outcome may still be pending. Check the original Order Room; do not pay twice."
+                  : "No attempt is shown here, but earlier Till instructions may have been displayed. Check the original Order Room or contact the Escrow Desk; do not pay again."}
               </span>
             </div>
           </div>
@@ -911,18 +821,6 @@ export function DirectCheckoutForm({
               >
                 <RefreshCw className="w-3.5 h-3.5" />
                 <span>Check Status</span>
-              </Button>
-            )}
-            {canReleaseHold && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                isLoading={releasingHold}
-                onClick={() => handleReleaseHold(activeOrderState.id)}
-              >
-                <X className="w-3.5 h-3.5" />
-                <span>Release Hold</span>
               </Button>
             )}
             <Link href={`/orders/${activeOrderState.id}`}>
@@ -1054,12 +952,23 @@ export function DirectCheckoutForm({
                       : "text-sx-muted hover:text-sx-ink"
                   }`}
                 >
-                  Manual Till 1572931
+                  Manual Till
                 </button>
               </div>
 
               {paymentMethod === "stk" ? (
                 <form onSubmit={handleTriggerPayment} className="p-5 sm:p-6 space-y-4">
+                  {(activeOrderState || createdOrderId || checkoutAttemptUncertain) && (
+                    <div role="alert" className="p-3 rounded-lg bg-sx-amber-tint border border-sx-amber-border text-xs text-sx-amber-text leading-relaxed">
+                      An earlier checkout for this squad may still settle, even if no payment attempt was saved. Do not request a second STK prompt. Check your{" "}
+                      {(createdOrderId || activeOrderState?.id) ? (
+                        <Link href={`/orders/${createdOrderId || activeOrderState?.id}`} className="font-bold underline">original Order Room</Link>
+                      ) : (
+                        <Link href="/dashboard/buyer" className="font-bold underline">buyer dashboard</Link>
+                      )}{" "}
+                      or ask the Escrow Desk to reconcile any transfer.
+                    </div>
+                  )}
                   <div>
                     <label
                       htmlFor="checkout-mpesa-phone"
@@ -1081,7 +990,7 @@ export function DirectCheckoutForm({
                     />
                     <div className="mt-1.5 text-[11px]">
                       {showPhoneFeedback && phoneNumber.trim().length > 0 ? (
-                        normalizedPhone.isValid ? (
+                        isKenyanMpesaPhone ? (
                           <span className="text-sx-green-text font-semibold inline-flex items-center gap-1">
                             <Check className="w-3.5 h-3.5" />
                             Ready for M-Pesa STK Push: {normalizedPhone.display}
@@ -1126,7 +1035,7 @@ export function DirectCheckoutForm({
                           }}
                           className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md bg-sx-canvas border border-sx-border-strong text-sx-ink font-semibold hover:border-sx-ink transition-colors cursor-pointer"
                         >
-                          <span>Use Manual Till 1572931 &rarr;</span>
+                          <span>Submit Existing Receipt / Ask Escrow Desk &rarr;</span>
                         </button>
                       </div>
                     </div>
@@ -1137,12 +1046,15 @@ export function DirectCheckoutForm({
                     variant="primary"
                     size="lg"
                     className="w-full h-12 text-sm sm:text-base font-bold rounded-lg"
-                    disabled={loading || (Boolean(offerId) && !offerLoadComplete)}
+                    disabled={loading || Boolean(activeOrderState || createdOrderId || checkoutAttemptUncertain) ||
+                      (Boolean(offerId) && !offerLoadComplete)}
                     isLoading={loading}
                   >
                     <Smartphone className="w-4 h-4" />
                     <span>
-                      {currentUserId
+                      {activeOrderState || createdOrderId || checkoutAttemptUncertain
+                        ? "Original Checkout: Reconcile Before Paying"
+                        : currentUserId
                         ? `Pay ${formatCurrency(payablePrice, listing.currency)} via M-Pesa`
                         : `Sign In & Pay ${formatCurrency(payablePrice, listing.currency)}`}
                     </span>
@@ -1151,9 +1063,10 @@ export function DirectCheckoutForm({
               ) : (
                 <div className="p-5 sm:p-6 space-y-4 text-xs">
                   <p className="text-sx-ink-soft leading-relaxed">
-                    Paying from another phone or SIM Toolkit? Lock your 30-minute hold first, send the exact amount to Buy Goods Till <strong>1572931</strong>, and paste your M-Pesa confirmation code right below.
+                    Paying from another phone? Prepare your order and durable payment attempt first. Only send the exact amount when the Till instructions appear below. If you already paid, submit your receipt instead of paying again.
                   </p>
 
+                  {manualInstructionsReady && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div className="p-3.5 rounded-lg bg-sx-stone border border-sx-border flex items-center justify-between">
                       <div>
@@ -1182,12 +1095,12 @@ export function DirectCheckoutForm({
                           Exact Amount (KES)
                         </span>
                         <span className="text-lg font-extrabold font-mono text-sx-green-text">
-                          {payablePrice.toLocaleString()}
+                          {manualReadyAmount?.toLocaleString()}
                         </span>
                       </div>
                       <button
                         type="button"
-                        onClick={() => copyValue(String(payablePrice), "amount")}
+                        onClick={() => copyValue(String(manualReadyAmount ?? ""), "amount")}
                         className="px-3 py-1.5 rounded-md bg-sx-canvas border border-sx-border-strong text-sx-ink font-semibold hover:border-sx-ink inline-flex items-center gap-1 cursor-pointer"
                       >
                         {copiedField === "amount" ? (
@@ -1199,6 +1112,7 @@ export function DirectCheckoutForm({
                       </button>
                     </div>
                   </div>
+                  )}
 
                   <div>
                     <label
@@ -1220,7 +1134,11 @@ export function DirectCheckoutForm({
                     />
                   </div>
 
-                  {!createdOrderId ? (
+                  {(activeOrderState || createdOrderId || checkoutAttemptUncertain) && !manualInstructionsReady ? (
+                    <div role="alert" className="p-3 rounded-lg bg-sx-amber-tint border border-sx-amber-border text-sx-amber-text">
+                      The original checkout may have started a transfer even if its response was lost. We will not issue another Till instruction. Find the original order in your buyer dashboard to submit any receipt, or ask the Escrow Desk to reconcile it. Do not pay again.
+                    </div>
+                  ) : !manualInstructionsReady ? (
                     <Button
                       type="button"
                       variant="outline"
@@ -1232,26 +1150,16 @@ export function DirectCheckoutForm({
                       <Lock className="w-3.5 h-3.5" />
                       <span>
                         {currentUserId
-                          ? "Step 1: Reserve Squad (30-Min Exclusive Hold)"
-                          : "Step 1: Sign In to Reserve Squad Hold"}
+                          ? "Step 1: Prepare Order & Payment Attempt"
+                          : "Step 1: Sign In to Prepare Order"}
                       </span>
                     </Button>
                   ) : (
                     <div className="p-3 rounded-lg bg-sx-green-tint border border-sx-green-border text-sx-green-text flex flex-wrap items-center justify-between gap-2">
                       <span className="font-semibold">
-                        Order <strong>{createdOrderNumber || `#${createdOrderId.slice(0, 8)}`}</strong> locked for you
+                        Order <strong>{createdOrderNumber || `#${createdOrderId.slice(0, 8)}`}</strong> is ready. If you already transferred, do not pay again.
                       </span>
                       <div className="flex items-center gap-3 shrink-0">
-                        {canReleaseHold && (
-                          <button
-                            type="button"
-                            disabled={releasingHold}
-                            onClick={() => handleReleaseHold(createdOrderId)}
-                            className="font-semibold text-sx-muted hover:text-sx-ink underline cursor-pointer"
-                          >
-                            {releasingHold ? "Releasing..." : "Release Hold"}
-                          </button>
-                        )}
                         <Link
                           href={`/orders/${createdOrderId}`}
                           className="font-bold underline shrink-0"
@@ -1262,12 +1170,13 @@ export function DirectCheckoutForm({
                     </div>
                   )}
 
+                  {(createdOrderId || activeOrderState?.id) ? (
                   <form onSubmit={handleSubmitReceiptCode} className="space-y-2.5 pt-1 border-t border-sx-border">
                     <label
                       htmlFor="manual-receipt-code"
                       className="block text-xs font-semibold text-sx-ink"
                     >
-                      Already paid Till 1572931? Enter M-Pesa Confirmation Code
+                      Already paid for this order? Submit your M-Pesa receipt for verification
                     </label>
                     <div className="flex flex-col sm:flex-row gap-2">
                       <input
@@ -1276,7 +1185,7 @@ export function DirectCheckoutForm({
                         placeholder="e.g. UA82X9K1PQ"
                         value={manualReceiptCode}
                         onChange={(e) => setManualReceiptCode(e.target.value.toUpperCase())}
-                        maxLength={14}
+                        maxLength={10}
                         className="flex-1 h-11 px-3.5 rounded-lg bg-sx-stone border border-sx-border-strong focus:bg-sx-canvas focus:border-sx-ink text-sx-ink placeholder:text-sx-muted text-sm font-mono uppercase tracking-wider focus:outline-none"
                       />
                       <Button
@@ -1287,10 +1196,15 @@ export function DirectCheckoutForm({
                         className="shrink-0 h-11"
                       >
                         <Receipt className="w-4 h-4" />
-                        <span>Verify Receipt</span>
+                        <span>Submit Existing Receipt</span>
                       </Button>
                     </div>
                   </form>
+                  ) : (
+                    <p className="rounded-lg border border-sx-amber-border bg-sx-amber-tint p-3 text-sx-amber-text">
+                      Already transferred but cannot find a pending Order Room? Do not create a new checkout for that receipt. Sign in and find the original order, or send your receipt to the Escrow Desk below for statement reconciliation.
+                    </p>
+                  )}
 
                   {error && (
                     <div className="p-3 rounded-lg bg-sx-red-tint border border-sx-red-border text-sx-red-text text-xs flex items-start gap-2">
@@ -1306,9 +1220,9 @@ export function DirectCheckoutForm({
                         {receiptResult.status === "completed" ? "Confirmed" : "Submitted for Verification"}
                       </p>
                       <p className="text-sx-ink-soft leading-relaxed">{receiptResult.message}</p>
-                      {createdOrderId && (
+                      {(createdOrderId || activeOrderState?.id) && (
                         <Link
-                          href={`/orders/${createdOrderId}`}
+                          href={`/orders/${createdOrderId || activeOrderState?.id}`}
                           className="inline-flex items-center gap-1 font-bold text-sx-green-text underline"
                         >
                           <span>Go to Escrow Order Room</span>
@@ -1320,7 +1234,7 @@ export function DirectCheckoutForm({
 
                   <a
                     href={`https://wa.me/254105472373?text=${encodeURIComponent(
-                      `Hello eFootballMarket Support, I have paid KES ${payablePrice.toLocaleString()} to Buy Goods Till 1572931 for "${displayTitle}" (${
+                      `Hello eFootballMarket Support, I need help reconciling an M-Pesa payment for "${displayTitle}" (${
                         createdOrderNumber ? `Order ${createdOrderNumber}, ` : ""
                       }ID: ${listing.id.slice(0, 8)}). My M-Pesa receipt code is: ${manualReceiptCode || ""}`
                     )}`}
@@ -1346,7 +1260,7 @@ export function DirectCheckoutForm({
                   <span>Checkout Help</span>
                 </a>
                 <span className="text-[11px] text-sx-muted font-medium">
-                  Till 1572931 &middot; Instant Escrow Lock
+                  Provider-verified M-Pesa &middot; Escrow on confirmation
                 </span>
               </div>
             </div>
@@ -1451,7 +1365,7 @@ export function DirectCheckoutForm({
                       }}
                       className="text-sx-green-text font-semibold hover:underline cursor-pointer"
                     >
-                      Enter M-Pesa Receipt / Pay Manually Till 1572931
+                      Already paid? Submit M-Pesa receipt for reconciliation
                     </button>
                     <button
                       type="button"
@@ -1474,7 +1388,7 @@ export function DirectCheckoutForm({
             <span className="inline-flex items-start gap-1.5">
               <Lock className="w-3.5 h-3.5 text-sx-green-text shrink-0 mt-0.5" />
               <span>
-                <strong className="text-sx-ink">24h Buyer Protection:</strong> Payment sits in Till 1572931 while you verify stats and bind your email in-game. Konami terms restrict account transfers.
+                <strong className="text-sx-ink">24h Buyer Inspection:</strong> Payment through Till 1572931 is held by eFootballMarket during delivery and inspection. Open a dispute before release if the squad differs. Konami terms restrict account transfers.
               </span>
             </span>
             <DetailTabLink href="/dispute-policy">
@@ -1635,7 +1549,7 @@ export function DirectCheckoutForm({
                 </span>
               </div>
               <p className="text-[11px] text-sx-muted pt-0.5">
-                100% of your payment stays held safely inside Till 1572931 until you confirm the Clean ID handover in-game.
+                Your payment is held during delivery and the 24h inspection. Confirming releases the seller balance; an unresolved dispute pauses release. Approved M-Pesa refunds are arranged manually.
               </p>
             </div>
           </div>
@@ -1684,9 +1598,9 @@ export function DirectCheckoutForm({
                   4
                 </span>
                 <div>
-                  <strong className="text-sx-ink font-semibold block">Release or 100% Refund</strong>
+                  <strong className="text-sx-ink font-semibold block">Confirm or Open Dispute</strong>
                   <span className="text-sx-muted">
-                    Seller gets paid only when you confirm delivery—or dispute for an M-Pesa refund.
+                    Confirmation credits 80% of seller net proceeds; the rest stays held for 7 days. An upheld dispute may qualify for a manual refund.
                   </span>
                 </div>
               </li>

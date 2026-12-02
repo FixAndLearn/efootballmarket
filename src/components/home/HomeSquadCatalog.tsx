@@ -112,7 +112,7 @@ export function HomeSquadCatalog({
     { id: "epics", label: "15+ Epics", browseHref: "/browse?minEpics=15" },
     { id: "android", label: "Android", browseHref: "/browse?platform=android" },
     { id: "ios", label: "iOS", browseHref: "/browse?platform=ios" },
-    { id: "swap", label: "Swap Open", browseHref: "/browse?swap=1" },
+    { id: "swap", label: "Swaps Paused", browseHref: "/browse?swap=1" },
   ];
 
   const getEpicsCount = (l: Listing) =>

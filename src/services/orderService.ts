@@ -44,8 +44,11 @@ export class OrderService {
     }
 
     const price = Number(listing.price);
-    // Platform escrow commission driven by system_settings.platform_fee_percent (default 5%)
-    const platformSettings = await getPlatformSettings(this.supabase);
+    // Financial policy must be verified, not assumed from a stale cache.
+    const platformSettings = await getPlatformSettings(this.supabase, { fresh: true });
+    if (platformSettings.source !== "database") {
+      throw new Error("Checkout fees cannot be verified. No order or payment was started.");
+    }
     const platformFee = calculateEscrowCommission(price, platformSettings.platformFeePercent);
     const sellerNetAmount = Math.max(0, price - platformFee);
     const orderNumber = this.generateOrderNumber();

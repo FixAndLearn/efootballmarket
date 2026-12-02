@@ -92,7 +92,7 @@ export function AdminDisputesTab({
             Dispute Evidence Locker &amp; Binding Rulings
           </h2>
           <p className="text-xs text-sx-muted mt-0.5 max-w-2xl">
-            Inspect Konami credentials, 2FA proofs, and uploaded screenshots. Rulings execute atomically via <code className="font-mono">resolve_escrow_dispute</code>.
+            Inspect Konami credentials, 2FA proofs, and uploaded screenshots. Only a purchase with a verified held reserve can enter manual refund handling. Seller-release and dismissal rulings are paused for reconciliation.
           </p>
         </div>
 
@@ -155,6 +155,14 @@ export function AdminDisputesTab({
             const listing = order?.listing;
             const escrow = disp.escrow;
             const isOpen = disp.status === "open" || disp.status === "under_review";
+            const net = Number(escrow?.net_amount);
+            const held = Number(escrow?.held_amount);
+            const initial = Number(escrow?.initial_release_amount);
+            const canRecordRefund = order?.order_type === "purchase" && order?.status === "disputed" &&
+              escrow?.escrow_state === "disputed" && !escrow.completed_at &&
+              Number.isFinite(net) && net > 0 &&
+              (Number.isFinite(held) && held > 0 && held <= net ||
+                Number.isFinite(initial) && initial === 0 && !escrow.released_at);
             const evidenceList: any[] = Array.isArray(disp.evidenceList) ? disp.evidenceList : [];
             const currentNotes = resolvingDisputeId === disp.id ? resolutionNotes : "";
             const validationErr = validationErrorById[disp.id];
@@ -431,7 +439,10 @@ export function AdminDisputesTab({
                         </p>
                       )}
                       <p className="text-[11px] text-sx-amber-text">
-                        Approving a buyer refund moves escrow into <code className="font-mono">refund_pending</code>; arrange the manual M-Pesa refund in Orders &amp; Escrow and mark it completed once sent.
+                        {canRecordRefund
+                          ? <>A refund ruling parks only the available held reserve in <code className="font-mono">refund_pending</code>. Verify and send the separate manual M-Pesa transfer before marking it completed in Orders &amp; Escrow.</>
+                          : "No protected purchase reserve is confirmed here. Do not promise a refund from escrow; escalate to finance for a separately funded remedy."}
+                        {" "}Dismissal and seller release remain paused: the legacy RPC could credit 80% before delivery is reconciled.
                       </p>
                     </div>
 
@@ -439,16 +450,16 @@ export function AdminDisputesTab({
                       <Button
                         variant="secondary"
                         size="sm"
-                        disabled={actionLoading}
-                        onClick={() => submitRuling(disp.id, disp.order_id, "dismiss", currentNotes)}
+                        disabled
+                        title="Dismissal may credit the seller; contact finance for reconciliation."
                         className="text-xs"
                       >
-                        Dismiss Dispute
+                        Dismiss (Paused)
                       </Button>
                       <Button
                         variant="danger"
                         size="sm"
-                        disabled={actionLoading}
+                        disabled={actionLoading || !canRecordRefund}
                         onClick={() => submitRuling(disp.id, disp.order_id, "refund_buyer", currentNotes)}
                         className="text-xs font-bold"
                       >
@@ -458,14 +469,12 @@ export function AdminDisputesTab({
                       <Button
                         variant="primary"
                         size="sm"
-                        disabled={actionLoading}
-                        onClick={() =>
-                          submitRuling(disp.id, disp.order_id, "release_to_seller", currentNotes)
-                        }
+                        disabled
+                        title="Seller release is paused pending statement-backed reconciliation."
                         className="text-xs font-bold"
                       >
                         <CheckCircle2 className="w-3.5 h-3.5 mr-1" />
-                        Release {formatCurrency(order?.total_amount || 0)} to Seller
+                        Seller Release (Paused)
                       </Button>
                     </div>
                   </div>

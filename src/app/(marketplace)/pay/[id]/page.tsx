@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import Link from "next/link";
-import { Clock, Lock } from "lucide-react";
+import { Lock } from "lucide-react";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { ListingService } from "@/services/listingService";
@@ -87,9 +87,33 @@ export default async function DirectPayPage({ params }: DirectPayPageProps) {
   const ssrFairValue = computeListingFairValue(listing, compsRes.listings);
   const valueIndex = computeSquadValueIndex(listing, ssrFairValue);
 
-  const reservedUntilMs = listing.reserved_until ? Date.parse(listing.reserved_until) : NaN;
-  const hasActiveReservation = Number.isFinite(reservedUntilMs) && reservedUntilMs > Date.now();
   const isOwner = Boolean(user && listing.seller_id === user.id);
+  const serviceAvailable = hasServiceRoleKey();
+  // The timer is NOT a clearance signal. Query both listing ownership and
+  // all historical orders before offering another checkout, including when a
+  // hold expired, was cancelled, or no payment row was ever written.
+  let historyVerified = !serviceAvailable && process.env.NODE_ENV !== "production";
+  let priorCheckoutDetected = false;
+  let reservedOrderId: string | null = null;
+  if (serviceAvailable) {
+    try {
+      const admin = createAdminClient();
+      const [holdRes, ordersRes] = await Promise.all([
+        admin.from("listings").select("reserved_order_id").eq("id", listing.id).maybeSingle(),
+        admin.from("orders").select("id", { count: "exact", head: true })
+          .or(`listing_id.eq.${listing.id},swap_buyer_listing_id.eq.${listing.id}`),
+      ]);
+      if (!holdRes.error && holdRes.data && !ordersRes.error &&
+          typeof ordersRes.count === "number") {
+        historyVerified = true;
+        reservedOrderId = holdRes.data.reserved_order_id || null;
+        priorCheckoutDetected = ordersRes.count > 0;
+      }
+    } catch {
+      // Fail closed rather than treating a failed private history read as an
+      // empty queue. The backend's atomic RPC remains authoritative.
+    }
+  }
 
   let isReservedByCurrentUser = false;
   let activePendingOrder: {
@@ -97,7 +121,6 @@ export default async function DirectPayPage({ params }: DirectPayPageProps) {
     order_number: string;
     total_amount: number;
     created_at: string;
-    reserved_until: string | null;
     checkout_request_id?: string | null;
     hasPaymentAttempt?: boolean;
   } | null = null;
@@ -106,20 +129,15 @@ export default async function DirectPayPage({ params }: DirectPayPageProps) {
   if (user && hasServiceRoleKey()) {
     try {
       const admin = createAdminClient();
-      const [rawListingRes, pendingOrderRes, buyerOffersRes] = await Promise.all([
-        hasActiveReservation
-          ? admin
-              .from("listings")
-              .select("reserved_order_id")
-              .eq("id", listing.id)
-              .maybeSingle()
-          : Promise.resolve({ data: null }),
+      const [pendingOrderRes, buyerOffersRes] = await Promise.all([
         admin
           .from("orders")
           .select("id, order_number, total_amount, created_at")
           .eq("buyer_id", user.id)
           .eq("listing_id", listing.id)
           .eq("status", "payment_pending")
+          .eq("order_type", "purchase")
+          .is("swap_buyer_listing_id", null)
           .order("created_at", { ascending: false })
           .limit(1)
           .maybeSingle(),
@@ -135,7 +153,6 @@ export default async function DirectPayPage({ params }: DirectPayPageProps) {
       ]);
 
       const pendingRow = pendingOrderRes.data;
-      const reservedOrderId = rawListingRes.data?.reserved_order_id || null;
       if (pendingRow && reservedOrderId && pendingRow.id === reservedOrderId) {
         isReservedByCurrentUser = true;
       }
@@ -154,7 +171,6 @@ export default async function DirectPayPage({ params }: DirectPayPageProps) {
           order_number: pendingRow.order_number,
           total_amount: Number(pendingRow.total_amount),
           created_at: pendingRow.created_at,
-          reserved_until: isReservedByCurrentUser ? listing.reserved_until || null : null,
           checkout_request_id:
             latestPay?.checkout_request_id &&
             !String(latestPay.checkout_request_id).startsWith("MANUAL-")
@@ -176,12 +192,13 @@ export default async function DirectPayPage({ params }: DirectPayPageProps) {
     }
   }
 
-  const isReservedByOther = hasActiveReservation && !isReservedByCurrentUser;
-  const holdMinutesLeft = hasActiveReservation
-    ? Math.max(1, Math.ceil((reservedUntilMs - Date.now()) / 60000))
-    : null;
+  const isReservedByOther = historyVerified && (
+    (Boolean(reservedOrderId) && !isReservedByCurrentUser) ||
+    (priorCheckoutDetected && !activePendingOrder)
+  );
+  const checkoutUnavailable = !historyVerified || isReservedByOther;
 
-  if (listing.status !== "published" || isReservedByOther) {
+  if (listing.status !== "published" || checkoutUnavailable) {
     return (
       <div className="min-h-[65vh] py-12 px-4 sm:px-6 lg:px-8 max-w-xl mx-auto w-full flex items-center">
         <div className="w-full rounded-2xl bg-sx-canvas border border-sx-border p-6 sm:p-8 text-center space-y-4 shadow-panel">
@@ -191,23 +208,21 @@ export default async function DirectPayPage({ params }: DirectPayPageProps) {
           <h1 className="text-xl sm:text-2xl font-extrabold text-sx-ink font-display">
             {listing.status === "sold"
               ? "This Squad Has Been Sold"
+              : !historyVerified
+              ? "Protected Checkout Temporarily Unavailable"
               : isReservedByOther
-              ? "Checkout Reserved by Another Buyer"
+              ? "Prior Checkout Under Reconciliation"
               : listing.status === "in_escrow"
               ? "Squad Locked in Active Escrow"
               : "Listing Unavailable for Checkout"}
           </h1>
-          {isReservedByOther && holdMinutesLeft && (
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-sx-amber-tint border border-sx-amber-border text-sx-amber-text text-xs font-mono font-bold">
-              <Clock className="w-3.5 h-3.5" />
-              <span>Hold releases in ~{holdMinutesLeft} min if unpaid</span>
-            </div>
-          )}
           <p className="text-xs sm:text-sm text-sx-muted leading-relaxed">
             {listing.status === "sold"
               ? "This eFootball squad has already been delivered and completed under escrow."
+              : !historyVerified
+              ? "We cannot verify this listing's prior orders right now. No new payment should be sent. Contact the Escrow Desk if you already transferred."
               : isReservedByOther
-              ? "Another buyer is currently completing M-Pesa payment for this squad. If their payment is not finished before the timer expires, it opens back up automatically."
+              ? "A previous purchase or reservation requires Till-statement reconciliation before anyone else can pay. An expired timer does not automatically release this squad."
               : listing.status === "in_escrow"
               ? "A buyer is currently completing their 24-hour login inspection."
               : "This listing is no longer open for checkout."}

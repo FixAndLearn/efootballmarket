@@ -13,7 +13,6 @@ import { EscrowLiveCountdown } from "@/components/escrow/EscrowLiveCountdown";
 import { MpesaPaymentModal } from "@/components/payments/MpesaPaymentModal";
 import { Button } from "@/components/ui/Button";
 import { formatCurrency } from "@/lib/utils";
-import { createClient } from "@/lib/supabase/client";
 import { EscrowState, Order, OrderStatus } from "@/types/database";
 import {
   CheckCircle2,
@@ -34,7 +33,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 export interface OrderPaymentMeta {
   status: string | null;
@@ -69,6 +68,14 @@ export interface OrderEscrowControllerProps {
   recallClaim?: OrderRecallClaimMeta | null;
 }
 
+function orderStateFingerprint(value: Order): string {
+  const escrow = value.escrow;
+  return [value.status, escrow?.escrow_state, escrow?.delivered_at,
+    escrow?.inspection_deadline, escrow?.recall_deadline,
+    escrow?.swap_buyer_delivered_at, escrow?.swap_seller_confirmed_at,
+    escrow?.swap_buyer_confirmed_at].join("|");
+}
+
 export function OrderEscrowController({
   order,
   currentUserId,
@@ -82,7 +89,6 @@ export function OrderEscrowController({
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
   const [paymentModalMode, setPaymentModalMode] = useState<"stk" | "manual">("stk");
   const [isRevealModalOpen, setIsRevealModalOpen] = useState(false);
-  const [revealSide, setRevealSide] = useState<"seller" | "buyer">("seller");
   const [isDisputeModalOpen, setIsDisputeModalOpen] = useState(false);
   const [isRecallModalOpen, setIsRecallModalOpen] = useState(false);
   const [isReceiptModalOpen, setIsReceiptModalOpen] = useState(false);
@@ -96,17 +102,11 @@ export function OrderEscrowController({
     order.escrow?.delivered_at || deliveryMeta?.deliveredAt
   );
   const buyerDelivered = Boolean(order.escrow?.swap_buyer_delivered_at);
-  const sellerConfirmed = Boolean(order.escrow?.swap_seller_confirmed_at);
-  const buyerConfirmed = Boolean(order.escrow?.swap_buyer_confirmed_at);
 
-  const [swapConfirming, setSwapConfirming] = useState(false);
-  const [swapError, setSwapError] = useState("");
   const [checkingPayment, setCheckingPayment] = useState(false);
   const [paymentCheckMessage, setPaymentCheckMessage] = useState<string | null>(
     null
   );
-  const [cancellingOrder, setCancellingOrder] = useState(false);
-  const [cancelError, setCancelError] = useState("");
 
   const [currentStatus, setCurrentStatus] = useState<OrderStatus | string>(
     order.status
@@ -114,6 +114,7 @@ export function OrderEscrowController({
   const [currentEscrowState, setCurrentEscrowState] = useState<EscrowState>(
     (order.escrow?.escrow_state || "pending") as EscrowState
   );
+  const observedStateRef = useRef(orderStateFingerprint(order));
 
   const [stepLogin, setStepLogin] = useState(false);
   const [stepPassword, setStepPassword] = useState(false);
@@ -132,71 +133,48 @@ export function OrderEscrowController({
     if (order.escrow?.escrow_state) {
       setCurrentEscrowState(order.escrow.escrow_state as EscrowState);
     }
-  }, [order.escrow?.escrow_state]);
+    observedStateRef.current = orderStateFingerprint(order);
+  }, [order]);
 
-  // Real-time synchronization for order state across buyers & sellers
+  // Orders, escrow accounts and credential deliveries are not in the live
+  // Realtime publication. Poll only while visible so the other party's
+  // delivery, confirmation or dispute still reaches this Order Room.
   useEffect(() => {
-    try {
-      const supabase = createClient();
-      const channel = supabase
-        .channel(`escrow-order-live-${order.id}`)
-        .on(
-          "postgres_changes",
-          {
-            event: "UPDATE",
-            schema: "public",
-            table: "orders",
-            filter: `id=eq.${order.id}`,
-          },
-          (payload: any) => {
-            if (payload.new && payload.new.status) {
-              setCurrentStatus(payload.new.status);
-              router.refresh();
-            }
-          }
-        )
-        .on(
-          "postgres_changes",
-          {
-            event: "*",
-            schema: "public",
-            table: "escrow_accounts",
-            filter: `order_id=eq.${order.id}`,
-          },
-          (payload: any) => {
-            if (payload.new && payload.new.escrow_state) {
-              setCurrentEscrowState(payload.new.escrow_state as EscrowState);
-            }
-            router.refresh();
-          }
-        )
-        .on(
-          "postgres_changes",
-          {
-            event: "*",
-            schema: "public",
-            table: "account_deliveries",
-            filter: `order_id=eq.${order.id}`,
-          },
-          () => {
-            setCurrentStatus((prev) =>
-              prev === "escrow_locked" ? "seller_delivered" : prev
-            );
-            setCurrentEscrowState((prev) =>
-              prev === "waiting_for_seller" ? "seller_delivered" : prev
-            );
-            router.refresh();
-          }
-        )
-        .subscribe();
-
-      return () => {
-        supabase.removeChannel(channel);
-      };
-    } catch (e) {
-      console.warn("Realtime order channel error:", e);
-    }
-  }, [order.id, router]);
+    if (!isParty) return;
+    let cancelled = false;
+    let inFlight = false;
+    const syncOrder = async () => {
+      if (document.visibilityState !== "visible" || inFlight) return;
+      inFlight = true;
+      try {
+        const response = await fetch(`/api/orders/${encodeURIComponent(order.id)}`, { cache: "no-store" });
+        if (!response.ok) return;
+        const body = await response.json();
+        const latest = body?.order as Order | undefined;
+        if (cancelled || latest?.id !== order.id) return;
+        const fingerprint = orderStateFingerprint(latest);
+        if (fingerprint !== observedStateRef.current) {
+          observedStateRef.current = fingerprint;
+          setCurrentStatus(latest.status);
+          if (latest.escrow?.escrow_state) setCurrentEscrowState(latest.escrow.escrow_state);
+          router.refresh();
+        }
+      } catch {
+        // The manual refresh control remains available when private reads fail.
+      } finally {
+        inFlight = false;
+      }
+    };
+    const interval = setInterval(syncOrder, 15_000);
+    document.addEventListener("visibilitychange", syncOrder);
+    window.addEventListener("focus", syncOrder);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", syncOrder);
+      window.removeEventListener("focus", syncOrder);
+    };
+  }, [order.id, isParty, router]);
 
   // Gentle 5s background status check for active order parties while payment_pending
   // (fast 1.5s polling runs inside MpesaPaymentModal while STK prompt is active)
@@ -222,7 +200,7 @@ export function OrderEscrowController({
           if (data.status === "completed") {
             clearInterval(interval);
             setCurrentStatus("escrow_locked");
-            setCurrentEscrowState("payment_received");
+            setCurrentEscrowState("waiting_for_seller");
             router.refresh();
           }
         }
@@ -246,44 +224,29 @@ export function OrderEscrowController({
         `/api/payments/status?orderId=${encodeURIComponent(order.id)}&forceCheck=true&_t=${Date.now()}`,
         { cache: "no-store" }
       );
+      if (!res.ok) {
+        const failure = await res.json().catch(() => ({}));
+        throw new Error(failure.error || "Payment verification is temporarily unavailable. Do not pay again; contact the Escrow Desk.");
+      }
       const data = await res.json();
       if (data.status === "completed") {
         setCurrentStatus("escrow_locked");
-        setCurrentEscrowState("payment_received");
+        setCurrentEscrowState("waiting_for_seller");
         refreshPage();
         return;
       }
+      if (data.status !== "pending") {
+        throw new Error("Payment status could not be interpreted. Do not pay again; contact the Escrow Desk.");
+      }
       setPaymentCheckMessage(
         data.resultDesc ||
-          "No confirmed Safaricom settlement yet. If you paid via Till 1572931, verify your submitted receipt code or check back shortly."
+          "No confirmed settlement is available yet. This does not prove a transfer did not occur. Do not pay again; ask the Escrow Desk to reconcile your receipt."
       );
-    } catch {
-      setPaymentCheckMessage("Could not query payment status right now. Try again shortly.");
+    } catch (error) {
+      setPaymentCheckMessage(error instanceof Error ? error.message :
+        "Could not query payment status. Do not pay again; contact the Escrow Desk.");
     } finally {
       setCheckingPayment(false);
-    }
-  };
-
-  const handleCancelUnpaidOrder = async () => {
-    setCancellingOrder(true);
-    setCancelError("");
-    try {
-      const res = await fetch(`/api/orders/${order.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "cancel_unpaid" }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || "Could not cancel this unpaid order.");
-      }
-      setCurrentStatus("cancelled");
-      setCurrentEscrowState("cancelled");
-      refreshPage();
-    } catch (err: any) {
-      setCancelError(err.message || "Could not cancel order.");
-    } finally {
-      setCancellingOrder(false);
     }
   };
 
@@ -311,30 +274,6 @@ export function OrderEscrowController({
     } finally {
       setReleasingFunds(false);
     }
-  };
-
-  const handleConfirmSwapSide = async () => {
-    setSwapConfirming(true);
-    setSwapError("");
-    try {
-      const res = await fetch("/api/escrow/swap-confirm", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ orderId: order.id }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Could not confirm swap side.");
-      refreshPage();
-    } catch (err: any) {
-      setSwapError(err.message || "Could not confirm swap side.");
-    } finally {
-      setSwapConfirming(false);
-    }
-  };
-
-  const openRevealForSide = (side: "seller" | "buyer") => {
-    setRevealSide(side);
-    setIsRevealModalOpen(true);
   };
 
   const openPaymentModal = (mode: "stk" | "manual") => {
@@ -397,12 +336,12 @@ export function OrderEscrowController({
                   2-Sided Swap Escrow Room
                 </h2>
                 <p className="text-[11px] text-sx-muted">
-                  Both traders encrypt Konami IDs into the vault before confirming receipt. Neither squad settles alone.
+                  Swap deliveries, confirmations and top-ups are paused. Existing records remain available for Escrow Desk review.
                 </p>
               </div>
             </div>
             <span className="px-2.5 py-1 rounded-full bg-sx-canvas border border-sx-green-border text-[11px] font-bold text-sx-green-text">
-              {(sellerConfirmed ? 1 : 0) + (buyerConfirmed ? 1 : 0)} / 2 Confirmed
+              Operator reconciliation required
             </span>
           </div>
 
@@ -447,13 +386,13 @@ export function OrderEscrowController({
 
             <div className="p-3 rounded-xl bg-sx-canvas border border-sx-border">
               <span className="text-[10px] font-bold uppercase tracking-wider text-sx-muted block">
-                M-Pesa Top-Up Escrow
+                Proposed M-Pesa Top-Up
               </span>
               <span className="font-mono font-extrabold text-sx-green-text text-sm mt-0.5 block">
                 {formatCurrency(order.total_amount, order.currency)}
               </span>
               <span className="text-[11px] text-sx-muted mt-1 block">
-                Releases only when both sides confirm
+                Do not pay again; top-up settlement is paused
               </span>
             </div>
           </div>
@@ -528,27 +467,38 @@ export function OrderEscrowController({
               <div>
                 <div className="flex items-center gap-2 flex-wrap">
                   <h3 className="text-base font-bold text-sx-ink font-display">
-                    Awaiting M-Pesa Deposit
+                    {isSwapOrder ? "Swap Top-Up Paused" : "Payment Awaiting Reconciliation"}
                   </h3>
                   <span className="text-[10px] font-bold text-sx-amber-text bg-sx-amber-tint px-2 py-0.5 rounded-full border border-sx-amber-border">
-                    Safaricom Till 1572931
+                    {isSwapOrder ? "Do Not Send Payment" : "Safaricom Till 1572931"}
                   </span>
                 </div>
                 <p className="text-xs text-sx-ink-soft mt-0.5">
-                  Fund escrow via STK Push or Buy Goods Till 1572931 to unlock seller credentials and chat.
+                  {isSwapOrder
+                    ? "Swap top-ups are paused pending dual-listing settlement review. Do not send a new payment; contact the Escrow Desk if you already paid."
+                    : "Do not send another payment from this existing Order Room. A prior Till or STK transfer may still settle without a submitted receipt; check its status or contact the Escrow Desk."}
                 </p>
               </div>
             </div>
 
             <div className="text-left sm:text-right">
               <span className="text-[11px] text-sx-muted block font-medium">
-                Payable Total
+                {isSwapOrder ? "Quoted Top-Up (Not Payable Now)" : "Original Order Total · Do Not Resend"}
               </span>
               <span className="text-2xl font-black text-sx-green-text font-mono tracking-tight">
                 {formatCurrency(order.total_amount, order.currency)}
               </span>
             </div>
           </div>
+
+          {(paymentMeta?.status === "history_unavailable" ||
+            paymentMeta?.status === "reconciliation_required") && (
+            <div role="alert" className="p-3.5 rounded-xl bg-sx-amber-tint border border-sx-amber-border text-xs text-sx-amber-text leading-relaxed">
+              {paymentMeta.status === "history_unavailable"
+                ? "We cannot verify this order's complete payment history right now. No saved attempt shown here would prove that no Till transfer occurred. Do not pay again; contact the Escrow Desk."
+                : "More than one payment attempt may still settle for this order. Automatic payment and listing decisions are paused until the Escrow Desk checks every provider request and Till statement. Do not pay again."}
+            </div>
+          )}
 
           {paymentMeta?.submittedReceipt && (isBuyer || isAdminOnly) && (
             <div className="p-3.5 rounded-xl bg-sx-amber-tint border border-sx-amber-border flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
@@ -560,7 +510,7 @@ export function OrderEscrowController({
                   </span>
                 </p>
                 <p className="text-[11px] text-sx-ink-soft leading-relaxed">
-                  Your code is queued for statement reconciliation. Escrow locks as soon as the provider confirms the settlement.
+                  Your code is queued for statement reconciliation. It is not payment proof; escrow locks only after the original transfer and complete order history are safely verified.
                 </p>
               </div>
               <Button
@@ -592,21 +542,15 @@ export function OrderEscrowController({
             </div>
           )}
 
-          {cancelError && (
-            <div className="p-3 rounded-xl bg-sx-red-tint border border-sx-red-border text-xs text-sx-red-text">
-              {cancelError}
-            </div>
-          )}
-
           {isBuyer ? (
             <div className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+              {!isSwapOrder && <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
                 <div className="p-3 rounded-xl bg-sx-subtle border border-sx-border flex items-start gap-2">
                   <span className="w-5 h-5 rounded-full bg-sx-green-tint text-sx-green-text font-bold text-[10px] flex items-center justify-center shrink-0 mt-0.5">
                     1
                   </span>
                   <span className="text-sx-ink-soft text-[11px] leading-tight">
-                    Trigger STK Push or pay Manual Buy Goods Till 1572931
+                    Check the original payment attempt; do not start another STK or Till transfer
                   </span>
                 </div>
                 <div className="p-3 rounded-xl bg-sx-subtle border border-sx-border flex items-start gap-2">
@@ -614,7 +558,7 @@ export function OrderEscrowController({
                     2
                   </span>
                   <span className="text-sx-ink-soft text-[11px] leading-tight">
-                    Enter your Safaricom PIN or submit M-Pesa confirmation code
+                    If you already transferred, submit the original M-Pesa receipt for reconciliation
                   </span>
                 </div>
                 <div className="p-3 rounded-xl bg-sx-subtle border border-sx-border flex items-start gap-2">
@@ -622,53 +566,45 @@ export function OrderEscrowController({
                     3
                   </span>
                   <span className="text-sx-ink-soft text-[11px] leading-tight">
-                    Escrow locks automatically upon provider confirmation
+                    Escrow locks only after provider-confirmed, non-conflicting settlement
                   </span>
                 </div>
-              </div>
+              </div>}
 
               <div className="flex flex-wrap items-center gap-2.5 pt-1">
-                <Button
-                  variant="gold"
-                  size="lg"
-                  onClick={() => openPaymentModal("stk")}
-                  className="w-full sm:w-auto font-bold cursor-pointer"
-                >
-                  <Smartphone className="w-4 h-4 mr-2" />
-                  Pay via M-Pesa STK Push
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="md"
-                  onClick={() => openPaymentModal("manual")}
-                  className="w-full sm:w-auto font-bold cursor-pointer"
-                >
-                  <FileText className="w-4 h-4 mr-1.5" />
-                  Till 1572931 / Log Receipt
-                </Button>
-                {order.listing_id && (
-                  <Link
-                    href={`/pay/${order.listing_id}`}
-                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-sx-subtle hover:bg-sx-stone border border-sx-border text-xs font-semibold text-sx-ink transition-colors"
-                  >
-                    <span>Checkout Terminal</span>
-                    <ExternalLink className="w-3.5 h-3.5" />
-                  </Link>
-                )}
-                {!paymentMeta?.hasPaymentAttempt && (
+                {!isSwapOrder && (
                   <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    isLoading={cancellingOrder}
-                    onClick={handleCancelUnpaidOrder}
-                    className="text-sx-red-text border-sx-red-border hover:bg-sx-red-tint"
+                    variant="gold"
+                    size="md"
+                    onClick={handleForceCheckPayment}
+                    isLoading={checkingPayment}
+                    className="w-full sm:w-auto font-bold cursor-pointer"
                   >
-                    <XCircle className="w-3.5 h-3.5 mr-1" />
-                    <span>Cancel Unpaid Order</span>
+                    <RefreshCw className="w-4 h-4 mr-2" />
+                    Check Original Payment Status
                   </Button>
                 )}
+                {!isSwapOrder && (
+                  <Button
+                    variant="secondary"
+                    size="md"
+                    onClick={() => openPaymentModal("manual")}
+                    className="w-full sm:w-auto font-bold cursor-pointer"
+                  >
+                    <FileText className="w-4 h-4 mr-1.5" />
+                    Log an Existing Receipt
+                  </Button>
+                )}
+                <Link href="/contact"
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-sx-subtle hover:bg-sx-stone border border-sx-border text-xs font-semibold text-sx-ink transition-colors">
+                  <span>Escrow Desk</span>
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </Link>
               </div>
+
+              <p className="text-[11px] text-sx-amber-text">
+                Need to change or cancel this order? Contact the Escrow Desk with your order number and any M-Pesa receipt. A Till transfer may exist before a receipt is submitted; holds cannot be released automatically.
+              </p>
 
               <p className="text-[11px] text-sx-muted flex items-center gap-1.5">
                 <ShieldCheck className="w-4 h-4 text-sx-green-text shrink-0" />
@@ -689,144 +625,26 @@ export function OrderEscrowController({
         </div>
       )}
 
-      {/* Stage 2 & 3 for Dual-Sided Swap Escrow */}
+      {/* Existing funded swap records stay visible, but the vault is read-only
+          until both listings and the top-up can be reconciled together. */}
       {isSwapOrder &&
-        (currentStatus === "escrow_locked" ||
-          isDeliveryInspectionPhase) && (
-          <div className="space-y-5">
-            {/* Step A: My Side Delivery */}
-            {(isSeller ? !sellerDelivered : isBuyer ? !buyerDelivered : false) ? (
-              <CredentialsDeliveryForm
-                orderId={order.id}
-                deliverySide={isSeller ? "seller" : "buyer"}
-                heading={
-                  isSeller
-                    ? "Step 1: Deliver Your Squad Konami Credentials"
-                    : "Step 1: Deliver Your Trade-In Squad Konami Credentials"
-                }
-                onDelivered={refreshPage}
-              />
-            ) : (
-              <div className="bg-sx-canvas border border-sx-green-border rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div>
-                  <h3 className="text-sm font-bold text-sx-green-text flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4" />
-                    <span>Your Side Credentials Encrypted in Vault</span>
-                  </h3>
-                  <p className="text-xs text-sx-muted mt-0.5">
-                    Your counterparty can now inspect and verify your Konami ID handover.
-                  </p>
-                </div>
-                {isParty && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => openRevealForSide(isSeller ? "seller" : "buyer")}
-                  >
-                    <KeyRound className="w-4 h-4 mr-1.5" />
-                    <span>View What I Delivered</span>
-                  </Button>
-                )}
-              </div>
-            )}
-
-            {/* Step B: Counterparty Inspection & Mutual Swap Confirmation */}
-            <div className="bg-sx-canvas border border-sx-border rounded-2xl p-6 space-y-4 shadow-panel">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div>
-                  <h3 className="text-base font-bold text-sx-ink">
-                    Step 2: Inspect Counterparty Squad &amp; Confirm Mutual Handover
-                  </h3>
-                  <p className="text-xs text-sx-muted mt-0.5">
-                    Verify squad players, change email + password + 2FA, and confirm zero Google Play / Apple Game Center links before clicking confirm.
-                  </p>
-                </div>
-                <Link href={`/orders/${order.id}/chat`} className="shrink-0">
-                  <Button variant="primary" size="sm">
-                    <MessageSquare className="w-3.5 h-3.5" />
-                    <span>Open OTP Chat</span>
-                  </Button>
-                </Link>
-              </div>
-
-              {(isBuyer ? sellerDelivered : buyerDelivered) ? (
-                <div className="space-y-4">
-                  <div className="p-4 rounded-xl bg-sx-subtle border border-sx-border flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div>
-                      <h4 className="text-sm font-bold text-sx-ink">
-                        {isBuyer
-                          ? "Seller's Squad Credentials Ready"
-                          : "Buyer's Trade-In Credentials Ready"}
-                      </h4>
-                      <p className="text-xs text-sx-muted mt-0.5">
-                        Open the encrypted vault to log into eFootball and verify ownership.
-                      </p>
-                    </div>
-                    <Button
-                      variant="gold"
-                      size="sm"
-                      onClick={() =>
-                        openRevealForSide(isBuyer ? "seller" : "buyer")
-                      }
-                    >
-                      <KeyRound className="w-4 h-4 mr-1.5" />
-                      <span>Reveal Counterparty Credentials</span>
-                    </Button>
-                  </div>
-
-                  {swapError && (
-                    <div className="p-3 rounded-lg bg-sx-red-tint border border-sx-red-border text-sx-red-text text-xs flex items-center gap-2">
-                      <ShieldAlert className="w-4 h-4 shrink-0" />
-                      <span>{swapError}</span>
-                    </div>
-                  )}
-
-                  {(isSeller ? sellerConfirmed : buyerConfirmed) ? (
-                    <div className="p-4 rounded-xl bg-sx-green-tint border border-sx-green-border text-xs text-sx-green-text font-semibold flex items-center gap-2">
-                      <CheckCircle2 className="w-4 h-4 shrink-0" />
-                      <span>
-                        You confirmed receipt! Waiting for your counterparty&apos;s confirmation to finalize the swap and release the KES{" "}
-                        {Number(order.total_amount).toLocaleString()} top-up.
-                      </span>
-                    </div>
-                  ) : (
-                    isParty && (
-                      <div className="flex flex-col sm:flex-row items-center gap-3">
-                        <Button
-                          variant="gold"
-                          size="lg"
-                          className="w-full sm:flex-1 font-bold"
-                          onClick={handleConfirmSwapSide}
-                          isLoading={swapConfirming}
-                          disabled={!(sellerDelivered && buyerDelivered)}
-                        >
-                          <ShieldCheck className="w-4 h-4 mr-2" />
-                          <span>
-                            {sellerDelivered && buyerDelivered
-                              ? "Confirm Squad Received & Bound (My Side)"
-                              : "Waiting for Both Sides to Deliver First"}
-                          </span>
-                        </Button>
-                        <Button
-                          variant="danger"
-                          size="md"
-                          className="w-full sm:w-auto"
-                          onClick={() => setIsDisputeModalOpen(true)}
-                        >
-                          <ShieldAlert className="w-4 h-4 mr-2" />
-                          <span>Dispute Swap</span>
-                        </Button>
-                      </div>
-                    )
-                  )}
-                </div>
-              ) : (
-                <div className="p-4 rounded-xl bg-sx-amber-tint border border-sx-amber-border text-xs text-sx-amber-text flex items-center gap-2.5">
-                  <Clock className="w-4 h-4 shrink-0" />
-                  <span>
-                    Waiting for your counterparty to submit encrypted Konami credentials above before inspection begins.
-                  </span>
-                </div>
+        (currentStatus === "escrow_locked" || isDeliveryInspectionPhase) && (
+          <div className="bg-sx-canvas border border-sx-amber-border rounded-2xl p-5 sm:p-6 space-y-3 shadow-panel">
+            <h3 className="text-base font-bold text-sx-ink font-display">
+              Swap Delivery &amp; Confirmation Paused
+            </h3>
+            <p className="text-xs text-sx-ink-soft leading-relaxed">
+              Do not submit, reveal or transfer additional Konami credentials, and do not send a new top-up. A legacy swap room cannot prove both listing transfers and the cash settlement in one atomic transaction. Previously recorded vault data stays available to the Escrow Desk for reconciliation.
+            </p>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <Link href="/contact" className="text-xs font-bold text-sx-green-text underline">
+                Contact the Escrow Desk
+              </Link>
+              {isParty && (
+                <Button variant="danger" size="sm" onClick={() => setIsDisputeModalOpen(true)}>
+                  <ShieldAlert className="w-4 h-4 mr-2" />
+                  <span>Dispute Swap</span>
+                </Button>
               )}
             </div>
           </div>
@@ -939,7 +757,7 @@ export function OrderEscrowController({
           <EscrowLiveCountdown
             targetIso={inspectionDeadlineIso}
             label="24h Buyer Inspection Window"
-            expiredLabel="24h Inspection Elapsed — Eligible for Housekeeping Auto-Release"
+            expiredLabel="24h Inspection Elapsed — Payout Deferred for Review"
             tone="info"
           />
 
@@ -1168,7 +986,7 @@ export function OrderEscrowController({
                   <strong>6-digit OTP codes</strong> when prompted.
                 </p>
                 <p className="text-[11px] text-sx-muted">
-                  When the buyer confirms handover, 80% of your net payout credits immediately to your Available Balance and 20% settles automatically after the 7-day recall protection window.
+                  Once the buyer confirms and the vault and dispute checks pass, 80% of your net payout credits to your Seller Balance. The remaining 20% stays held through the 7-day recall window; scheduled release is paused for reconciliation.
                 </p>
               </div>
 
@@ -1267,7 +1085,7 @@ export function OrderEscrowController({
                 {formatCurrency(heldRecallAmount, order.currency)}
               </span>
               <span className="text-[11px] text-sx-ink-soft block">
-                Releases automatically when the 7-day window closes with no recovery report.
+                Remains held after the 7-day window until the Escrow Desk completes reconciliation; the deadline alone does not credit a balance.
               </span>
             </div>
           </div>
@@ -1343,7 +1161,7 @@ export function OrderEscrowController({
                 <strong className="text-sx-ink">
                   {formatCurrency(heldRecallAmount, order.currency)}
                 </strong>
-                ) stays protected for 7 days and settles automatically once the timer finishes.
+                ) stays protected for 7 days. Scheduled release is paused pending Escrow Desk reconciliation.
               </div>
               <div className="flex flex-wrap gap-2.5">
                 <Link href="/dashboard/seller">
@@ -1486,7 +1304,7 @@ export function OrderEscrowController({
               <p className="text-xs text-sx-muted">
                 {currentStatus === "refunded"
                   ? "This order was resolved in favor of a buyer refund."
-                  : "No escrow deposit was settled for this order."}
+                  : "This status alone does not prove that no Till transfer was sent."}
               </p>
             </div>
           </div>
@@ -1494,7 +1312,7 @@ export function OrderEscrowController({
           <p className="text-xs text-sx-ink-soft leading-relaxed">
             {currentStatus === "refunded"
               ? "Approved M-Pesa refunds are arranged manually by the Escrow Desk; this status records the refund decision and does not confirm that funds have arrived on your handset yet. Contact our Escrow Desk on WhatsApp for the M-Pesa reversal reference."
-              : "The reservation hold has been released and no funds are held in escrow. If the squad is still published, you can start a fresh checkout or compare other verified squads."}
+              : "Do not start another checkout for this squad on the basis of a cancelled status or elapsed hold. A past Till transfer may still need statement reconciliation; contact the Escrow Desk with your order number or receipt."}
           </p>
 
           <div className="flex flex-wrap items-center gap-2.5 pt-1">
@@ -1541,6 +1359,8 @@ export function OrderEscrowController({
         currency={order.currency}
         defaultPhone={viewerPhone}
         initialMode={paymentModalMode}
+        allowStkPayment={false}
+        isSwapTopUp={isSwapOrder}
         initialSubmittedReceipt={paymentMeta?.submittedReceipt || null}
         initialFailedReason={paymentMeta?.failedReason || null}
         isOpen={isPaymentModalOpen}
@@ -1553,20 +1373,9 @@ export function OrderEscrowController({
 
       <CredentialsRevealModal
         orderId={order.id}
-        isOpen={isRevealModalOpen}
-        isSeller={
-          isSwapOrder
-            ? revealSide === (isSeller ? "seller" : "buyer")
-            : isSeller
-        }
-        deliverySide={isSwapOrder ? revealSide : "seller"}
-        titleOverride={
-          isSwapOrder
-            ? revealSide === "buyer"
-              ? "Buyer's Trade-In Konami Credentials"
-              : "Seller's Squad Konami Credentials"
-            : undefined
-        }
+        isOpen={isRevealModalOpen && !isSwapOrder}
+        isSeller={isSeller}
+        deliverySide="seller"
         onClose={() => setIsRevealModalOpen(false)}
         onConfirmedRelease={() => {
           setIsRevealModalOpen(false);

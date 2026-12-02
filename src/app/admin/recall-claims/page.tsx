@@ -51,7 +51,6 @@ export default function AdminRecallClaimsPage() {
   const [unresolvedCount, setUnresolvedCount] = useState(0);
   const [confirmDecision, setConfirmDecision] = useState<{
     claim: RecallClaim;
-    outcome: "upheld" | "rejected";
     notes: string;
   } | null>(null);
 
@@ -110,7 +109,7 @@ export default function AdminRecallClaimsPage() {
     return () => { document.removeEventListener("keydown", onKeyDown); returnFocus?.focus(); };
   }, [confirmDecision, busyId]);
 
-  const requestResolution = (claim: RecallClaim, outcome: "upheld" | "rejected") => {
+  const requestResolution = (claim: RecallClaim) => {
     const notes = (notesById[claim.id] || "").trim();
     if (Number(claim.claimed_amount) <= 0) {
       setError("No held reserve is recorded. Escalate this claim to support and finance for manual review.");
@@ -121,12 +120,12 @@ export default function AdminRecallClaimsPage() {
       return;
     }
     setError(null);
-    setConfirmDecision({ claim, outcome, notes });
+    setConfirmDecision({ claim, notes });
   };
 
   const confirmAndSubmitResolution = async () => {
     if (!confirmDecision) return;
-    const { claim, outcome, notes } = confirmDecision;
+    const { claim, notes } = confirmDecision;
     const reviewerId = accountRef.current;
 
     setBusyId(claim.id);
@@ -136,7 +135,7 @@ export default function AdminRecallClaimsPage() {
       const response = await fetch("/api/admin/recall-claims", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ claimId: claim.id, outcome, notes }),
+        body: JSON.stringify({ claimId: claim.id, outcome: "upheld", notes }),
       });
       const payload = await response.json().catch(() => ({}));
       if (reviewerId !== accountRef.current) return;
@@ -322,7 +321,7 @@ export default function AdminRecallClaimsPage() {
                         <AlertTriangle className="w-4 h-4 text-sx-amber-text shrink-0" />
                         <p>
                           Upholding restricts the seller and parks a positive held reserve in{" "}
-                          <code className="font-mono">refund_pending</code> for a separately verified manual buyer refund. Rejecting releases the held balance.
+                          <code className="font-mono">refund_pending</code> for a separately verified manual buyer refund. Rejection would immediately credit the seller under the legacy RPC, so it is paused pending statement-backed recall and ledger reconciliation. Keep the claim open and held funds frozen; contact finance.
                         </p>
                       </div>
                       {!hasClaimedReserve && <p role="alert" className="text-xs font-semibold text-sx-red-text">
@@ -348,17 +347,17 @@ export default function AdminRecallClaimsPage() {
                           variant="danger"
                           size="sm"
                           disabled={Boolean(busyId) || !hasClaimedReserve || (notesById[claim.id] || "").trim().length < 20}
-                          onClick={() => requestResolution(claim, "upheld")}
+                          onClick={() => requestResolution(claim)}
                         >
                           <ShieldAlert className="w-4 h-4" /> Uphold
                         </Button>
                         <Button
                           variant="secondary"
                           size="sm"
-                          disabled={Boolean(busyId) || !hasClaimedReserve || (notesById[claim.id] || "").trim().length < 20}
-                          onClick={() => requestResolution(claim, "rejected")}
+                          disabled
+                          title="Rejection would release the held remainder; contact finance for reconciliation."
                         >
-                          <XCircle className="w-4 h-4" /> Reject
+                          <XCircle className="w-4 h-4" /> Reject (Paused)
                         </Button>
                       </div>
                       {busyId === claim.id && (
@@ -384,9 +383,7 @@ export default function AdminRecallClaimsPage() {
           <div ref={dialogRef} role="alertdialog" aria-modal="true" aria-labelledby="recall-decision-title" aria-describedby="recall-decision-details" className="w-full max-w-md rounded-2xl border border-sx-border bg-sx-card p-6 space-y-4">
             <div className="flex items-center justify-between">
               <h3 id="recall-decision-title" className="text-base font-bold text-sx-ink">
-                {confirmDecision.outcome === "upheld"
-                  ? "Uphold Recovery Claim"
-                  : "Reject Recovery Claim"}
+                Uphold Recovery Claim
               </h3>
               <button
                 type="button"
@@ -399,9 +396,7 @@ export default function AdminRecallClaimsPage() {
               </button>
             </div>
             <p id="recall-decision-details" className="text-xs text-sx-ink-soft">
-              {confirmDecision.outcome === "upheld"
-                ? "Upholding restricts the seller, archives their live listings, and parks held funds in refund_pending so an admin can send the manual refund in Orders & Escrow."
-                : "Rejecting releases the positive held escrow remainder to the seller and marks the order completed."}
+              Upholding restricts the seller, archives their live listings, and parks held funds in refund_pending so an admin can arrange and verify the separate manual refund in Orders &amp; Escrow.
             </p>
             <div className="rounded-xl bg-sx-subtle border border-sx-border p-3 text-xs text-sx-ink">
               Notes: {confirmDecision.notes}
@@ -413,7 +408,7 @@ export default function AdminRecallClaimsPage() {
               </Button>
               <Button
                 type="button"
-                variant={confirmDecision.outcome === "upheld" ? "danger" : "primary"}
+                variant="danger"
                 size="sm"
                 isLoading={busyId === confirmDecision.claim.id}
                 onClick={() => void confirmAndSubmitResolution()}

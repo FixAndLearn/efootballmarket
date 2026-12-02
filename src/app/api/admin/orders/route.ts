@@ -1,8 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { requireAdminContext, writeAdminAuditLog } from "@/lib/security/adminApi";
-import { revalidatePath } from "next/cache";
-import { revalidatePublicHomepageCache } from "@/lib/cache/publicHomepageCache";
+import { requireAdminContext } from "@/lib/security/adminApi";
 
 export const dynamic = "force-dynamic";
 
@@ -222,148 +220,22 @@ export async function POST(req: NextRequest) {
     }
 
     if (payload.action === "cancel_abandoned_order") {
-      const { data: order } = await admin
-        .from("orders")
-        .select("id, order_number, listing_id, buyer_id, status")
-        .eq("id", payload.orderId)
-        .maybeSingle();
-
-      if (!order) {
-        return NextResponse.json({ error: "Order not found." }, { status: 404 });
-      }
-      if (order.status !== "payment_pending") {
-        return NextResponse.json(
-          { error: `Only payment_pending orders can be cancelled (current status: ${order.status}).` },
-          { status: 409 }
-        );
-      }
-
-      const { data: completedPay } = await admin
-        .from("payments")
-        .select("id")
-        .eq("order_id", order.id)
-        .eq("status", "completed")
-        .maybeSingle();
-
-      if (completedPay) {
-        return NextResponse.json(
-          { error: "This order has a completed M-Pesa payment and cannot be cancelled as abandoned." },
-          { status: 409 }
-        );
-      }
-
-      const nowIso = new Date().toISOString();
-      const { data: cancelled, error: cancelErr } = await admin
-        .from("orders")
-        .update({ status: "cancelled", updated_at: nowIso })
-        .eq("id", order.id)
-        .eq("status", "payment_pending")
-        .select("id")
-        .maybeSingle();
-
-      if (cancelErr || !cancelled) {
-        return NextResponse.json(
-          { error: "Order state changed before cancellation completed." },
-          { status: 409 }
-        );
-      }
-
-      await admin
-        .from("payments")
-        .update({
-          status: "failed",
-          result_desc: payload.reason || "Order cancelled as abandoned by admin",
-          updated_at: nowIso,
-        })
-        .eq("order_id", order.id)
-        .eq("status", "pending");
-
-      if (order.listing_id) {
-        await admin
-          .from("listings")
-          .update({ status: "published", updated_at: nowIso })
-          .eq("id", order.listing_id)
-          .eq("status", "in_escrow");
-      }
-
-      revalidatePath("/browse");
-      revalidatePublicHomepageCache();
-
-      await admin.from("notifications").insert({
-        recipient_id: order.buyer_id,
-        type: "order_update",
-        title: `Order #${order.order_number} Cancelled`,
-        message:
-          payload.reason ||
-          "Your unpaid order expired and was cancelled so the squad could return to the marketplace.",
-        action_url: `/orders/${order.id}`,
-        is_read: false,
-      });
-
-      await writeAdminAuditLog(admin, {
-        actorId: user.id,
-        actorEmail: user.email,
-        action: "ABANDONED_ORDER_CANCELLED",
-        resourceType: "orders",
-        resourceId: order.id,
-        changes: { order_number: order.order_number, reason: payload.reason || null },
-        req,
-      });
-
+      // Even a missing payment row does not disprove an unclaimed Manual Till
+      // transfer. An admin click must not resell the account or cancel its
+      // escrow until an external statement-backed reconciliation is available.
       return NextResponse.json({
-        success: true,
-        message: `Cancelled Order #${order.order_number} and unlocked the listing.`,
-      });
+        error: "Order cancellation is paused. Reconcile the Till statement, any STK callbacks and buyer receipts before changing this order or its listing.",
+      }, { status: 409 });
     }
 
     if (payload.action === "release_expired_escrow") {
-      const { data: order } = await admin
-        .from("orders")
-        .select("id, order_number, status")
-        .eq("id", payload.orderId)
-        .maybeSingle();
-
-      if (!order) {
-        return NextResponse.json({ error: "Order not found." }, { status: 404 });
-      }
-
-      if (order.status === "seller_delivered" || order.status === "buyer_reviewing") {
-        const { error: relErr } = await admin.rpc("release_escrow_funds", {
-          p_order_id: order.id,
-          p_performed_by: user.id,
-        });
-        if (relErr) {
-          return NextResponse.json({ error: relErr.message }, { status: 409 });
-        }
-      } else if (order.status === "recall_window") {
-        const { error: remErr } = await admin.rpc("release_escrow_remainder", {
-          p_order_id: order.id,
-          p_performed_by: user.id,
-        });
-        if (remErr) {
-          return NextResponse.json({ error: remErr.message }, { status: 409 });
-        }
-      } else {
-        return NextResponse.json(
-          { error: `Order #${order.order_number} is in ${order.status} and not eligible for release.` },
-          { status: 409 }
-        );
-      }
-
-      await writeAdminAuditLog(admin, {
-        actorId: user.id,
-        actorEmail: user.email,
-        action: "ADMIN_ESCROW_RELEASE",
-        resourceType: "orders",
-        resourceId: order.id,
-        changes: { order_number: order.order_number, previous_status: order.status },
-        req,
-      });
-
+      // release_escrow_funds would pay 100%, bypassing the 80/20 recall hold;
+      // release_escrow_remainder lets admins bypass the recall deadline. A UI
+      // timestamp is not an atomic, current proof of eligibility. Do not call
+      // either legacy RPC on the order monitor's staff shortcut.
       return NextResponse.json({
-        success: true,
-        message: `Escrow released for Order #${order.order_number}.`,
-      });
+        error: "Manual escrow release is paused. Reconcile the current inspection/recall deadline, latest delivery, and disputes before a statement-backed release.",
+      }, { status: 409 });
     }
 
     return NextResponse.json({ error: "Unsupported action" }, { status: 400 });

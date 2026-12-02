@@ -156,7 +156,9 @@ export default function CreateListingPage() {
             if (typeof parsed.playstyle === "string") setPlaystyle(parsed.playstyle);
             if (typeof parsed.keyPlayersInput === "string") setKeyPlayersInput(parsed.keyPlayersInput);
             if (typeof parsed.sellerNotes === "string") setSellerNotes(parsed.sellerNotes);
-            if (typeof parsed.allowsSwap === "boolean") setAllowsSwap(parsed.allowsSwap);
+            // Old saved drafts may advertise swaps. New proposals are paused;
+            // do not restore that preference into a purchase-only listing.
+            setAllowsSwap(false);
             if (typeof parsed.swapPreferences === "string") setSwapPreferences(parsed.swapPreferences);
             if (parsed.konamiStatus === "unlinked" || parsed.konamiStatus === "linked_changeable") {
               setKonamiStatus(parsed.konamiStatus);
@@ -529,8 +531,8 @@ export default function CreateListingPage() {
             konamiStatus === "unlinked"
               ? "buyer_email_bindable"
               : "transferable_full_access",
-          allows_swap: allowsSwap,
-          swap_preferences: allowsSwap ? swapPreferences.trim() || null : null,
+          allows_swap: false,
+          swap_preferences: null,
           status: targetStatus,
           image_urls: images.map((img) => img.url),
         }),
@@ -596,7 +598,7 @@ export default function CreateListingPage() {
           Sign in to List Your Squad
         </h1>
         <p className="text-sm text-sx-muted leading-relaxed">
-          Create a free account in 20 seconds. After the buyer confirms release or an uncontested inspection ends, net sale proceeds are credited to your available balance. You can submit a separate M-Pesa withdrawal request; it is reviewed manually and processing time varies. Track its status in Seller Earnings or contact support.
+          Create a free account to draft your squad. For an eligible purchase, a verified buyer confirmation without an open dispute can credit 80% of net seller proceeds to the available balance; the remaining 20% stays held for recovery review. An inspection timer alone does not release funds. New M-Pesa withdrawal requests are paused while payout reconciliation is reviewed. A balance credit is not an M-Pesa transfer; see Seller Earnings or contact the Escrow Desk.
         </p>
         <div className="flex flex-col sm:flex-row gap-3 justify-center pt-2">
           <Link
@@ -1217,7 +1219,7 @@ export default function CreateListingPage() {
                 </span>
               </div>
               <div className="flex items-center justify-between font-bold text-sm text-sx-ink pt-1 border-t border-sx-border">
-                <span>Your Net M-Pesa Payout</span>
+                <span>Estimated Net Seller Proceeds (not an M-Pesa payout)</span>
                 <span className="font-mono text-sx-green-text">
                   {numericPrice >= 100 ? `KES ${sellerNet.toLocaleString()}` : "KES 0"}
                 </span>
@@ -1227,19 +1229,19 @@ export default function CreateListingPage() {
 
           {/* Squad Swap + Cash Top-Up Toggle */}
           <div className="p-3.5 rounded-lg bg-sx-canvas border border-sx-border space-y-3">
-            <label className="flex items-start gap-3 cursor-pointer">
+            <label className="flex items-start gap-3 cursor-not-allowed">
               <input
                 type="checkbox"
-                checked={allowsSwap}
-                onChange={(e) => setAllowsSwap(e.target.checked)}
-                className="mt-0.5 w-4 h-4 accent-emerald-500 cursor-pointer"
+                checked={false}
+                disabled
+                className="mt-0.5 w-4 h-4 accent-emerald-500 cursor-not-allowed"
               />
               <span className="text-xs text-sx-ink leading-relaxed">
                 <strong className="inline-flex items-center gap-1.5">
                   <Repeat2 className="w-3.5 h-3.5 text-sx-green-text" />
-                  <span>Open to Squad Swap + Cash Top-Up</span>
+                  <span>Squad Swap + Cash Top-Up (Paused)</span>
                 </strong>{" "}
-                — Allow signed-in buyers to propose trading their squad plus an M-Pesa Till 1572931 cash top-up.
+                — New swap proposals are unavailable until two-listing settlement and delivery can be protected atomically. Publish as a purchase listing instead.
               </span>
             </label>
 

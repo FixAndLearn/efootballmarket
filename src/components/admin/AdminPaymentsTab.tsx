@@ -9,8 +9,6 @@ import {
   Receipt,
   RefreshCw,
   Smartphone,
-  X,
-  XCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { formatCurrency } from "@/lib/utils";
@@ -29,11 +27,6 @@ export function AdminPaymentsTab({ onFeedback }: AdminPaymentsTabProps) {
   const [settlementReceipts, setSettlementReceipts] = useState<any[]>([]);
   const [summary, setSummary] = useState<any>(null);
   const [loading, setLoading] = useState(true);
-  const [busyId, setBusyId] = useState<string | null>(null);
-
-  const [rejectTarget, setRejectTarget] = useState<any | null>(null);
-  const [rejectReason, setRejectReason] = useState("");
-  const [cancelOrderTarget, setCancelOrderTarget] = useState<any | null>(null);
 
   const loadQueue = useCallback(async () => {
     try {
@@ -56,59 +49,6 @@ export function AdminPaymentsTab({ onFeedback }: AdminPaymentsTabProps) {
   useEffect(() => {
     void loadQueue();
   }, [loadQueue]);
-
-  const handleRejectReceipt = async (orderId: string, reason?: string) => {
-    setBusyId(orderId);
-    try {
-      const res = await fetch("/api/admin/payments", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "reject_manual_payment",
-          orderId,
-          reason:
-            reason?.trim() ||
-            "Submitted M-Pesa receipt code could not be matched on Safaricom Till 1572931 statement.",
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to reject receipt");
-      onFeedback({ type: "success", message: data.message });
-      setRejectTarget(null);
-      setRejectReason("");
-      window.dispatchEvent(new CustomEvent("efm:admin-refresh"));
-      await loadQueue();
-    } catch (err: any) {
-      onFeedback({ type: "error", message: err.message });
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  const handleCancelAbandoned = async (orderId: string) => {
-    setBusyId(orderId);
-    try {
-      const res = await fetch("/api/admin/orders", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "cancel_abandoned_order",
-          orderId,
-          reason: "Cancelled unpaid checkout from Payments & Till monitor.",
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to cancel order");
-      onFeedback({ type: "success", message: data.message });
-      setCancelOrderTarget(null);
-      window.dispatchEvent(new CustomEvent("efm:admin-refresh"));
-      await loadQueue();
-    } catch (err: any) {
-      onFeedback({ type: "error", message: err.message });
-    } finally {
-      setBusyId(null);
-    }
-  };
 
   return (
     <div className="space-y-6">
@@ -248,30 +188,13 @@ export function AdminPaymentsTab({ onFeedback }: AdminPaymentsTabProps) {
 
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
                     {order.submittedReceipt && (
-                      <Button
-                        type="button"
-                        variant="danger"
-                        size="sm"
-                        disabled={busyId === order.id}
-                        onClick={() => {
-                          setRejectTarget(order);
-                          setRejectReason("");
-                        }}
-                      >
-                        <XCircle className="w-3.5 h-3.5" />
-                        <span>Reject Claim</span>
-                      </Button>
+                      <span className="text-[11px] text-sx-amber-text font-semibold">
+                        Receipt claim pending independent statement verification
+                      </span>
                     )}
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={busyId === order.id}
-                      onClick={() => setCancelOrderTarget(order)}
-                      className="text-sx-red-text"
-                    >
-                      <span>Cancel Unpaid Order</span>
-                    </Button>
+                    <span className="text-[11px] text-sx-amber-text max-w-xs">
+                      Reconcile Till statement and buyer receipt before changing this pending order or its listing. Automatic cancellation is paused.
+                    </span>
                   </div>
                 </div>
               ))}
@@ -389,76 +312,6 @@ export function AdminPaymentsTab({ onFeedback }: AdminPaymentsTabProps) {
         </div>
       )}
 
-      {/* Reject Claim Modal */}
-      {rejectTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-2xl border border-sx-border bg-sx-card p-6 space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-sx-ink">Reject Receipt Claim</h3>
-              <button type="button" onClick={() => setRejectTarget(null)} className="text-sx-muted hover:text-sx-ink">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <p className="text-xs text-sx-ink-soft">
-              Order <strong>#{rejectTarget.order_number}</strong> · Claimed code:{" "}
-              <code className="font-mono font-bold">{rejectTarget.submittedReceipt}</code>.
-            </p>
-            <textarea
-              value={rejectReason}
-              onChange={(e) => setRejectReason(e.target.value)}
-              rows={3}
-              placeholder="Optional reason sent to buyer (default: Receipt did not match Till 1572931 statement)"
-              className="w-full rounded-xl border border-sx-border bg-sx-canvas p-3 text-xs text-sx-ink focus:outline-none focus:border-sx-red"
-            />
-            <div className="flex justify-end gap-2">
-              <Button type="button" variant="outline" size="sm" onClick={() => setRejectTarget(null)}>
-                Cancel
-              </Button>
-              <Button
-                type="button"
-                variant="danger"
-                size="sm"
-                isLoading={busyId === rejectTarget.id}
-                onClick={() => void handleRejectReceipt(rejectTarget.id, rejectReason)}
-              >
-                Reject Claim
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Cancel Unpaid Order Modal */}
-      {cancelOrderTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-2xl border border-sx-border bg-sx-card p-6 space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-sx-ink">Cancel Unpaid Order</h3>
-              <button type="button" onClick={() => setCancelOrderTarget(null)} className="text-sx-muted hover:text-sx-ink">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <p className="text-xs text-sx-ink-soft">
-              Cancel <strong>#{cancelOrderTarget.order_number}</strong> and release{" "}
-              <strong>{cancelOrderTarget.listing?.title || "the squad"}</strong> back to published?
-            </p>
-            <div className="flex justify-end gap-2">
-              <Button type="button" variant="outline" size="sm" onClick={() => setCancelOrderTarget(null)}>
-                Keep Open
-              </Button>
-              <Button
-                type="button"
-                variant="danger"
-                size="sm"
-                isLoading={busyId === cancelOrderTarget.id}
-                onClick={() => void handleCancelAbandoned(cancelOrderTarget.id)}
-              >
-                Confirm Cancel
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

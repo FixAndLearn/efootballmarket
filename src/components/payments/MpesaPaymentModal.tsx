@@ -2,14 +2,11 @@
 
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
-import { createClient } from "@/lib/supabase/client";
 import { formatCurrency } from "@/lib/utils";
 import { normalizePhoneNumber } from "@/lib/utils/phone";
 import {
   AlertCircle,
-  Check,
   CheckCircle2,
-  Copy,
   Loader2,
   Phone,
   RefreshCw,
@@ -18,9 +15,8 @@ import {
   X,
   Zap,
 } from "lucide-react";
+import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-
-const TILL_NUMBER = "1572931";
 
 export interface MpesaPaymentModalProps {
   orderId: string;
@@ -34,6 +30,8 @@ export interface MpesaPaymentModalProps {
   initialMode?: "stk" | "manual";
   initialSubmittedReceipt?: string | null;
   initialFailedReason?: string | null;
+  allowStkPayment?: boolean;
+  isSwapTopUp?: boolean;
 }
 
 export function MpesaPaymentModal({
@@ -48,6 +46,8 @@ export function MpesaPaymentModal({
   initialMode = "stk",
   initialSubmittedReceipt = null,
   initialFailedReason = null,
+  allowStkPayment = false,
+  isSwapTopUp = false,
 }: MpesaPaymentModalProps) {
   const [mode, setMode] = useState<"stk" | "manual">(initialMode);
   const [phoneNumber, setPhoneNumber] = useState(defaultPhone);
@@ -68,7 +68,6 @@ export function MpesaPaymentModal({
   );
   const [isVerifyingReceipt, setIsVerifyingReceipt] = useState(false);
   const [receiptError, setReceiptError] = useState("");
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const completedRef = useRef(false);
   const onSuccessRef = useRef(onSuccess);
@@ -76,7 +75,7 @@ export function MpesaPaymentModal({
 
   useEffect(() => {
     if (!isOpen) return;
-    setMode(initialMode);
+    setMode(allowStkPayment ? initialMode : "manual");
     if (defaultPhone && !phoneNumber) {
       setPhoneNumber(defaultPhone);
     }
@@ -88,7 +87,7 @@ export function MpesaPaymentModal({
       setErrorMessage(initialFailedReason);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen, initialMode, defaultPhone, initialSubmittedReceipt]);
+  }, [isOpen, initialMode, defaultPhone, initialSubmittedReceipt, allowStkPayment]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -108,81 +107,51 @@ export function MpesaPaymentModal({
     }, 800);
   }, []);
 
-  // 1. Supabase Realtime Listener for instant payment detection
+  // The orders table is not currently in the Realtime publication. Even if
+  // enabled later, an order status alone cannot prove a provider settlement;
+  // cancellation/refund also change it. Only /api/payments/status verifies the
+  // linked provider receipt and may complete this modal.
+  // Poll every 1.5s while awaiting the M-Pesa PIN.
   useEffect(() => {
     if (!isOpen || status !== "awaiting_pin") return;
+    let stopped = false;
+    let inFlight = false;
+    const interval = setInterval(async () => {
+      if (completedRef.current || inFlight || document.visibilityState !== "visible") return;
+      inFlight = true;
 
-    try {
-      const supabase = createClient();
-      const channel = supabase
-        .channel(`modal-order-${orderId}`)
-        .on(
-          "postgres_changes",
+      try {
+        const res = await fetch(
+          `/api/payments/status?checkoutRequestId=${encodeURIComponent(
+            checkoutRequestId || ""
+          )}&orderId=${encodeURIComponent(orderId)}&_t=${Date.now()}`,
           {
-            event: "UPDATE",
-            schema: "public",
-            table: "orders",
-            filter: `id=eq.${orderId}`,
-          },
-          (payload: any) => {
-            if (payload.new && payload.new.status !== "payment_pending") {
-              handleCompleteSuccess();
-            }
+            cache: "no-store",
+            headers: {
+              Pragma: "no-cache",
+              "Cache-Control": "no-cache, no-store, must-revalidate",
+            },
           }
-        )
-        .subscribe();
-
-      return () => {
-        supabase.removeChannel(channel);
-      };
-    } catch (e) {
-      console.warn("Supabase Realtime subscription error:", e);
-    }
-  }, [isOpen, status, orderId, handleCompleteSuccess]);
-
-  // 2. High-frequency Poller (every 1.5s) while awaiting PIN
-  useEffect(() => {
-    let interval: NodeJS.Timeout;
-    if (status === "awaiting_pin") {
-      interval = setInterval(async () => {
-        if (completedRef.current) {
+        );
+        if (stopped || !res.ok) return;
+        const data = await res.json();
+        if (stopped) return;
+        if (data.status === "completed") {
           clearInterval(interval);
-          return;
+          handleCompleteSuccess();
+        } else if (data.status === "failed") {
+          setStatus("failed");
+          setErrorMessage(data.resultDesc || "Payment was rejected or cancelled.");
+          clearInterval(interval);
         }
-
-        try {
-          const res = await fetch(
-            `/api/payments/status?checkoutRequestId=${encodeURIComponent(
-              checkoutRequestId || ""
-            )}&orderId=${encodeURIComponent(orderId)}&_t=${Date.now()}`,
-            {
-              cache: "no-store",
-              headers: {
-                Pragma: "no-cache",
-                "Cache-Control": "no-cache, no-store, must-revalidate",
-              },
-            }
-          );
-          if (res.ok) {
-            const data = await res.json();
-            if (data.status === "completed") {
-              clearInterval(interval);
-              handleCompleteSuccess();
-            } else if (data.status === "failed") {
-              setStatus("failed");
-              setErrorMessage(
-                data.resultDesc || "Payment was rejected or cancelled."
-              );
-              clearInterval(interval);
-            }
-          }
-        } catch (err) {
-          console.error("Polling error:", err);
-        }
-      }, 1500);
-    }
-    return () => clearInterval(interval);
-  }, [status, checkoutRequestId, orderId, handleCompleteSuccess]);
+      } catch (err) {
+        if (!stopped) console.error("Polling error:", err);
+      } finally {
+        inFlight = false;
+      }
+    }, 1500);
+    return () => { stopped = true; clearInterval(interval); };
+  }, [isOpen, status, checkoutRequestId, orderId, handleCompleteSuccess]);
 
   // 3. Countdown timer
   useEffect(() => {
@@ -195,14 +164,9 @@ export function MpesaPaymentModal({
 
   if (!isOpen) return null;
 
-  const copyValue = (key: string, value: string) => {
-    navigator.clipboard?.writeText(value)?.catch(() => {});
-    setCopiedKey(key);
-    setTimeout(() => setCopiedKey(null), 1800);
-  };
-
   const handleInitiateSTK = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!allowStkPayment) return;
     setLoading(true);
     setErrorMessage("");
     setManualNote("");
@@ -210,7 +174,7 @@ export function MpesaPaymentModal({
     completedRef.current = false;
 
     const normPhone = normalizePhoneNumber(phoneNumber.trim());
-    if (!normPhone.isValid) {
+    if (!normPhone.isValid || !/^254[17]\d{8}$/.test(normPhone.digits)) {
       setErrorMessage(
         "Please enter a valid Safaricom phone number (e.g. +254 7XX XXX XXX or 07XXXXXXXX)."
       );
@@ -233,7 +197,7 @@ export function MpesaPaymentModal({
       if (!res.ok) {
         if (res.status === 503 || data?.code === "PROVIDER_NOT_CONFIGURED") {
           throw new Error(
-            "Instant STK push is temporarily unavailable. Switch to the Manual Till 1572931 tab above to pay directly and log your M-Pesa receipt."
+            "STK push is temporarily unavailable. This order may already have a payment in flight; do not send a new Manual Till transfer. Contact the Escrow Desk with your order number, or submit an existing receipt below."
           );
         }
         throw new Error(data.error || "Failed to initiate M-Pesa payment");
@@ -253,7 +217,7 @@ export function MpesaPaymentModal({
     setIsCheckingManual(true);
     setManualNote("Checking for a provider-confirmed M-Pesa settlement...");
 
-    const checkStatus = async () => {
+    const checkStatus = async (): Promise<"confirmed" | "pending" | "unavailable"> => {
       try {
         const res = await fetch(
           `/api/payments/status?checkoutRequestId=${encodeURIComponent(
@@ -269,36 +233,43 @@ export function MpesaPaymentModal({
             },
           }
         );
-        if (res.ok) {
-          const data = await res.json();
-          if (data.status === "completed") {
-            handleCompleteSuccess();
-            return true;
-          } else if (data.status === "failed") {
-            setStatus("failed");
-            setErrorMessage(
-              data.resultDesc || "Payment was cancelled or rejected."
-            );
-            return true;
-          }
+        if (!res.ok) {
+          const failure = await res.json().catch(() => ({}));
+          setManualNote(failure.error || "Status could not be checked. A transfer may still be in flight; do not pay again. Contact the Escrow Desk.");
+          return "unavailable";
         }
-      } catch (e) {
-        console.error("Manual check error:", e);
+        const data = await res.json();
+        if (data.status === "completed") {
+          handleCompleteSuccess();
+          return "confirmed";
+        }
+        if (data.status === "failed") {
+          setStatus("failed");
+          setErrorMessage(data.resultDesc || "The original STK attempt was not confirmed. Another Till transfer may still exist.");
+          return "confirmed";
+        }
+        if (data.status !== "pending") {
+          setManualNote("Status could not be interpreted. A transfer may still be in flight; do not pay again. Contact the Escrow Desk.");
+          return "unavailable";
+        }
+        return "pending";
+      } catch {
+        setManualNote("Status could not be checked. A transfer may still be in flight; do not pay again. Contact the Escrow Desk.");
+        return "unavailable";
       }
-      return false;
     };
 
-    const immediateDone = await checkStatus();
-    if (immediateDone) {
+    const initialResult = await checkStatus();
+    if (initialResult !== "pending") {
       setIsCheckingManual(false);
       return;
     }
 
     setTimeout(async () => {
-      const secondDone = await checkStatus();
-      if (!secondDone) {
+      const secondResult = await checkStatus();
+      if (secondResult === "pending") {
         setManualNote(
-          "No provider-confirmed settlement is available yet. If you paid via Till 1572931, submit your M-Pesa SMS receipt code so our team can reconcile it promptly."
+          "No provider-confirmed settlement is available yet. This does not prove no transfer occurred. Submit any existing M-Pesa receipt for Escrow Desk reconciliation; do not pay again."
         );
       }
       setIsCheckingManual(false);
@@ -315,9 +286,9 @@ export function MpesaPaymentModal({
       return;
     }
 
-    if (!/^[A-Z0-9]{8,12}$/.test(cleanCode)) {
+    if (!/^(?=.*[A-Z])(?=.*\d)[A-Z0-9]{10}$/.test(cleanCode)) {
       setReceiptError(
-        "Enter a valid 8–12 character Safaricom M-Pesa receipt code (e.g. UJD9J9UHFD)."
+        "Enter the 10-character Safaricom M-Pesa receipt code with letters and digits (e.g. UJD9J9UHFD)."
       );
       return;
     }
@@ -348,21 +319,19 @@ export function MpesaPaymentModal({
         setSubmittedReceipt(cleanCode);
         setManualNote(
           data.message ||
-            "Receipt claim recorded. Escrow unlocks automatically once provider confirmation or Till 1572931 reconciliation finishes."
+            "Receipt claim recorded. Escrow unlocks only after provider or statement-backed confirmation; do not transfer again."
         );
       } else {
         setReceiptError("Verification pending. Please wait a moment.");
       }
     } catch (err: any) {
       setReceiptError(
-        err.message || "Could not verify code. Please double check."
+        err.message || "Receipt status could not be confirmed. Do not pay again; contact the Escrow Desk with your original receipt."
       );
     } finally {
       setIsVerifyingReceipt(false);
     }
   };
-
-  const wholeAmount = Math.round(Number(amount || 0));
 
   return (
     <div
@@ -392,10 +361,10 @@ export function MpesaPaymentModal({
           </div>
           <div>
             <h3 className="text-base font-bold text-sx-ink font-display">
-              Fund Escrow via M-Pesa
+              {allowStkPayment ? "Fund Escrow via M-Pesa" : isSwapTopUp ? "Swap Top-Up Support (Paused)" : "Existing Order · Receipt Reconciliation"}
             </h3>
             <p className="text-xs text-sx-muted">
-              Order #{orderNumber} · Till {TILL_NUMBER}
+              Order #{orderNumber} · verified payment required
             </p>
           </div>
         </div>
@@ -403,7 +372,7 @@ export function MpesaPaymentModal({
         {/* Amount Summary Strip */}
         <div className="p-3 rounded-xl bg-sx-subtle border border-sx-border flex items-center justify-between text-sm">
           <span className="text-sx-muted text-xs font-semibold uppercase tracking-wide">
-            Escrow Deposit Total
+            {allowStkPayment ? "Escrow Deposit Total" : isSwapTopUp ? "Quoted Top-Up — Do Not Pay Again" : "Original Order Total — Do Not Pay Again"}
           </span>
           <span className="font-black text-sx-green-text text-base font-mono">
             {formatCurrency(amount, currency)}
@@ -411,7 +380,7 @@ export function MpesaPaymentModal({
         </div>
 
         {/* Mode Switcher when idle */}
-        {status === "idle" && (
+        {status === "idle" && allowStkPayment && (
           <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-sx-subtle border border-sx-border text-xs font-bold">
             <button
               type="button"
@@ -433,13 +402,13 @@ export function MpesaPaymentModal({
                   : "text-sx-muted hover:text-sx-ink"
               }`}
             >
-              Manual Till {TILL_NUMBER}
+              Submit Receipt
             </button>
           </div>
         )}
 
         {/* Idle State: Instant STK Tab */}
-        {status === "idle" && mode === "stk" && (
+        {status === "idle" && mode === "stk" && allowStkPayment && (
           <form onSubmit={handleInitiateSTK} className="space-y-4">
             <Input
               label="Safaricom M-Pesa Phone Number"
@@ -463,79 +432,28 @@ export function MpesaPaymentModal({
             </Button>
 
             <div className="pt-2 border-t border-sx-border flex items-center justify-between text-[11px] text-sx-muted">
-              <span>Already paid or prefer Till number?</span>
+              <span>Already transferred by Till?</span>
               <button
                 type="button"
                 onClick={() => setMode("manual")}
                 className="font-bold text-sx-green-text hover:underline cursor-pointer"
               >
-                Use Till {TILL_NUMBER} &rarr;
+                Submit Receipt &rarr;
               </button>
             </div>
           </form>
         )}
 
-        {/* Idle State: Manual Till 1572931 Tab */}
+        {/* An order may exist before any payment intent. This modal logs a
+            receipt only; purchase Till instructions require /pay checkout to
+            create a durable payment attempt first. */}
         {status === "idle" && mode === "manual" && (
           <div className="space-y-4">
-            <div className="p-4 rounded-xl bg-sx-subtle border border-sx-border space-y-3 text-xs">
-              <div className="flex items-center justify-between">
-                <span className="font-bold text-sx-ink">
-                  Lipa Na M-Pesa &rarr; Buy Goods and Services
-                </span>
-                <span className="px-2 py-0.5 rounded-full bg-sx-green-tint border border-sx-green-border text-sx-green-text font-bold text-[10px]">
-                  Verified Till
-                </span>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <div className="p-2.5 rounded-lg bg-sx-canvas border border-sx-border flex items-center justify-between gap-2">
-                  <div>
-                    <span className="text-[10px] uppercase font-bold text-sx-muted block">
-                      Till Number
-                    </span>
-                    <span className="font-mono font-black text-sm text-sx-ink">
-                      {TILL_NUMBER}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => copyValue("till", TILL_NUMBER)}
-                    className="px-2 py-1 rounded bg-sx-stone hover:bg-sx-elevated border border-sx-border text-[10px] font-bold text-sx-ink inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    {copiedKey === "till" ? (
-                      <Check className="w-3 h-3 text-sx-green-text" />
-                    ) : (
-                      <Copy className="w-3 h-3" />
-                    )}
-                    <span>{copiedKey === "till" ? "Copied" : "Copy"}</span>
-                  </button>
-                </div>
-
-                <div className="p-2.5 rounded-lg bg-sx-canvas border border-sx-border flex items-center justify-between gap-2">
-                  <div>
-                    <span className="text-[10px] uppercase font-bold text-sx-muted block">
-                      Exact Amount
-                    </span>
-                    <span className="font-mono font-black text-sm text-sx-green-text">
-                      {wholeAmount}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => copyValue("amt", String(wholeAmount))}
-                    className="px-2 py-1 rounded bg-sx-stone hover:bg-sx-elevated border border-sx-border text-[10px] font-bold text-sx-ink inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    {copiedKey === "amt" ? (
-                      <Check className="w-3 h-3 text-sx-green-text" />
-                    ) : (
-                      <Copy className="w-3 h-3" />
-                    )}
-                    <span>{copiedKey === "amt" ? "Copied" : "Copy"}</span>
-                  </button>
-                </div>
-              </div>
-            </div>
+            <p className="text-xs text-sx-ink-soft bg-sx-amber-tint border border-sx-amber-border rounded-xl p-3">
+              {isSwapTopUp
+                ? "Swap top-ups are paused. Do not send another payment or share new credentials. Contact the Escrow Desk with any existing receipt for statement reconciliation."
+                : "This existing order cannot start another STK or Till transfer. If you already paid, submit the original receipt code for statement reconciliation; do not pay again."}
+            </p>
 
             {submittedReceipt && (
               <div className="p-3 rounded-xl bg-sx-amber-tint border border-sx-amber-border text-xs text-sx-ink-soft space-y-1">
@@ -544,7 +462,7 @@ export function MpesaPaymentModal({
                   <span className="font-mono">{submittedReceipt}</span>
                 </div>
                 <p className="text-[11px] leading-relaxed">
-                  Awaiting Till 1572931 statement confirmation. You can refresh status below or update the code if needed.
+                  Awaiting statement-backed confirmation. You can check status below; if this code is incorrect, contact the Escrow Desk rather than replacing it automatically.
                 </p>
               </div>
             )}
@@ -556,7 +474,7 @@ export function MpesaPaymentModal({
               <div className="flex items-center gap-2">
                 <input
                   type="text"
-                  maxLength={12}
+                  maxLength={10}
                   placeholder="e.g. UJD9J9UHFD"
                   value={receiptCode}
                   onChange={(e) => setReceiptCode(e.target.value.toUpperCase())}
@@ -634,7 +552,7 @@ export function MpesaPaymentModal({
               <div className="text-xs text-sx-amber-text bg-sx-amber-tint border border-sx-amber-border rounded-xl p-2.5 flex items-center justify-center gap-2">
                 <Loader2 className="w-3.5 h-3.5 animate-spin text-sx-amber-text" />
                 <span>
-                  Checking Safaricom Till {TILL_NUMBER}... Tap Check Status or log your receipt below.
+                  Checking provider status... Tap Check Status or log an existing receipt below.
                 </span>
               </div>
             )}
@@ -672,7 +590,7 @@ export function MpesaPaymentModal({
                 </div>
                 <p className="text-[11px] text-sx-ink-soft">
                   Enter your confirmation code (e.g.{" "}
-                  <strong className="text-sx-ink">UJD9J9UHFD</strong>) if STK timed out after you already paid Till {TILL_NUMBER}.
+                  <strong className="text-sx-ink">UJD9J9UHFD</strong>) if you entered your PIN or already transferred and the payment has not been verified.
                 </p>
                 <form
                   onSubmit={handleVerifyReceipt}
@@ -680,7 +598,7 @@ export function MpesaPaymentModal({
                 >
                   <input
                     type="text"
-                    maxLength={12}
+                    maxLength={10}
                     placeholder="e.g. UJD9J9UHFD"
                     value={receiptCode}
                     onChange={(e) =>
@@ -732,21 +650,15 @@ export function MpesaPaymentModal({
             </div>
             <div>
               <h4 className="text-base font-bold text-sx-ink">
-                Payment Unsuccessful
-              </h4>
-              <p className="text-xs text-sx-red-text mt-1">{errorMessage}</p>
+              Original STK Attempt Not Confirmed
+            </h4>
+            <p className="text-xs text-sx-red-text mt-1">{errorMessage} This does not prove that no Till transfer occurred. Do not pay again.</p>
             </div>
             <div className="flex flex-wrap items-center justify-center gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  setStatus("idle");
-                  setMode("stk");
-                }}
-              >
-                Retry STK Push
-              </Button>
+
+              <Link href="/contact" className="text-xs font-bold text-sx-green-text underline">
+                Contact Escrow Desk
+              </Link>
               <Button
                 variant="gold"
                 size="sm"
@@ -755,7 +667,7 @@ export function MpesaPaymentModal({
                   setMode("manual");
                 }}
               >
-                Use Till {TILL_NUMBER}
+                Submit an Existing Receipt
               </Button>
             </div>
           </div>

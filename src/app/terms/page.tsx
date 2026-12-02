@@ -123,7 +123,7 @@ export default async function TermsPage() {
         </h2>
         <ul className="list-disc pl-5 space-y-2.5">
           <li>
-            <strong>Step 1 — Marketplace Checkout Hold (Till 1572931):</strong> For an order placed from a published marketplace listing, the buyer pays the exact listed or accepted offer price through marketplace checkout via M-Pesa STK Push or Buy Goods Till <strong>1572931</strong> (<strong>KES 0 added buyer fee</strong>). Once server-verified, the squad locks immediately so no one else can buy it.
+            <strong>Step 1 — Marketplace Checkout Hold (Till 1572931):</strong> For an order placed from a published marketplace listing, the buyer first prepares an order and payment attempt in marketplace checkout, then pays the exact listed or accepted offer price via M-Pesa STK Push or Buy Goods Till <strong>1572931</strong> (<strong>KES 0 added buyer fee</strong>). A Till number shown elsewhere is not an instruction to pay an unprepared or previously attempted order. The squad enters escrow only after server-verified settlement.
           </li>
           <li>
             <strong>Step 2 — Seller Delivery Window (12 Hours):</strong> From payment confirmation, the seller has up to <strong>12 hours</strong> to submit the Konami ID / console credentials inside the AES-256-GCM encrypted Order Room and share the <code>my.konami.net</code> email-change OTP in Order Chat. If the seller misses 12 hours, the buyer may open a dispute or contact support for full refund review.
@@ -132,10 +132,10 @@ export default async function TermsPage() {
             <strong>Step 3 — Buyer Inspection &amp; Rebinding Window ({escrowInspectionHours} Hours):</strong> Your {escrowInspectionHours}-hour inspection countdown starts only when credentials are delivered. During this window, log in, verify permanent cards, check <em>Extras &rarr; Support &rarr; Link Data = Not Linked</em> for Google/Apple, then immediately change the Konami ID email, password, and 2FA at <code>my.konami.net</code> before confirming.
           </li>
           <li>
-            <strong>Step 4 — 80/20 Balance Split &amp; 7-Day Recovery Hold:</strong> When the buyer taps <strong>Confirm &amp; Release</strong> (or {escrowInspectionHours} hours pass after valid delivery without a dispute), the current seller fee of <strong>{formatCommissionSchedule(platformFeePercent)}</strong> is deducted from the agreed price. <strong>80%</strong> of the net seller proceeds credit to the seller&apos;s available balance right away, while the remaining <strong>20% stays held for 7 days</strong> against post-sale Konami account recovery. A balance credit is not an M-Pesa payout; sellers request withdrawals separately.
+            <strong>Step 4 — 80/20 Balance Split &amp; 7-Day Recovery Hold:</strong> When the buyer taps <strong>Confirm &amp; Release</strong> after a verified delivery and without an open dispute, the current seller fee of <strong>{formatCommissionSchedule(platformFeePercent)}</strong> is deducted from the agreed price. <strong>80%</strong> of the net seller proceeds credit to the seller&apos;s available balance right away, while the remaining <strong>20% stays held for 7 days</strong> against post-sale Konami account recovery. The inspection timer alone does not authorize release while scheduled payout decisions are paused; the held remainder needs reconciliation after the recall window. A balance credit is not an M-Pesa payout; new withdrawal requests are currently paused.
           </li>
           <li>
-            <strong>Manual M-Pesa Withdrawals &amp; Refunds:</strong> Sellers must submit a separate withdrawal request from Seller Earnings to receive M-Pesa payouts; withdrawals and approved refunds are reviewed and processed manually by our Nairobi desk, and timing varies.
+            <strong>M-Pesa Withdrawals &amp; Refunds:</strong> New seller withdrawal requests, B2C payout dispatch, and automatic balance restoration are paused for provider-statement reconciliation. Existing requests remain visible in Seller Earnings; do not assume a timeout means no transfer was sent. Approved buyer refunds require separate manual handling; an order status is not proof that M-Pesa money was returned.
           </li>
         </ul>
       </section>

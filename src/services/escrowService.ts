@@ -135,38 +135,31 @@ export class EscrowService {
       throw new Error("Order not found.");
     }
 
-    const isSwapOrder = order.order_type === "swap";
-
-    if (deliverySide === "buyer") {
-      if (!isSwapOrder) {
-        throw new Error("Buyer-side credential delivery applies only to swap escrow orders.");
-      }
-      if (order.buyer_id !== actorId) {
-        const isAdmin = await this.checkIsAdmin(actorId);
-        if (!isAdmin) {
-          throw new Error("Unauthorized. Only the swap buyer can deliver trade-in squad credentials.");
-        }
-      }
-      if (!["escrow_locked", "seller_delivered", "buyer_reviewing"].includes(order.status)) {
-        throw new Error(`Cannot deliver trade-in credentials while order is '${order.status}'.`);
-      }
-    } else {
-      // Verify ownership: seller or admin
-      if (order.seller_id !== actorId) {
-        const isAdmin = await this.checkIsAdmin(actorId);
-        if (!isAdmin) {
-          throw new Error("Unauthorized. Only the assigned seller can deliver credentials.");
-        }
-      }
-
-      // Only allow delivery when escrow is locked or previously delivered (updating credentials)
-      const allowedSellerStatuses = isSwapOrder
-        ? ["escrow_locked", "seller_delivered", "buyer_reviewing"]
-        : ["escrow_locked", "seller_delivered"];
-      if (!allowedSellerStatuses.includes(order.status)) {
-        throw new Error(`Cannot deliver credentials when order is in '${order.status}' status. Escrow must be locked.`);
+    if (order.order_type !== "purchase") {
+      // Existing swap vault records stay available to support, but no new
+      // account may be put at risk while the two-listing settlement is paused.
+      throw new Error("Swap credential delivery is paused. Do not share another account; contact the Escrow Desk about this order.");
+    }
+    if (deliverySide !== "seller") {
+      throw new Error("Buyer-side credential delivery is unavailable for purchase orders.");
+    }
+    if (order.seller_id !== actorId) {
+      const isAdmin = await this.checkIsAdmin(actorId);
+      if (!isAdmin) {
+        throw new Error("Unauthorized. Only the assigned seller can deliver credentials.");
       }
     }
+    if (!["escrow_locked", "seller_delivered"].includes(order.status)) {
+      throw new Error(`Cannot deliver credentials when order is in '${order.status}' status. Escrow must be locked.`);
+    }
+
+    // Establish policy BEFORE storing credentials: a missing settings row
+    // must never start an inspection using a shorter fallback deadline.
+    const settings = await getPlatformSettings(this.supabase, { fresh: true });
+    if (settings.source !== "database") {
+      throw new Error("The buyer inspection window cannot be verified. Delivery was not recorded; please retry later.");
+    }
+    const inspectionHours = settings.escrowInspectionHours;
 
     // Encrypt credentials
     const encryptedEmail = encryptCredential(konamiEmail);
@@ -196,62 +189,50 @@ export class EscrowService {
       throw new Error("Failed to save delivery credentials securely. Please retry.");
     }
 
-    if (deliverySide === "buyer") {
-      await this.supabase
-        .from("escrow_accounts")
-        .update({ swap_buyer_delivered_at: nowIso, updated_at: nowIso })
-        .eq("order_id", orderId);
-
-      if (order.seller_id) {
-        try {
-          await this.supabase.from("notifications").insert({
-            recipient_id: order.seller_id,
-            type: "order_update",
-            title: "Swap Buyer Delivered Trade-In Credentials!",
-            message: `The buyer encrypted and submitted their trade-in Konami ID for swap order #${order.order_number}. Reveal and verify their squad in the Swap Escrow Room.`,
-            action_url: `/orders/${orderId}`,
-            is_read: false,
-          });
-        } catch {
-          // non-blocking
-        }
-      }
-      return;
-    }
-
-    // Dynamic buyer inspection window from system_settings (default 24h)
-    const platformSettings = await getPlatformSettings(this.supabase);
-    const inspectionHours = platformSettings.escrowInspectionHours;
+    // Use the verified database policy captured before the vault write.
     const inspectionDeadline = new Date(
       Date.now() + inspectionHours * 60 * 60 * 1000
     ).toISOString();
 
-    // Update escrow state
-    const { error: escrowStateError } = await this.supabase
+    // A re-delivery must not downgrade an order that is already under buyer
+    // inspection. Compare-and-swap protects against a dispute/release that
+    // happened after the initial read. The two writes are still not atomic;
+    // a partial failure requires an operator rather than a blind retry.
+    const expectedEscrowState = order.status === "escrow_locked"
+      ? "waiting_for_seller" : order.status;
+    const nextEscrowState = order.status === "escrow_locked"
+      ? "seller_delivered" : order.status;
+    const { data: updatedEscrow, error: escrowStateError } = await this.supabase
       .from("escrow_accounts")
       .update({
-        escrow_state: "seller_delivered",
+        escrow_state: nextEscrowState,
         inspection_deadline: inspectionDeadline,
         delivered_at: nowIso,
       })
-      .eq("order_id", orderId);
+      .eq("order_id", orderId)
+      .eq("escrow_state", expectedEscrowState)
+      .select("order_id")
+      .maybeSingle();
 
-    if (escrowStateError) {
-      console.error("Failed to advance escrow to seller_delivered:", escrowStateError.message);
-      throw new Error("Credentials saved but the escrow ledger could not be advanced.");
+    if (escrowStateError || !updatedEscrow) {
+      console.error("Failed to advance escrow to seller_delivered:", escrowStateError?.message || "escrow state changed");
+      throw new Error("Credentials saved but the escrow state changed. Contact support before retrying.");
     }
 
-    const { error: orderUpdateError } = await this.supabase
+    const { data: updatedOrder, error: orderUpdateError } = await this.supabase
       .from("orders")
       .update({
-        status: "seller_delivered",
+        status: nextEscrowState,
         updated_at: nowIso,
       })
-      .eq("id", orderId);
+      .eq("id", orderId)
+      .eq("status", order.status)
+      .select("id")
+      .maybeSingle();
 
-    if (orderUpdateError) {
-      console.error("Failed to advance order to seller_delivered:", orderUpdateError.message);
-      throw new Error("Credentials saved but the order could not be advanced. Please retry.");
+    if (orderUpdateError || !updatedOrder) {
+      console.error("Failed to advance order to seller_delivered:", orderUpdateError?.message || "order state changed");
+      throw new Error("Credentials saved but the order state changed. Contact support before retrying.");
     }
 
     // Notify buyer that credentials are ready for inspection
@@ -396,124 +377,20 @@ export class EscrowService {
   }
 
   /**
-   * Mutual 2-Sided Swap confirmation. Each trader verifies receipt of the
-   * counterparty's Konami ID; once BOTH sides confirm and both credentials
-   * are on record, escrow releases cleanly via confirm_and_open_recall_window.
-   */
-  async confirmSwapSide(
-    orderId: string,
-    actorId: string
-  ): Promise<{
-    bothConfirmed: boolean;
-    sellerConfirmed: boolean;
-    buyerConfirmed: boolean;
-  }> {
-    const { data: order, error: orderError } = await this.supabase
-      .from("orders")
-      .select("id, buyer_id, seller_id, order_number, status, order_type, swap_buyer_listing_id")
-      .eq("id", orderId)
-      .single();
-
-    if (orderError || !order) throw new Error("Swap order not found.");
-    if (order.order_type !== "swap") {
-      throw new Error("Mutual swap confirmation is only valid for swap orders.");
-    }
-    if (!["escrow_locked", "seller_delivered", "buyer_reviewing"].includes(order.status)) {
-      throw new Error(`Swap order cannot be confirmed in '${order.status}' status.`);
-    }
-
-    const isSeller = order.seller_id === actorId;
-    const isBuyer = order.buyer_id === actorId;
-    if (!isSeller && !isBuyer) {
-      throw new Error("Unauthorized: Only the swap buyer or seller can confirm.");
-    }
-
-    const { data: deliveries } = await this.supabase
-      .from("account_deliveries")
-      .select("delivery_side")
-      .eq("order_id", orderId);
-
-    const sides = new Set((deliveries || []).map((d) => d.delivery_side || "seller"));
-    if (!sides.has("seller") || !sides.has("buyer")) {
-      throw new Error(
-        "Both traders must deliver encrypted Konami ID credentials in the Dual Vault before confirming handover."
-      );
-    }
-
-    const { data: escrow } = await this.supabase
-      .from("escrow_accounts")
-      .select("swap_seller_confirmed_at, swap_buyer_confirmed_at")
-      .eq("order_id", orderId)
-      .single();
-
-    const nowIso = new Date().toISOString();
-    const updateCol = isSeller ? "swap_seller_confirmed_at" : "swap_buyer_confirmed_at";
-    const { data: updatedEscrow, error: escErr } = await this.supabase
-      .from("escrow_accounts")
-      .update({
-        [updateCol]: nowIso,
-        updated_at: nowIso,
-      })
-      .eq("order_id", orderId)
-      .select("swap_seller_confirmed_at, swap_buyer_confirmed_at")
-      .single();
-
-    if (escErr || !updatedEscrow) {
-      throw new Error("Failed to record your swap confirmation.");
-    }
-
-    const sellerConfirmed = Boolean(
-      updatedEscrow.swap_seller_confirmed_at || escrow?.swap_seller_confirmed_at
-    );
-    const buyerConfirmed = Boolean(
-      updatedEscrow.swap_buyer_confirmed_at || escrow?.swap_buyer_confirmed_at
-    );
-
-    if (sellerConfirmed && buyerConfirmed) {
-      await this.confirmAndRelease(orderId, order.buyer_id);
-      if (order.swap_buyer_listing_id) {
-        await this.supabase
-          .from("listings")
-          .update({ status: "sold", updated_at: nowIso })
-          .eq("id", order.swap_buyer_listing_id)
-          .eq("seller_id", order.buyer_id);
-      }
-      return { bothConfirmed: true, sellerConfirmed: true, buyerConfirmed: true };
-    }
-
-    const otherParty = isSeller ? order.buyer_id : order.seller_id;
-    if (otherParty) {
-      try {
-        await this.supabase.from("notifications").insert({
-          recipient_id: otherParty,
-          type: "order_update",
-          title: isSeller
-            ? "Swap Partner Confirmed Your Squad!"
-            : "Swap Partner Verified Your Squad!",
-          message: `The other trader confirmed receipt on swap order #${order.order_number}. Complete your inspection and click Confirm to finish the swap.`,
-          action_url: `/orders/${orderId}`,
-          is_read: false,
-        });
-      } catch {
-        // non-blocking
-      }
-    }
-
-    return { bothConfirmed: false, sellerConfirmed, buyerConfirmed };
-  }
-
-  /**
    * Buyer confirms receipt and releases funds to seller.
    */
   async confirmAndRelease(orderId: string, buyerId: string): Promise<void> {
     const { data: order } = await this.supabase
       .from("orders")
-      .select("id, buyer_id, seller_id, order_number, listing_id, status, total_amount, seller_net_amount, listing:listings(title)")
+      .select("id, buyer_id, seller_id, order_number, listing_id, status, order_type, total_amount, seller_net_amount, listing:listings(title)")
       .eq("id", orderId)
       .single();
 
     if (!order) {
       throw new Error("Order not found.");
+    }
+    if (order.order_type !== "purchase") {
+      throw new Error("Swap top-up release is paused until both listings and the dual-vault exchange are settled atomically.");
     }
 
     if (order.buyer_id !== buyerId) {
@@ -543,8 +420,8 @@ export class EscrowService {
     // Rationale is in COMPETITOR-RESEARCH.md: seller recovers the Konami ID on
     // day 20 after being paid on day 2 was the single most common fraud in this
     // category, and every comparable marketplace holds a post-sale window.
-    // release_escrow_funds is left in place and untouched for any admin path
-    // that still needs a one-shot release on a legacy order.
+    // Legacy full-release and remainder-release RPCs are not safe shortcuts:
+    // no staff or timer path may credit the rest without reconciliation.
     try {
       const { error: rpcError } = await this.supabase.rpc("confirm_and_open_recall_window", {
         p_order_id: orderId,
@@ -737,18 +614,9 @@ export class EscrowService {
     return data as string;
   }
 
-  /**
-   * Releases the held remainder once the window has closed clean.
-   * p_performed_by is null when the scheduled job is the caller; the RPC allows
-   * that, and refuses a buyer trying to release their own held funds early.
-   */
-  async releaseRemainder(orderId: string, performedBy: string | null): Promise<void> {
-    const { error } = await this.supabase.rpc("release_escrow_remainder", {
-      p_order_id: orderId,
-      p_performed_by: performedBy,
-    });
-    if (error) {
-      throw new Error(error.message || "Could not release held funds.");
-    }
+  /** The legacy RPC permits early staff/cron release; keep this fail-closed
+   * until an atomic, statement-backed remainder protocol has been rehearsed. */
+  async releaseRemainder(_orderId: string, _performedBy: string | null): Promise<void> {
+    throw new Error("Held remainder release is paused pending Escrow Desk reconciliation.");
   }
 }

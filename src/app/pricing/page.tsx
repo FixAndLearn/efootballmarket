@@ -156,19 +156,21 @@ export default async function PriceTransparencyPage() {
             tied to that specific order, with a visible release date.
           </li>
           <li>
-            <strong>Day 7.</strong> If you have not reported an account recovery, the
-            held 20% releases to the seller automatically. If you did report one, the
-            held amount stays frozen until an admin resolves the claim.
+            <strong>After day 7.</strong> The held 20% remains protected until the
+            Escrow Desk checks the recall deadline, claims, and ledger; scheduled
+            release is paused. If you reported recovery, the funds stay frozen for
+            evidence review. The timer alone does not authorize a balance credit.
           </li>
         </ul>
         <div className="p-4 rounded-2xl bg-sx-amber-tint/60 border border-sx-amber-border flex items-start gap-2.5">
           <Clock className="w-4 h-4 text-sx-amber-text shrink-0 mt-0.5" />
           <p className="text-xs sm:text-[13px] text-sx-ink-soft">
-            <strong>Withdrawals are separate.</strong> A seller balance is not a
-            payment. Sellers can request an M-Pesa withdrawal once their available
-            balance meets the current minimum of <strong>{kes(settings.minWithdrawalAmount)}</strong>.
-            Staff review and process withdrawals manually; timing varies, and the
-            dashboard shows request status rather than confirming a transfer was sent.
+            <strong>Withdrawals are separate and currently paused.</strong> A seller
+            balance is not an M-Pesa payment. New withdrawal requests and payout
+            dispatch are paused for provider-statement reconciliation; the configured
+            minimum of <strong>{kes(settings.minWithdrawalAmount)}</strong> does not
+            mean a transfer can be requested now. Existing requests remain visible
+            in Seller Earnings; contact the Escrow Desk before any new payout decision.
           </p>
         </div>
       </section>

@@ -43,6 +43,7 @@ import { MessageService } from "@/services/messageService";
 import { OrderService } from "@/services/orderService";
 import { getCallerProfileSafe } from "@/lib/security/adminApi";
 import { isUserAdmin } from "@/lib/security/adminAuth";
+import { isProvenPreProviderFailure } from "@/lib/mpesa/orderPaymentSafety";
 import { OrderStatus } from "@/types/database";
 
 export const dynamic = "force-dynamic";
@@ -212,12 +213,11 @@ export default async function OrderDetailPage({ params }: OrderPageProps) {
     primaryClient
       .from("payments")
       .select(
-        "status, mpesa_receipt_number, checkout_request_id, raw_callback, completed_at, created_at"
+        "status, mpesa_receipt_number, checkout_request_id, merchant_request_id, result_desc, raw_callback, completed_at, created_at",
+        { count: "exact" }
       )
       .eq("order_id", order.id)
-      .order("created_at", { ascending: false })
-      .limit(1)
-      .maybeSingle(),
+      .order("created_at", { ascending: false }),
     primaryClient
       .from("account_deliveries")
       .select(
@@ -235,34 +235,34 @@ export default async function OrderDetailPage({ params }: OrderPageProps) {
       .maybeSingle(),
   ]);
 
-  const rawPay = paymentRes.data as any;
-  const rawCallback = (rawPay?.raw_callback || {}) as Record<string, any>;
-  const paymentMeta: OrderPaymentMeta | null = rawPay
-    ? {
-        status: rawPay.status || null,
-        hasPaymentAttempt: true,
-        mpesaReceiptRef:
-          (isBuyer || isAdminOnly) && rawPay.mpesa_receipt_number
-            ? String(rawPay.mpesa_receipt_number)
-            : null,
-        submittedReceipt:
-          (isBuyer || isAdminOnly) && rawCallback?.buyer_submitted_receipt
-            ? String(rawCallback.buyer_submitted_receipt)
-            : null,
-        failedReason:
-          rawPay.status === "failed" && rawCallback?.ResultDesc
-            ? String(rawCallback.ResultDesc)
-            : null,
-        completedAt: rawPay.completed_at || null,
-      }
-    : {
-        status: null,
-        hasPaymentAttempt: false,
-        mpesaReceiptRef: null,
-        submittedReceipt: null,
-        failedReason: null,
-        completedAt: null,
-      };
+  const paymentRows = Array.isArray(paymentRes.data) ? paymentRes.data : [];
+  const paymentHistoryVerified = hasServiceRoleKey() && !paymentRes.error &&
+    paymentRes.count === paymentRows.length;
+  const relevantAttempts = paymentHistoryVerified
+    ? paymentRows.filter((row) => !isProvenPreProviderFailure(row)) : [];
+  const latestPayment = paymentHistoryVerified ? paymentRows[0] : null;
+  const completedPayment = paymentHistoryVerified
+    ? paymentRows.find((row) => row.status === "completed") : null;
+  const claimPayment = paymentHistoryVerified
+    ? paymentRows.find((row) => row.raw_callback?.buyer_submitted_receipt) : null;
+  const rawCallback = latestPayment?.raw_callback || {};
+  const paymentMeta: OrderPaymentMeta = {
+    status: !paymentHistoryVerified ? "history_unavailable" :
+      relevantAttempts.length > 1 ? "reconciliation_required" : latestPayment?.status || null,
+    // An unreadable payment history is NEVER evidence that no attempt exists.
+    hasPaymentAttempt: !paymentHistoryVerified || paymentRows.length > 0,
+    mpesaReceiptRef:
+      (isBuyer || isAdminOnly) && order.status !== "payment_pending" &&
+      completedPayment?.mpesa_receipt_number
+        ? String(completedPayment.mpesa_receipt_number) : null,
+    submittedReceipt:
+      (isBuyer || isAdminOnly) && claimPayment?.raw_callback?.buyer_submitted_receipt
+        ? String(claimPayment.raw_callback.buyer_submitted_receipt) : null,
+    failedReason:
+      latestPayment?.status === "failed" && rawCallback?.ResultDesc
+        ? String(rawCallback.ResultDesc) : null,
+    completedAt: completedPayment?.completed_at || null,
+  };
 
   const rawDelivery = deliveryRes.data as any;
   const deliveryMeta: OrderDeliveryMeta | null = rawDelivery
@@ -384,7 +384,7 @@ export default async function OrderDetailPage({ params }: OrderPageProps) {
           evidence:
             "Record one uncut screen video from Title Screen → Data Transfer through Extras → Support → Link Data and Game Plan.",
           nextStep:
-            "Tap Confirm & Release Payout once your own email & 2FA are bound—or raise a dispute before 24 hours ends to pause payout.",
+            "After securing your email and 2FA, confirm the handover or raise a dispute. The 24-hour timer alone does not release the payout while scheduled decisions are paused.",
         };
       case "recall_window":
         return {
@@ -397,7 +397,7 @@ export default async function OrderDetailPage({ params }: OrderPageProps) {
           evidence:
             "Keep every email from Konami support plus screenshots of my.konami.net showing your registered email.",
           nextStep:
-            "80% of net proceeds have credited to the seller. 20% stays protected in escrow for 7 days and releases automatically unless a recovery report is filed.",
+            "80% of net proceeds have credited to the seller. The remaining 20% stays held through the 7-day recovery window; scheduled release is paused pending Escrow Desk reconciliation.",
         };
       case "disputed":
         return {
@@ -413,10 +413,10 @@ export default async function OrderDetailPage({ params }: OrderPageProps) {
       case "completed":
         return {
           stepIndex: 5,
-          label: "Order Completed · 100% Settled",
+          label: "Order Completed · M-Pesa Payout Separate",
           actor: "Completed",
           deadline:
-            "Seller can request M-Pesa withdrawal; requests are processed manually.",
+            "New seller withdrawals are paused for provider-statement reconciliation; an order status is not a payout receipt.",
           evidence:
             "Keep your my.konami.net 2-Step Verification active on your own email.",
           nextStep:
@@ -435,13 +435,13 @@ export default async function OrderDetailPage({ params }: OrderPageProps) {
           deadline:
             order.status === "refunded"
               ? "Approved M-Pesa refunds are arranged manually; timing varies."
-              : "Unpaid hold released.",
+              : "Payment and listing clearance require statement reconciliation.",
           evidence:
             "Keep any M-Pesa confirmation or reversal reference; this order status is not proof of payment.",
           nextStep:
             order.status === "refunded"
               ? "This order is closed. Contact the Escrow Desk on WhatsApp to confirm M-Pesa transfer timing."
-              : "This order was cancelled before funding. Browse or return to the listing to start a new checkout.",
+              : "A cancelled status does not prove no Till payment was sent. Contact the Escrow Desk with your order number or receipt before any new checkout for this squad.",
         };
     }
   })();
