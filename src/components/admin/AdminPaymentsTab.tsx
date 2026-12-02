@@ -13,6 +13,8 @@ import {
 import { Button } from "@/components/ui/Button";
 import { formatCurrency } from "@/lib/utils";
 import { formatWhatsAppPhone } from "@/lib/utils/phone";
+import { UnlinkedCallbackInbox } from "@/components/admin/UnlinkedCallbackInbox";
+import { ListingPaymentHistoryReview } from "@/components/admin/ListingPaymentHistoryReview";
 
 interface AdminPaymentsTabProps {
   onFeedback: (fb: { type: "success" | "error"; message: string } | null) => void;
@@ -26,6 +28,8 @@ export function AdminPaymentsTab({ onFeedback }: AdminPaymentsTabProps) {
   const [recentPayments, setRecentPayments] = useState<any[]>([]);
   const [settlementReceipts, setSettlementReceipts] = useState<any[]>([]);
   const [summary, setSummary] = useState<any>(null);
+  const [unlinkedPayments, setUnlinkedPayments] = useState<any[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
   const loadQueue = useCallback(async () => {
@@ -33,14 +37,22 @@ export function AdminPaymentsTab({ onFeedback }: AdminPaymentsTabProps) {
       setLoading(true);
       const res = await fetch("/api/admin/payments", { cache: "no-store" });
       const data = await res.json();
-      if (res.ok) {
-        setPendingOrders(data.pendingOrders || []);
-        setRecentPayments(data.recentPayments || []);
-        setSettlementReceipts(data.settlementReceipts || []);
-        setSummary(data.summary || null);
+      if (!res.ok || !Array.isArray(data.pendingOrders) || !Array.isArray(data.unlinkedPayments) || !data.summary) {
+        throw new Error("Incomplete payment review response");
       }
+      setPendingOrders(data.pendingOrders);
+      setUnlinkedPayments(data.unlinkedPayments);
+      setRecentPayments(data.recentPayments || []);
+      setSettlementReceipts(data.settlementReceipts || []);
+      setSummary(data.summary);
+      setLoadError(null);
     } catch {
-      // non-blocking
+      setPendingOrders([]);
+      setUnlinkedPayments([]);
+      setRecentPayments([]);
+      setSettlementReceipts([]);
+      setSummary(null);
+      setLoadError("Payment review data could not be loaded. Do not treat the queue as clear.");
     } finally {
       setLoading(false);
     }
@@ -62,7 +74,7 @@ export function AdminPaymentsTab({ onFeedback }: AdminPaymentsTabProps) {
             Payments &amp; Settlement Receipts
           </h2>
           <p className="text-xs text-sx-muted mt-0.5">
-            Inspect pending Till claims, payment attempt logs, and verified Daraja settlement receipts ({formatCurrency(summary?.totalSettledKes || 0)} settled).
+            Inspect pending attempts, claims and recent receipts. {summary ? `The displayed receipt total (${formatCurrency(summary.totalSettledKes)}) covers only the loaded receipts.` : "Receipt totals are unavailable until the queue loads."}
           </p>
         </div>
 
@@ -71,6 +83,18 @@ export function AdminPaymentsTab({ onFeedback }: AdminPaymentsTabProps) {
           <span>Refresh</span>
         </Button>
       </div>
+
+      {loadError && <p role="alert" className="rounded-xl border border-sx-amber-border bg-sx-amber-tint p-4 text-sm font-bold text-sx-amber-text">{loadError}</p>}
+      {summary && Object.values(summary.truncated || {}).some(Boolean) && (
+        <p role="alert" className="rounded-xl border border-sx-amber-border bg-sx-amber-tint p-4 text-sm text-sx-amber-text">
+          Results are capped and incomplete. Review the full database and provider evidence before making any reconciliation decision.
+          Pending orders: {summary.pendingOrdersCount}; pending attempts: {summary.pendingAttemptsCount}; receipts: {summary.settlementReceiptsCount}.
+        </p>
+      )}
+      <p className="text-xs text-sx-muted">This queue is not a complete listing-history review. A missing payment row or an empty queue does not prove no transfer occurred.</p>
+
+      <ListingPaymentHistoryReview />
+      <UnlinkedCallbackInbox />
 
       {/* Sub-view switcher */}
       <div className="flex flex-wrap gap-2">
@@ -111,10 +135,18 @@ export function AdminPaymentsTab({ onFeedback }: AdminPaymentsTabProps) {
 
       {subView === "pending" && (
         <div className="rounded-2xl bg-sx-card border border-sx-border overflow-hidden">
-          {pendingOrders.length === 0 ? (
+          {unlinkedPayments.length > 0 && (
+            <div className="p-4 border-b border-sx-amber-border text-sm text-sx-amber-text">
+              <p className="font-bold">Pending attempts without a linked order: {unlinkedPayments.length}</p>
+              {unlinkedPayments.map((payment) => <p key={payment.id} className="font-mono text-xs break-all">{payment.id} · {formatCurrency(payment.amount, payment.currency || "KES")} · {payment.status} · {payment.checkout_request_id || payment.merchant_request_id || "No provider ID"}</p>)}
+            </div>
+          )}
+          {loading || loadError ? (
+            <div className="p-10 text-center text-xs text-sx-muted">{loading ? "Loading payment review…" : "Payment review unavailable."}</div>
+          ) : pendingOrders.length === 0 ? (
             <div className="p-10 text-center text-xs text-sx-muted space-y-1">
               <CheckCircle2 className="w-7 h-7 text-sx-green-text mx-auto" />
-              <p className="font-bold text-sx-ink">No pending orders or manual receipt claims</p>
+              <p className="font-bold text-sx-ink">No pending orders or linked pending attempts in the loaded results</p>
             </div>
           ) : (
             <div className="divide-y divide-sx-border">
@@ -137,7 +169,7 @@ export function AdminPaymentsTab({ onFeedback }: AdminPaymentsTabProps) {
                         </span>
                       ) : (
                         <span className="px-2 py-0.5 rounded-full bg-sx-stone border border-sx-border text-sx-muted text-[11px] font-medium">
-                          Awaiting Deposit
+                          No claim shown
                         </span>
                       )}
                       <Link
@@ -151,9 +183,16 @@ export function AdminPaymentsTab({ onFeedback }: AdminPaymentsTabProps) {
                       </Link>
                     </div>
 
+                    <p className="text-xs text-sx-amber-text">Order status: {order.status} · Loaded pending attempts: {order.pendingAttemptCount}</p>
+                    {order.pendingAttempts.map((attempt: any) => (
+                      <p key={attempt.id} className="text-xs text-sx-muted font-mono break-all">
+                        {attempt.id} · {attempt.status} · {formatCurrency(attempt.amount, attempt.currency || "KES")} · Checkout: {attempt.checkout_request_id || "—"} · Merchant: {attempt.merchant_request_id || "—"}
+                      </p>
+                    ))}
                     <p className="text-sm font-bold text-sx-ink line-clamp-1">
                       {order.listing?.title || "Squad Order"}
                     </p>
+                    {order.listing?.id && <p className="text-xs text-sx-muted font-mono break-all">Listing ID: {order.listing.id}</p>}
                     <p className="text-xs text-sx-muted">
                       Buyer: <strong>@{order.buyer?.username || "Buyer"}</strong> (
                       {order.buyer?.phone_number || "N/A"}) · Seller:{" "}
@@ -203,7 +242,7 @@ export function AdminPaymentsTab({ onFeedback }: AdminPaymentsTabProps) {
         </div>
       )}
 
-      {subView === "history" && (
+      {subView === "history" && !loadError && !loading && (
         <div className="rounded-2xl bg-sx-card border border-sx-border overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
@@ -259,7 +298,7 @@ export function AdminPaymentsTab({ onFeedback }: AdminPaymentsTabProps) {
         </div>
       )}
 
-      {subView === "receipts" && (
+      {subView === "receipts" && !loadError && !loading && (
         <div className="rounded-2xl bg-sx-card border border-sx-border overflow-hidden">
           <div className="p-4 border-b border-sx-border bg-sx-subtle flex items-center gap-2 text-xs text-sx-muted">
             <Receipt className="w-4 h-4 text-sx-green-text" />

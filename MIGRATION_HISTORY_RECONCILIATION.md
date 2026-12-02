@@ -46,3 +46,16 @@ This does not repair the older migration-history mismatches listed above; reconc
 5. The two narrowly scoped forward migrations were already applied on production with Supabase's migration runner, which recorded the exact versions above. Verify their live definitions/grants after deployment; apply future schema changes to staging before promotion.
 
 The historical ledger was not rewritten or repaired. Two explicitly approved forward migrations were applied and recorded; they modify function definitions and anonymous column grants only, not existing business rows.
+
+## Subsequent narrowly scoped safety migrations
+
+Three forward migrations were applied through the Supabase migration runner:
+`20261202211732_null_safe_payment_attempts`, `20261202211954_record_listing_evidence`,
+and `20261202212019_unlinked_callback_inbox`. The first was guarded against the
+specific live routine hash during deployment. The other two add service-only,
+RLS-protected review tables and routines; they did not alter financial records.
+The checked-in SQL has equivalent definitions and retains explanatory comments;
+the production statements were formatted more compactly. The null-safe local
+migration also accepts the checked-in predecessor's hash for fresh test schemas.
+No historical migration rows were modified. The later v3 reservation and
+clearance migrations are under `supabase/drafts/` and must not be auto-applied.

@@ -215,6 +215,19 @@ export class TournamentService {
     }
   }
 
+  /** Payment verification must use the normalized ledger, not a newer but
+   * potentially stale shared display snapshot. A read failure fails closed. */
+  static async getAuthoritativeTournamentForPayment(id: string): Promise<Tournament | null> {
+    if (!hasServiceRoleKey()) return null;
+    try {
+      const { data, error } = await createAdminClient().from("tournaments")
+        .select(`*, participants:tournament_participants(${PUBLIC_TOURNAMENT_PARTICIPANT_SELECT})`)
+        .eq("id", id).maybeSingle();
+      if (error || !data) return null;
+      return formatTournament(data);
+    } catch { return null; }
+  }
+
   /**
    * Create / Host a new tournament directly on the website
    */
@@ -463,6 +476,50 @@ export class TournamentService {
   }
 
   /**
+   * Prepare a seat and one durable pre-provider intent atomically. This is not
+   * wired to the paused STK route: rollout also requires callback recovery and
+   * review of old app versions. An ambiguous RPC response is NOT permission to
+   * try again, even though this method never calls the payment provider.
+   */
+  static async prepareTournamentMpesaIntent(params: {
+    tournamentId: string;
+    userId: string;
+    gamerTag: string;
+    friendId: string;
+    phoneNumber: string;
+    expectedFee: number;
+  }): Promise<{ payment: TournamentPayment; participantId: string }> {
+    if (!hasServiceRoleKey()) throw new Error("Secure tournament payment reservation is unavailable.");
+    const ambiguous = "Could not confirm the tournament reservation. No prompt was sent by this request; contact support before retrying.";
+    let data: any;
+    try {
+      const result = await createAdminClient().rpc("prepare_tournament_mpesa_intent_v3", {
+        p_tournament_id: params.tournamentId,
+        p_user_id: params.userId,
+        p_gamer_tag: params.gamerTag,
+        p_friend_id: params.friendId,
+        p_phone_number: params.phoneNumber,
+        p_expected_fee: params.expectedFee,
+      });
+      if (result.error) throw new Error(ambiguous);
+      data = result.data;
+    } catch {
+      throw new Error(ambiguous);
+    }
+    const payment = data?.payment;
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+    if (!payment || !uuid.test(String(payment.id || "")) || !uuid.test(String(data.participant_id || "")) ||
+        !uuid.test(String(payment.checkout_request_id || "")) || payment.merchant_request_id != null ||
+        payment.status !== "pending" || payment.tournament_id !== params.tournamentId ||
+        payment.user_id !== params.userId || payment.friend_id !== params.friendId.trim() ||
+        payment.gamer_tag !== params.gamerTag.trim() || payment.phone_number !== params.phoneNumber ||
+        Number(payment.amount) !== params.expectedFee || !Number.isSafeInteger(params.expectedFee) || params.expectedFee <= 0) {
+      throw new Error(ambiguous);
+    }
+    return { payment: payment as TournamentPayment, participantId: data.participant_id as string };
+  }
+
+  /**
    * Create a pending tournament payment entry before STK Push is sent.
    */
   static async createTournamentPayment(params: {
@@ -538,55 +595,64 @@ export class TournamentService {
     checkoutRequestId: string,
     merchantRequestId?: string
   ): Promise<TournamentPayment> {
-    const safeCheckoutId = String(checkoutRequestId || "").trim().slice(0, 80);
-    if (!payment.id || !safeCheckoutId) {
-      throw new TypeError("A payment reservation and provider checkout ID are required.");
+    // Do not truncate or sanitize a provider reference into a different ID:
+    // status queries and the settlement RPC require an exact match.
+    const validId = (value: unknown): value is string =>
+      typeof value === "string" && /^[a-zA-Z0-9_-]{1,80}$/.test(value);
+    const isFreshIntentId = (value: unknown): value is string =>
+      typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+    if (!payment.id || !isFreshIntentId(payment.checkout_request_id) || payment.merchant_request_id ||
+        !validId(checkoutRequestId) || !validId(merchantRequestId)) {
+      throw new TypeError("The payment prompt may have been sent, but its provider reference is invalid or already linked. Contact support before retrying.");
+    }
+    if (!hasServiceRoleKey()) {
+      throw new Error("The payment prompt may have been sent, but secure payment storage is unavailable. Contact support before retrying.");
     }
 
     const now = new Date().toISOString();
-    let updatedPayment: TournamentPayment = {
-      ...payment,
-      checkout_request_id: safeCheckoutId,
-      merchant_request_id: merchantRequestId || null,
-      updated_at: now,
-    };
-    let databaseUpdated = false;
-
+    let updatedPayment: TournamentPayment;
     try {
-      const supabase = await getSupabase();
-      const { data, error } = await supabase
+      // Compare-and-set the original intent: two callers must never overwrite
+      // each other's provider reference. A missing/failed normalized write is
+      // always ambiguous, even if the shared snapshot remains writable.
+      let query = createAdminClient()
         .from("tournament_payments")
         .update({
-          checkout_request_id: safeCheckoutId,
+          checkout_request_id: checkoutRequestId,
           merchant_request_id: merchantRequestId || null,
           updated_at: now,
         })
         .eq("id", payment.id)
         .eq("status", "pending")
-        .select("*")
-        .maybeSingle();
-      if (error || !data) throw error || new Error("Tournament payment reservation was not updated.");
+        .eq("checkout_request_id", payment.checkout_request_id);
+      query = payment.merchant_request_id
+        ? query.eq("merchant_request_id", payment.merchant_request_id)
+        : query.is("merchant_request_id", null);
+      const { data, error } = await query.select("*").maybeSingle();
+      if (error || !data || data.id !== payment.id || data.status !== "pending" ||
+          data.checkout_request_id !== checkoutRequestId ||
+          (data.merchant_request_id || null) !== (merchantRequestId || null)) {
+        throw new Error("Tournament payment reservation was not confirmed.");
+      }
       updatedPayment = data as TournamentPayment;
-      databaseUpdated = true;
-    } catch (err) {
-      console.warn("Supabase tournament payment ID update notice:", err);
+    } catch {
+      throw new Error("The payment prompt may have been sent, but its provider reference could not be saved. Contact support before retrying.");
     }
 
     try {
-      updatedPayment = await updateSharedTournamentPayment(payment, (current) => ({
-        ...current,
-        checkout_request_id: safeCheckoutId,
-        merchant_request_id: merchantRequestId || null,
-        updated_at: now,
-      }));
-      return updatedPayment;
-    } catch (err) {
-      if (databaseUpdated) {
-        console.warn("Shared tournament payment ID update notice:", err);
-        return updatedPayment;
-      }
-      throw new Error("The payment prompt may have been sent, but its provider reference could not be saved. Contact support before retrying.");
+      await updateSharedTournamentPayment(updatedPayment, (current) => {
+        // Never rewind a settled or concurrently changed snapshot. If the
+        // snapshot is absent, do not insert a potentially stale pending copy.
+        if (current.status !== "pending" || current.checkout_request_id !== payment.checkout_request_id ||
+            current.merchant_request_id) throw new Error("Tournament snapshot has changed.");
+        return { ...current, checkout_request_id: checkoutRequestId, merchant_request_id: merchantRequestId, updated_at: now };
+      }, { insertIfMissing: false });
+    } catch {
+      // Only the normalized record authorizes settlement. The shared snapshot
+      // may be repaired later, but cannot substitute for that durable write.
+      console.warn("Shared tournament payment ID update notice.");
     }
+    return updatedPayment;
   }
 
   /**

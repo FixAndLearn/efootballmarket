@@ -1339,9 +1339,10 @@ test("Page 2 browse filter validation, tokenizer, API parity, and HTML guards ho
 
   const tournamentStkSrc = readRepoFile("src/app/api/tournaments/stkpush/route.ts");
   assert.equal(tournamentStkSrc.includes("TOURNAMENT_STK_PAUSED"), true);
-  assert.equal(tournamentStkSrc.includes("initiateStkPush"), false);
+  assert.equal(tournamentStkSrc.includes('process.env.TOURNAMENT_MPESA_V3_ENABLED !== "true"'), true);
+  assert.equal(tournamentStkSrc.includes("prepareTournamentMpesaIntent"), true);
   assert.equal(tournamentRegisterSrc.includes("New M-Pesa prompts are paused"), true);
-  assert.equal(tournamentRegisterSrc.includes("setPaymentMethod"), false);
+  assert.equal(tournamentRegisterSrc.includes('process.env.NEXT_PUBLIC_TOURNAMENT_MPESA_V3_ENABLED === "true"'), true);
 
   const tournamentServiceSrc = readRepoFile("src/services/tournamentService.ts");
   assert.equal(tournamentServiceSrc.includes("hasConfiguredSupabase"), true);

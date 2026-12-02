@@ -132,7 +132,7 @@ export async function GET(req: NextRequest) {
         );
       }
 
-      const tourney = await TournamentService.getTournamentById(payment.tournament_id);
+      const tourney = await TournamentService.getAuthoritativeTournamentForPayment(payment.tournament_id);
       const participant = (tourney?.participants || []).find(
         (p) =>
           String(p.friend_id || "").trim().toLowerCase() ===
@@ -185,6 +185,16 @@ export async function GET(req: NextRequest) {
     const idToPoll = sanitizeTransactionId(
       payment?.checkout_request_id || payment?.merchant_request_id
     );
+    // A v3 UUID with no merchant reference is our pre-provider reservation,
+    // not a provider transaction ID. An unknown provider response cannot be
+    // resolved by querying that local UUID or by sending another prompt.
+    const isUnlinkedIntent = Boolean(payment && !payment.merchant_request_id &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(payment.checkout_request_id || "")));
+    if (isUnlinkedIntent) {
+      return NextResponse.json({ status: "pending", needsReconciliation: true,
+        ...(isPaymentOwner ? { hasPriorAttempt: true, checkoutRequestId: payment!.checkout_request_id } : {}),
+        resultDesc: "The payment reference is not linked. Do not pay again; contact support." }, { headers: NO_CACHE_HEADERS });
+    }
     if (payment && idToPoll && mpesaClient.supportsIncomingStatusChecks()) {
       const liveStatus = await mpesaClient.checkIncomingPaymentStatus(
         idToPoll,
@@ -193,7 +203,7 @@ export async function GET(req: NextRequest) {
       const expectedAmt = normalizePositiveAmount(payment.amount);
       const settledAmt = normalizePositiveAmount(liveStatus?.amount);
       const receipt = normalizeMpesaReceiptNumber(liveStatus?.receiptNumber);
-      const tournament = await TournamentService.getTournamentById(payment.tournament_id);
+      const tournament = await TournamentService.getAuthoritativeTournamentForPayment(payment.tournament_id);
 
       if (
         liveStatus?.isSuccess &&

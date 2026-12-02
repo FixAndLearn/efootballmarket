@@ -27,6 +27,7 @@ import {
   Zap,
 } from "lucide-react";
 
+const TOURNAMENT_MPESA_ENABLED = process.env.NEXT_PUBLIC_TOURNAMENT_MPESA_V3_ENABLED === "true";
 const MAX_STK_POLLS = 45; // 45 * 1.8s ≈ 81 seconds before pausing polling
 
 function formatSafaricomDisplay(rawPhone: string): string | null {
@@ -49,10 +50,12 @@ function RegisterTournamentPageInner() {
   const [friendId, setFriendId] = useState("");
   const [phone, setPhone] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [paymentMethod, setPaymentMethod] = useState<"wallet" | "mpesa">("wallet");
   const [error, setError] = useState("");
 
   // STK Push Waiting & Recovery State
   const [isStkWaiting, setIsStkWaiting] = useState(false);
+  const [isNewStkPrompt, setIsNewStkPrompt] = useState(false);
   const [stkCheckoutId, setStkCheckoutId] = useState<string | null>(null);
   const [pendingResumeId, setPendingResumeId] = useState<string | null>(null);
   const [hasPriorMpesaAttempt, setHasPriorMpesaAttempt] = useState(false);
@@ -75,6 +78,7 @@ function RegisterTournamentPageInner() {
     setRegSuccess(false);
     setRegResult(null);
     setIsStkWaiting(false);
+    setIsNewStkPrompt(false);
     setStkCheckoutId(null);
     setPendingResumeId(null);
     setHasPriorMpesaAttempt(false);
@@ -369,6 +373,36 @@ function RegisterTournamentPageInner() {
       setError("An earlier tournament payment or entry needs reconciliation. Do not pay again; check its status or contact support.");
       return;
     }
+    if (paymentMethod === "mpesa" && TOURNAMENT_MPESA_ENABLED) {
+      setSubmitting(true);
+      try {
+        const res = await fetch("/api/tournaments/stkpush", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ tournament_id: selectedTourney.id, gamer_tag: gamerTag.trim(),
+            friend_id: friendId.trim(), phone_number: intlPhone }),
+        });
+        const data = await res.json();
+        // Even an unsuccessful or lost response cannot safely authorize a
+        // second prompt; the server may already have reserved or sent it.
+        setHasPriorMpesaAttempt(true);
+        if (res.ok && data.checkoutRequestId && !data.needsReconciliation) {
+          setPendingResumeId(String(data.checkoutRequestId));
+          setStkCheckoutId(String(data.checkoutRequestId));
+          setIsNewStkPrompt(true);
+          setStkMessage("Check your phone for the M-Pesa prompt. Do not pay twice.");
+          setStkTimedOut(false);
+          setIsStkWaiting(true);
+        } else {
+          if (data.reference) setPendingResumeId(String(data.reference));
+          setError(data.error || "The request needs review. Do not pay again; contact support.");
+        }
+      } catch {
+        setHasPriorMpesaAttempt(true);
+        setError("The request outcome is unknown. Do not pay again; contact support.");
+      } finally { setSubmitting(false); }
+      return;
+    }
+
     if ((profile?.available_balance || 0) < selectedTourney.entry_fee_kes) {
       setError("Insufficient account balance. New tournament M-Pesa prompts are paused; no payment was attempted.");
       return;
@@ -571,13 +605,13 @@ function RegisterTournamentPageInner() {
                         stkTimedOut ? "bg-amber-500" : "bg-amber-400 animate-pulse"
                       }`}
                     />
-                    <span>{stkTimedOut ? "Status check paused" : "Checking earlier payment"}</span>
+                    <span>{stkTimedOut ? "Status check paused" : isNewStkPrompt ? "Checking payment" : "Checking earlier payment"}</span>
                   </div>
                   <h2 className="text-xl sm:text-2xl font-black text-sx-ink font-display">
-                    Earlier M-Pesa payment
+                    {isNewStkPrompt ? "M-Pesa payment" : "Earlier M-Pesa payment"}
                   </h2>
                   <p className="text-xs text-sx-ink-soft leading-relaxed">
-                    No new prompt has been sent. Check your M-Pesa statement and contact support if the payment is not confirmed. Do not pay again.
+                    {isNewStkPrompt ? "A prompt may have been sent. " : "No new prompt has been sent. "}Check your M-Pesa statement and contact support if the payment is not confirmed. Do not pay again.
                   </p>
                 </div>
 
@@ -867,6 +901,7 @@ function RegisterTournamentPageInner() {
                             {pendingResumeId && (
                               <Button type="button" variant="gold" size="sm" onClick={() => {
                                 setStkCheckoutId(pendingResumeId);
+                                setIsNewStkPrompt(false);
                                 setStkTimedOut(false);
                                 setStkMessage("Checking your previous M-Pesa payment...");
                                 setIsStkWaiting(true);
@@ -921,6 +956,7 @@ function RegisterTournamentPageInner() {
                             size="sm"
                             onClick={() => {
                               setStkCheckoutId(pendingResumeId);
+                              setIsNewStkPrompt(false);
                               setStkTimedOut(false);
                               setStkMessage("Checking your previous M-Pesa prompt...");
                               setIsStkWaiting(true);
@@ -1005,20 +1041,31 @@ function RegisterTournamentPageInner() {
                             </span>
                           </div>
 
-                          <div className="p-4 rounded-2xl bg-sx-amber-tint border border-sx-amber-border text-xs text-sx-ink space-y-2">
-                            <strong>New M-Pesa prompts are paused</strong>
-                            <p>Do not pay again if you have an earlier attempt. Check its status or contact support for reconciliation.</p>
-                          </div>
+                          {TOURNAMENT_MPESA_ENABLED ? (
+                            <fieldset className="p-4 rounded-2xl bg-sx-amber-tint border border-sx-amber-border text-xs text-sx-ink space-y-2">
+                              <legend className="font-bold">Payment method</legend>
+                              <label className="flex gap-2 items-center"><input type="radio" name="payment-method" checked={paymentMethod === "wallet"} onChange={() => setPaymentMethod("wallet")} /> Account balance</label>
+                              <label className="flex gap-2 items-center"><input type="radio" name="payment-method" checked={paymentMethod === "mpesa"} onChange={() => setPaymentMethod("mpesa")} /> M-Pesa prompt</label>
+                              <p>Never pay again while an earlier attempt is unresolved. A reserved slot is not a confirmed paid entry.</p>
+                            </fieldset>
+                          ) : (
+                            <div className="p-4 rounded-2xl bg-sx-amber-tint border border-sx-amber-border text-xs text-sx-ink space-y-2">
+                              <strong>New M-Pesa prompts are paused</strong>
+                              <p>Do not pay again if you have an earlier attempt. Check its status or contact support for reconciliation.</p>
+                            </div>
+                          )}
                           <div className="p-4 rounded-2xl bg-pitch-card border border-pitch-border text-xs space-y-2">
                             <div className="flex items-center justify-between gap-2">
                               <span className="font-bold flex items-center gap-1.5"><Wallet className="w-4 h-4 text-sx-green-text" /> Account balance</span>
                               <span>{profile ? `KES ${(profile.available_balance || 0).toLocaleString()} available` : "Balance unavailable"}</span>
                             </div>
-                            <p className="text-sx-muted">{!profile
-                              ? "Sign in and load your account balance to check eligibility. No M-Pesa prompt will be sent."
-                              : (profile.available_balance || 0) >= selectedTourney.entry_fee_kes
-                                ? "Eligible entries can be paid from your account balance."
-                                : "Insufficient account balance. No M-Pesa prompt will be sent."}</p>
+                            <p className="text-sx-muted">{TOURNAMENT_MPESA_ENABLED && paymentMethod === "mpesa"
+                              ? "M-Pesa selected: one prompt may be sent after your slot is reserved."
+                              : !profile
+                                ? "Sign in and load your account balance to check eligibility. No M-Pesa prompt will be sent."
+                                : (profile.available_balance || 0) >= selectedTourney.entry_fee_kes
+                                  ? "Eligible entries can be paid from your account balance."
+                                  : "Insufficient account balance. No M-Pesa prompt will be sent."}</p>
                           </div>
                         </div>
                       ) : (
@@ -1058,13 +1105,13 @@ function RegisterTournamentPageInner() {
                             variant="gold"
                             size="lg"
                             className="w-full font-bold shadow-xl shadow-amber-500/10 flex items-center justify-center gap-2"
-                            disabled={authLoading || (selectedTourney.entry_fee_kes > 0 && (!profile || (profile.available_balance || 0) < selectedTourney.entry_fee_kes))}
+                            disabled={authLoading || (selectedTourney.entry_fee_kes > 0 && (hasPriorMpesaAttempt || hasUnconfirmedEntry || ((!TOURNAMENT_MPESA_ENABLED || paymentMethod === "wallet") && (!profile || (profile.available_balance || 0) < selectedTourney.entry_fee_kes))))}
                             isLoading={submitting}
                           >
                             {selectedTourney.entry_fee_kes === 0 ? (
                               <span>Confirm Free Registration</span>
                             ) : (
-                              <span>Pay KES {selectedTourney.entry_fee_kes} from Balance &amp; Join</span>
+                              <span>{TOURNAMENT_MPESA_ENABLED && paymentMethod === "mpesa" ? `Request M-Pesa prompt for KES ${selectedTourney.entry_fee_kes}` : `Pay KES ${selectedTourney.entry_fee_kes} from Balance & Join`}</span>
                             )}
                           </Button>
                         )}

@@ -179,13 +179,14 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
   let hasPriorCheckout = false;
   if (listing.status === "published" && hasServiceRoleKey()) {
     try {
-      const { count, error } = await createAdminClient()
-        .from("orders")
-        .select("id", { count: "exact", head: true })
-        .or(`listing_id.eq.${listing.id},swap_buyer_listing_id.eq.${listing.id}`);
-      if (!error && typeof count === "number") {
-        checkoutHistoryVerified = true;
-        hasPriorCheckout = count > 0;
+      const admin = createAdminClient();
+      if (process.env.LISTING_CLEARANCE_V3_ENABLED === "true") {
+        const { data, error } = await admin.rpc("listing_checkout_allowed_v3", { p_listing_id: listing.id });
+        if (!error && typeof data === "boolean") { checkoutHistoryVerified = true; hasPriorCheckout = !data; }
+      } else {
+        const { count, error } = await admin.from("orders").select("id", { count: "exact", head: true })
+          .or(`listing_id.eq.${listing.id},swap_buyer_listing_id.eq.${listing.id}`);
+        if (!error && typeof count === "number") { checkoutHistoryVerified = true; hasPriorCheckout = count > 0; }
       }
     } catch {
       // An unavailable history check blocks the public CTA. Checkout's

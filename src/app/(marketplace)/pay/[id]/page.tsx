@@ -98,16 +98,17 @@ export default async function DirectPayPage({ params }: DirectPayPageProps) {
   if (serviceAvailable) {
     try {
       const admin = createAdminClient();
-      const [holdRes, ordersRes] = await Promise.all([
-        admin.from("listings").select("reserved_order_id").eq("id", listing.id).maybeSingle(),
-        admin.from("orders").select("id", { count: "exact", head: true })
-          .or(`listing_id.eq.${listing.id},swap_buyer_listing_id.eq.${listing.id}`),
-      ]);
-      if (!holdRes.error && holdRes.data && !ordersRes.error &&
-          typeof ordersRes.count === "number") {
-        historyVerified = true;
+      const holdRes = await admin.from("listings").select("reserved_order_id").eq("id", listing.id).maybeSingle();
+      if (!holdRes.error && holdRes.data) {
         reservedOrderId = holdRes.data.reserved_order_id || null;
-        priorCheckoutDetected = ordersRes.count > 0;
+        if (process.env.LISTING_CLEARANCE_V3_ENABLED === "true") {
+          const checked = await admin.rpc("listing_checkout_allowed_v3", { p_listing_id: listing.id });
+          if (!checked.error && typeof checked.data === "boolean") { historyVerified = true; priorCheckoutDetected = !checked.data; }
+        } else {
+          const checked = await admin.from("orders").select("id", { count: "exact", head: true })
+            .or(`listing_id.eq.${listing.id},swap_buyer_listing_id.eq.${listing.id}`);
+          if (!checked.error && typeof checked.count === "number") { historyVerified = true; priorCheckoutDetected = checked.count > 0; }
+        }
       }
     } catch {
       // Fail closed rather than treating a failed private history read as an

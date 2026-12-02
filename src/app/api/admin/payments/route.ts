@@ -18,100 +18,95 @@ export async function GET() {
     if ("error" in ctx) return ctx.error;
     const { admin: adminSupabase } = ctx;
 
+    // This is an operator review queue, not proof that money was or was not
+    // collected. Pending provider attempts must remain visible even when the
+    // linked order was cancelled. Exact counts expose any capped results.
+    const orderFields = "id, order_number, status, total_amount, currency, created_at, buyer_id, seller_id, listing:listings(id, title), buyer:profiles!buyer_id(username, phone_number), seller:profiles!seller_id(username, phone_number)";
     const [ordersResult, pendingPaymentsResult, recentPaymentsResult, receiptsResult] = await Promise.all([
-      adminSupabase
-        .from("orders")
-        .select(
-          "id, order_number, status, total_amount, currency, created_at, buyer_id, seller_id, listing:listings(id, title), buyer:profiles!buyer_id(username, phone_number), seller:profiles!seller_id(username, phone_number)"
-        )
-        .eq("status", "payment_pending")
-        .order("created_at", { ascending: false })
-        .limit(50),
-      adminSupabase
-        .from("payments")
-        .select("*")
-        .eq("status", "pending")
-        .order("created_at", { ascending: false })
-        .limit(60),
-      adminSupabase
-        .from("payments")
-        .select(
-          "id, order_id, buyer_id, amount, currency, phone_number, mpesa_receipt_number, checkout_request_id, status, result_desc, created_at, updated_at, order:orders(id, order_number, status), buyer:profiles!payments_buyer_id_fkey(username)"
-        )
-        .order("created_at", { ascending: false })
-        .limit(100),
-      adminSupabase
-        .from("mpesa_settlement_receipts")
-        .select("*")
-        .order("verified_at", { ascending: false })
-        .limit(100),
+      adminSupabase.from("orders").select(orderFields, { count: "exact" })
+        .eq("status", "payment_pending").order("created_at", { ascending: false }).limit(50),
+      adminSupabase.from("payments")
+        .select("id, order_id, status, amount, currency, checkout_request_id, merchant_request_id, raw_callback, created_at", { count: "exact" })
+        .in("status", ["pending", "processing"]).order("created_at", { ascending: false }).limit(60),
+      adminSupabase.from("payments")
+        .select("id, order_id, amount, currency, phone_number, mpesa_receipt_number, checkout_request_id, status, result_desc, created_at, order:orders(id, order_number, status, buyer:profiles!buyer_id(username))", { count: "exact" })
+        .order("created_at", { ascending: false }).limit(100),
+      adminSupabase.from("mpesa_settlement_receipts").select("*", { count: "exact" })
+        .order("verified_at", { ascending: false }).limit(100),
     ]);
 
-    if (ordersResult.error || pendingPaymentsResult.error) {
-      throw ordersResult.error || pendingPaymentsResult.error;
+    const results = [ordersResult, pendingPaymentsResult, recentPaymentsResult, receiptsResult];
+    if (results.some((result) => result.error || !Array.isArray(result.data) ||
+      typeof result.count !== "number" || result.count < result.data.length)) {
+      throw new Error("Payment review data is unavailable or incomplete. Do not treat the queue as clear.");
     }
-    const pendingOrders = ordersResult.data;
-    const pendingPayments = pendingPaymentsResult.data;
-
-    const paymentByOrder = new Map<string, any>();
-    for (const p of pendingPayments || []) {
-      if (p.order_id && !paymentByOrder.has(p.order_id)) {
-        paymentByOrder.set(p.order_id, p);
+    const pendingPayments = pendingPaymentsResult.data || [];
+    const visibleOrders = new Map((ordersResult.data || []).map((order: any) => [order.id, order]));
+    const missingOrderIds = Array.from(new Set(pendingPayments.map((p: any) => p.order_id)
+      .filter((id: unknown): id is string => typeof id === "string" && !visibleOrders.has(id))));
+    if (missingOrderIds.length) {
+      const extraOrders = await adminSupabase.from("orders").select(orderFields, { count: "exact" })
+        .in("id", missingOrderIds);
+      if (extraOrders.error || !Array.isArray(extraOrders.data) ||
+          extraOrders.count !== missingOrderIds.length || extraOrders.data.length !== missingOrderIds.length) {
+        throw new Error("Could not load every order linked to the visible payment attempts. Do not treat the queue as clear.");
       }
+      for (const order of extraOrders.data) visibleOrders.set(order.id, order);
     }
 
-    const enrichedPendingOrders = (pendingOrders || [])
-      .map((o: any) => {
-        const pay = paymentByOrder.get(o.id) || null;
-        const submittedReceipt =
-          pay?.raw_callback?.buyer_submitted_receipt ||
-          pay?.raw_callback?.receipt_code ||
-          null;
-        return {
-          ...o,
-          listing: Array.isArray(o.listing) ? o.listing[0] : o.listing,
-          buyer: Array.isArray(o.buyer) ? o.buyer[0] : o.buyer,
-          seller: Array.isArray(o.seller) ? o.seller[0] : o.seller,
-          pendingPayment: pay,
-          submittedReceipt,
-        };
-      })
-      .sort((a: any, b: any) => {
-        if (a.submittedReceipt && !b.submittedReceipt) return -1;
-        if (!a.submittedReceipt && b.submittedReceipt) return 1;
-        return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
-      });
+    const attemptsByOrder = new Map<string, any[]>();
+    const unlinkedPayments: any[] = [];
+    for (const payment of pendingPayments) {
+      if (!payment.order_id) { unlinkedPayments.push(payment); continue; }
+      const attempts = attemptsByOrder.get(payment.order_id) || [];
+      attempts.push(payment);
+      attemptsByOrder.set(payment.order_id, attempts);
+    }
+    const enrichedPendingOrders = Array.from(visibleOrders.values()).map((order: any) => {
+      const attempts = attemptsByOrder.get(order.id) || [];
+      const claim = attempts.find((p) => p.raw_callback?.buyer_submitted_receipt || p.raw_callback?.receipt_code);
+      return {
+        ...order,
+        listing: Array.isArray(order.listing) ? order.listing[0] : order.listing,
+        buyer: Array.isArray(order.buyer) ? order.buyer[0] : order.buyer,
+        seller: Array.isArray(order.seller) ? order.seller[0] : order.seller,
+        pendingAttempts: attempts,
+        pendingAttemptCount: attempts.length,
+        submittedReceipt: claim?.raw_callback?.buyer_submitted_receipt || claim?.raw_callback?.receipt_code || null,
+      };
+    }).sort((a: any, b: any) => Number(Boolean(b.submittedReceipt)) - Number(Boolean(a.submittedReceipt)) ||
+      Date.parse(b.created_at) - Date.parse(a.created_at));
 
-    const recentPayments = (recentPaymentsResult.data || []).map((p: any) => ({
-      ...p,
-      order: Array.isArray(p.order) ? p.order[0] : p.order,
-      buyer: Array.isArray(p.buyer) ? p.buyer[0] : p.buyer,
-    }));
-
+    const recentPayments = (recentPaymentsResult.data || []).map((payment: any) => {
+      const order = Array.isArray(payment.order) ? payment.order[0] : payment.order;
+      const buyer = Array.isArray(order?.buyer) ? order.buyer[0] : order?.buyer;
+      return { ...payment, order, buyer };
+    });
     const settlementReceipts = receiptsResult.data || [];
+    const totalSettledKes = settlementReceipts.reduce((sum: number, receipt: any) => sum + Number(receipt.amount || 0), 0);
 
-    const totalSettledKes = settlementReceipts.reduce(
-      (sum: number, r: any) => sum + Number(r.amount || 0),
-      0
-    );
-
-    return NextResponse.json(
-      {
-        pendingOrders: enrichedPendingOrders,
-        recentPayments,
-        settlementReceipts,
-        summary: {
-          pendingOrdersCount: enrichedPendingOrders.length,
-          submittedClaimsCount: enrichedPendingOrders.filter((o: any) => Boolean(o.submittedReceipt)).length,
-          settlementReceiptsCount: settlementReceipts.length,
-          totalSettledKes,
+    return NextResponse.json({
+      pendingOrders: enrichedPendingOrders,
+      unlinkedPayments,
+      recentPayments,
+      settlementReceipts,
+      summary: {
+        pendingOrdersCount: ordersResult.count,
+        pendingAttemptsCount: pendingPaymentsResult.count,
+        submittedClaimsCount: enrichedPendingOrders.filter((order: any) => Boolean(order.submittedReceipt)).length,
+        settlementReceiptsCount: receiptsResult.count,
+        totalSettledKes,
+        truncated: {
+          orders: ordersResult.count! > ordersResult.data!.length,
+          pendingAttempts: pendingPaymentsResult.count! > pendingPayments.length,
+          recentPayments: recentPaymentsResult.count! > recentPayments.length,
+          receipts: receiptsResult.count! > settlementReceipts.length,
         },
       },
-      { headers: { "Cache-Control": "no-store" } }
-    );
-  } catch (err: any) {
+    }, { headers: { "Cache-Control": "no-store" } });
+  } catch {
     return NextResponse.json(
-      { error: err.message || "Failed to load pending marketplace payment queue" },
+      { error: "Payment review data is unavailable or incomplete. Do not treat the queue as clear." },
       { status: 500 }
     );
   }

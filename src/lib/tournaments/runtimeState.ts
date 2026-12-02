@@ -214,7 +214,8 @@ export async function insertSharedTournamentPayment(payment: TournamentPayment):
 
 export async function updateSharedTournamentPayment(
   payment: TournamentPayment,
-  updater: (current: TournamentPayment) => TournamentPayment
+  updater: (current: TournamentPayment) => TournamentPayment,
+  options: { insertIfMissing?: boolean } = {}
 ): Promise<TournamentPayment> {
   const client = requireAdminClient();
 
@@ -228,6 +229,7 @@ export async function updateSharedTournamentPayment(
     if (error) throw error;
 
     if (!data) {
+      if (options.insertIfMissing === false) throw new Error("Tournament payment snapshot is missing.");
       const { error: insertError } = await client
         .from("tournament_runtime_state")
         .insert(paymentRow(payment));

@@ -224,7 +224,21 @@ export async function POST(req: NextRequest) {
     }
 
     if (!tournamentPayment && !marketplacePayment) {
-      return rejected("No matching payment record", 404);
+      // An authenticated callback may race provider-ID attachment. Persist
+      // only its opaque references for operator reconciliation; it is never
+      // settlement proof. Still ask for a retry and do not infer ownership.
+      if (process.env.MPESA_CALLBACK_INBOX_ENABLED === "true" && callbackAuthenticated) {
+        try {
+          const { data, error } = await adminSupabase!.rpc("record_unlinked_mpesa_callback", {
+            p_provider: provider, p_checkout_id: checkoutRequestId,
+            p_merchant_id: merchantRequestId, p_reported_success: parsed.isSuccess === true,
+          });
+          if (error || !data) return rejected("Callback reference could not be saved; retry or reconcile", 503);
+        } catch {
+          return rejected("Callback reference could not be saved; retry or reconcile", 503);
+        }
+      }
+      return rejected("Payment reference is not linked yet; retry or reconcile", 503);
     }
     if (marketplacePayment) {
       const linkedOrder = Array.isArray(marketplacePayment.order)
@@ -282,7 +296,7 @@ export async function POST(req: NextRequest) {
     let expectedAmount: number | null = null;
     if (tournamentPayment) {
       expectedAmount = normalizePositiveAmount(tournamentPayment.amount);
-      const tournament = await TournamentService.getTournamentById(
+      const tournament = await TournamentService.getAuthoritativeTournamentForPayment(
         tournamentPayment.tournament_id
       );
       if (
@@ -397,7 +411,7 @@ export async function POST(req: NextRequest) {
       }
 
       if (!result.alreadySettled) {
-        const tourney = await TournamentService.getTournamentById(
+        const tourney = await TournamentService.getAuthoritativeTournamentForPayment(
           tournamentPayment.tournament_id
         );
         await dispatchAdminWhatsAppAlert({

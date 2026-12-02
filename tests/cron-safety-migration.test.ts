@@ -40,7 +40,7 @@ CREATE TABLE public.escrow_accounts (
   delivered_at timestamptz, swap_buyer_delivered_at timestamptz,
   swap_seller_confirmed_at timestamptz, swap_buyer_confirmed_at timestamptz,
   recall_deadline timestamptz, held_amount numeric, initial_release_amount numeric,
-  released_at timestamptz, completed_at timestamptz,
+  released_at timestamptz, completed_at timestamptz, initial_released_at timestamptz, refunded_at timestamptz,
   updated_at timestamptz DEFAULT now()
 );
 CREATE TABLE public.account_deliveries (

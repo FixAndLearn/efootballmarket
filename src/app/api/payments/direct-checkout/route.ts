@@ -273,7 +273,7 @@ export async function POST(req: NextRequest) {
       // Re-acquire/refresh its reservation before every payment attempt. An old
       // payment_pending order may have outlived the original 30-minute hold.
       const { data: reserved, error: reserveError } = await adminSupabase.rpc(
-        "reserve_protected_purchase_checkout_v2",
+        process.env.LISTING_CLEARANCE_V3_ENABLED === "true" ? "reserve_protected_purchase_checkout_v3" : "reserve_protected_purchase_checkout_v2",
         { p_listing_id: listing.id, p_order_id: reusableOrder.id, p_hold_minutes: 30 }
       );
       if (reserveError) {
@@ -300,7 +300,7 @@ export async function POST(req: NextRequest) {
       // ones), validates the accepted offer and current fee, then inserts the
       // order, hold and pending escrow as one transaction.
       const { data: createdId, error: preparationError } = await adminSupabase.rpc(
-        "create_protected_purchase_order_v2",
+        process.env.LISTING_CLEARANCE_V3_ENABLED === "true" ? "create_protected_purchase_order_v3" : "create_protected_purchase_order_v2",
         {
           p_listing_id: listing.id,
           p_buyer_id: buyerId,
