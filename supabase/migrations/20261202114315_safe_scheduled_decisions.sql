@@ -1,9 +1,8 @@
--- Checkout and scheduled decisions must be transactional and conservative
--- when payment or delivery evidence is ambiguous. Apply only after an
--- isolated live-schema rehearsal and payment reconciliation review. The new
--- protected-checkout RPC is intentionally absent from older databases so the
--- new app fails closed if deployed before this migration. No existing rows
--- are intentionally modified by this DDL.
+-- Applied to production as version 20261202114315 after the owner waived the
+-- isolated rehearsal gate. The connector received equivalent SQL with comments
+-- and formatting removed; all 12 rollout function bodies were verified against
+-- the committed definitions after normalization. No financial test writes ran.
+-- Reconciliation and a separately reviewed release protocol remain necessary.
 BEGIN;
 
 -- New orders from an older deployment use the default protocol 1. It may

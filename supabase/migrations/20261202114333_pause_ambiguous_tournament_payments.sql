@@ -1,4 +1,4 @@
--- Unapplied safety guard: an STK prompt can still settle after our request
+-- Applied production safety guard (20261202114333): an STK prompt can still settle after our request
 -- times out, its local row is marked failed, or the client gives up polling.
 -- The old tournament route retries a five-minute-old request and the wallet
 -- registration RPC did not inspect those M-Pesa attempts. Until a reviewed

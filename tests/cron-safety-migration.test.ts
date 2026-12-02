@@ -97,7 +97,7 @@ test("expired reservations cannot displace unsettled orders and late settlement 
   try {
     await db.exec(schema);
     await db.exec(fs.readFileSync(path.join(process.cwd(),
-      "supabase/migrations/20261201175700_safe_scheduled_decisions.sql"), "utf8"));
+      "supabase/migrations/20261202114315_safe_scheduled_decisions.sql"), "utf8"));
     assert.equal(await one("SELECT has_function_privilege('authenticated', 'public.reserve_listing_for_checkout(uuid,uuid,integer)', 'EXECUTE') AS allowed", "allowed"), false);
     assert.equal(await one("SELECT has_function_privilege('authenticated', 'public.claim_order_review_prompt(uuid)', 'EXECUTE') AS allowed", "allowed"), false);
     await db.query("SELECT set_config('request.jwt.claim.role','authenticated',false)");
@@ -238,7 +238,7 @@ test("real marketplace settlement SQL cooperates with v2 guards and rolls back o
   try {
     await db.exec(schema);
     await db.exec(fs.readFileSync(path.join(process.cwd(),
-      "supabase/migrations/20261201175700_safe_scheduled_decisions.sql"), "utf8"));
+      "supabase/migrations/20261202114315_safe_scheduled_decisions.sql"), "utf8"));
     await db.exec(settlementRpc);
     await db.exec(reservationMigration.slice(syncStart, syncEnd));
     await db.query("SELECT set_config('request.jwt.claim.role','service_role',false)");
@@ -348,7 +348,7 @@ test("real payout RPCs cannot restore a possibly sent B2C reserve or mark a manu
       VALUES('${id(3000)}','${seller}',1000,'254712345678','pending'),
             ('${id(3001)}','${seller}',1000,'254712345678','processing');`);
     await db.exec(fs.readFileSync(path.join(process.cwd(),
-      "supabase/migrations/20261201175700_safe_scheduled_decisions.sql"), "utf8"));
+      "supabase/migrations/20261202114315_safe_scheduled_decisions.sql"), "utf8"));
     await db.exec(extract(reviewMigration, "review_seller_withdrawal"));
     await db.exec(extract(callbackMigration, "finalize_b2c_payout"));
     await db.exec(extract(requestMigration, "request_seller_withdrawal"));
@@ -396,7 +396,7 @@ test("atomic purchase preparation validates current offer and fee; failed or con
   try {
     await db.exec(schema);
     await db.exec(fs.readFileSync(path.join(process.cwd(),
-      "supabase/migrations/20261201175700_safe_scheduled_decisions.sql"), "utf8"));
+      "supabase/migrations/20261202114315_safe_scheduled_decisions.sql"), "utf8"));
     assert.equal(await one("SELECT has_function_privilege('authenticated', 'public.create_protected_purchase_order_v2(uuid,uuid,text,numeric,numeric,text,uuid,integer)', 'EXECUTE') AS allowed", "allowed"), false);
     await db.query("SELECT set_config('request.jwt.claim.role','authenticated',false)");
     await assert.rejects(db.query(prepare(50, 1)), /Service role required/);
@@ -491,7 +491,7 @@ test("escrow write-boundary rejects premature swap release and open-dispute rele
         swap_buyer_confirmed_at=now()+interval '1 second'
       WHERE order_id='${fullLegacySwapOrder}';`);
     await db.exec(fs.readFileSync(path.join(process.cwd(),
-      "supabase/migrations/20261201175700_safe_scheduled_decisions.sql"), "utf8"));
+      "supabase/migrations/20261202114315_safe_scheduled_decisions.sql"), "utf8"));
     assert.equal(((await db.query("SELECT has_function_privilege('authenticated', 'public.guard_escrow_release_proof()', 'EXECUTE') AS allowed"))
       .rows[0] as Record<string, unknown>).allowed, false);
     await db.query("SELECT set_config('request.jwt.claim.role','service_role',false)");
@@ -585,7 +585,7 @@ test("review claim is a once-only durable marker, including old duplicate logs",
   try {
     await db.exec(schema);
     await db.exec(fs.readFileSync(path.join(process.cwd(),
-      "supabase/migrations/20261201175700_safe_scheduled_decisions.sql"), "utf8"));
+      "supabase/migrations/20261202114315_safe_scheduled_decisions.sql"), "utf8"));
     await db.exec(`INSERT INTO public.listings(id,status) VALUES('${id(41)}','sold');
       INSERT INTO public.orders(id,listing_id,buyer_id,seller_id,status,updated_at) VALUES
       ('${id(42)}','${id(41)}','${buyer}','${seller}','completed',now()-interval '5 hours'),

@@ -6,7 +6,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { NextRequest } from "next/server";
 
 // Synthetic fixture only: neither a live schema rehearsal nor a provider test.
-const migration = fs.readFileSync(path.join(process.cwd(), "supabase/migrations/20261201175800_pause_ambiguous_tournament_payments.sql"), "utf8");
+const migration = fs.readFileSync(path.join(process.cwd(), "supabase/migrations/20261202114333_pause_ambiguous_tournament_payments.sql"), "utf8");
 const moneySql = fs.readFileSync(path.join(process.cwd(), "supabase/migrations/20261114184512_secure_money_action_rpcs.sql"), "utf8");
 const rpcStart = moneySql.indexOf("CREATE OR REPLACE FUNCTION public.register_tournament_participant_atomic(");
 const rpcEnd = moneySql.indexOf("REVOKE ALL PRIVILEGES ON FUNCTION public.register_tournament_participant_atomic", rpcStart);
