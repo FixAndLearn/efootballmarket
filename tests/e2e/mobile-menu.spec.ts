@@ -56,7 +56,7 @@ test("scrolled mobile page opens a viewport sheet and restores position and focu
   expect(geometry.bottomInert).toBe(true);
 
   await page.keyboard.press("Shift+Tab");
-  await expect(dialog.getByRole("link", { name: "Support & Contact" })).toBeFocused();
+  await expect(dialog.getByRole("button", { name: "Back to page" })).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(close).toBeFocused();
   await page.keyboard.press("Escape");
@@ -90,7 +90,11 @@ test("short mobile viewport scrolls menu contents without hiding Close", async (
   const closeBox = await close.boundingBox();
   expect(closeBox).not.toBeNull();
   expect(closeBox!.y).toBeLessThan(60);
-  await close.click();
+  const back = dialog.getByRole("button", { name: "Back to page" });
+  const backBox = await back.boundingBox();
+  expect(backBox).not.toBeNull();
+  expect(backBox!.y + backBox!.height).toBeLessThanOrEqual(480);
+  await back.click();
   await expect(dialog).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(originalScroll);
   await expect(trigger).toBeFocused();
@@ -192,4 +196,66 @@ test("signed-in shortcuts remain usable in a short menu", async ({ page }, testI
   await expect(dialog.getByRole("button", { name: "Close menu", exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
+});
+
+test("long pages without a bottom bar provide a thumb-reachable menu and retain the scroll position", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "mobile-chromium", "Mobile viewport acceptance");
+  await page.setViewportSize({ width: 390, height: 650 });
+  await visit(page, "/tournaments/host");
+  await expect(page.getByText("Sign in or register to host and moderate your tournament.")).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Mobile Bottom Navigation" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Open menu" })).toHaveCount(1);
+  const originalScroll = await scrollTo(page, 650);
+  expect(originalScroll).toBeGreaterThan(240);
+  const shortcut = page.getByRole("button", { name: "Open menu" }).last();
+  await expect(shortcut).toBeVisible();
+  await expect(shortcut).toHaveAttribute("aria-expanded", "false");
+  const box = await shortcut.boundingBox();
+  expect(box).not.toBeNull();
+  expect(box!.y + box!.height).toBeLessThanOrEqual(650);
+  await shortcut.click();
+  const dialog = page.getByRole("dialog", { name: "Site menu" });
+  await expect(dialog).toBeVisible();
+  await expect(shortcut).toHaveAttribute("aria-expanded", "true");
+  const panel = dialog.getByTestId("mobile-site-menu-scroll");
+  await panel.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+  await expect(dialog.getByRole("button", { name: "Back to page" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Back to page" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(originalScroll);
+  await expect(shortcut).toBeFocused();
+  await expect(shortcut).toHaveAttribute("aria-expanded", "false");
+  await shortcut.click();
+  await dialog.getByRole("link", { name: "Browse Market" }).click();
+  await expect(page).toHaveURL(/\/browse$/);
+  await expect(dialog).toHaveCount(0);
+  expect(await page.evaluate(() => document.body.style.position)).toBe("");
+});
+
+test("mobile header menu opens in the viewport without scrolling the page", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "mobile-chromium", "Mobile viewport acceptance");
+  await page.setViewportSize({ width: 360, height: 640 });
+  await visit(page, "/tournaments/host");
+  await expect(page.getByText("Sign in or register to host and moderate your tournament.")).toBeVisible();
+  const originalScroll = await scrollTo(page, 650);
+  expect(originalScroll).toBeGreaterThan(240);
+  const trigger = page.locator("header").getByRole("button", { name: "Open menu" });
+  const rect = await trigger.boundingBox();
+  expect(rect).not.toBeNull();
+  expect(rect!.y).toBeGreaterThanOrEqual(0);
+  expect(rect!.y + rect!.height).toBeLessThan(100);
+  // Click the visible coordinates directly: Playwright must not scroll the
+  // header into view before we test the real scrolled-page interaction.
+  await page.mouse.click(rect!.x + rect!.width / 2, rect!.y + rect!.height / 2);
+  const dialog = page.getByRole("dialog", { name: "Site menu" });
+  await expect(dialog).toBeVisible();
+  const geometry = await dialog.evaluate((element) => {
+    const { top, bottom } = element.getBoundingClientRect();
+    return { top, bottom, viewport: window.innerHeight };
+  });
+  expect(geometry.top).toBe(0);
+  expect(geometry.bottom).toBe(geometry.viewport);
+  await dialog.getByRole("button", { name: "Back to page" }).click();
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(originalScroll);
+  await expect(trigger).toBeFocused();
 });

@@ -243,6 +243,15 @@ export function HeaderMobileMenu({
             </div>
           </nav>
         </div>
+        <div className="shrink-0 border-t border-sx-border bg-sx-canvas px-4 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+          <button
+            type="button"
+            onClick={onDismiss}
+            className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-sx-border-strong bg-sx-stone px-4 text-sm font-bold text-sx-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sx-green"
+          >
+            <X className="h-4 w-4" aria-hidden="true" /> Back to page
+          </button>
+        </div>
       </section>
     </div>,
     document.body

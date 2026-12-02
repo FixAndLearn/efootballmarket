@@ -143,6 +143,14 @@ export function Header() {
     setProfileDropdownOpen(false);
   }, [pathname, closeMobileMenu]);
 
+  // Keep every entry point (including the compact shortcut on pages without
+  // the bottom bar) in sync with the one viewport-level dialog.
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent("efm:mobile-menu-state", {
+      detail: { open: mobileMenuOpen },
+    }));
+  }, [mobileMenuOpen]);
+
   useEffect(() => {
     const onOpen = (event: Event) => {
       const trigger = (event as CustomEvent<{ trigger: HTMLElement }>).detail?.trigger;
