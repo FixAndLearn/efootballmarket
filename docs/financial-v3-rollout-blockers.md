@@ -64,6 +64,26 @@ payment or refund anyone. Preserve evidence and reconcile all in-flight cases.
 Withdrawals, swap settlement, and final escrow release remain separate paused
 work and are not enabled by these flags.
 
+## Separate staging project
+
+The user-provisioned staging project `dxaodfhpejskidjhqmhf` is healthy but
+initially had no public application tables or migration history. It is not a
+production-schema clone. The standalone callback inbox was installed there as
+migration `20261203074615_staging_unlinked_callback_inbox` (equivalent SQL,
+reformatted for the migration API). A rolled-back synthetic test passed for RLS,
+privileges, authorization, readiness, duplicate callbacks, review auditing,
+and invalid references. No test inbox rows remained. This does not test real
+provider delivery, concurrent requests, or the other application migrations.
+
+Before a production-equivalent rehearsal, obtain a reviewed schema-only export
+of production (no customer or financial rows), restore it to staging after
+planning the collision with the two already-created inbox tables/functions,
+and compare objects, constraints, policies, grants, triggers and definitions.
+The historical migration directory is not a complete baseline and must not be
+blindly replayed or recorded as if it were. Do not copy production secrets or
+real customer/financial data to staging. Continue to use synthetic test data
+and a separately configured provider sandbox.
+
 ## Re-running local multi-session tests
 
 Use a **disposable** local PostgreSQL 17 instance with a Unix socket under `/tmp`

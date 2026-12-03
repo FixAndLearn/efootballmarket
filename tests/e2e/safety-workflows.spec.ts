@@ -215,8 +215,8 @@ test("earlier tournament M-Pesa attempts cannot trigger a new payment", async ({
   await expect(page.getByText("New M-Pesa prompts are paused")).toBeVisible();
   await expect(page.getByRole("button", { name: "Resume Status Check" })).toBeVisible();
   await page.getByLabel("eFootball Mobile Friend ID").fill("friend-123");
-  await page.getByRole("button", { name: /Pay KES 500 from Balance/ }).click();
-  await expect(page.getByRole("alert").filter({ hasText: "An earlier tournament payment" })).toContainText("Do not pay again");
+  // Prior attempts disable submission before a second payment can be sent.
+  await expect(page.getByRole("button", { name: /Pay KES 500 from Balance/ })).toBeDisabled();
   expect(registrationPosts).toBe(0);
   expect(paymentPosts).toBe(0);
   await page.getByRole("button", { name: "Resume Status Check" }).click();
