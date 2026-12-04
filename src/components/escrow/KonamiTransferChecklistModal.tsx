@@ -92,7 +92,7 @@ export function KonamiTransferChecklistModal({ isOpen, onClose }: Props) {
         className="w-full max-w-2xl bg-sx-canvas border border-sx-border rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
       >
         {/* Modal Header */}
-        <div className="p-6 border-b border-pitch-border/80 bg-pitch-card/60 flex items-center justify-between gap-4">
+        <div className="p-6 border-b border-sx-border bg-sx-subtle flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-2xl bg-sx-green-tint border border-sx-green-border flex items-center justify-center text-sx-green-text">
               <ShieldCheck className="w-5 h-5" />
@@ -109,6 +109,7 @@ export function KonamiTransferChecklistModal({ isOpen, onClose }: Props) {
           <button
             type="button"
             onClick={onClose}
+            aria-label="Close Checklist"
             className="p-2 rounded-xl text-sx-muted hover:text-sx-ink hover:bg-sx-stone transition-colors"
           >
             <X className="w-5 h-5" />
@@ -116,7 +117,7 @@ export function KonamiTransferChecklistModal({ isOpen, onClose }: Props) {
         </div>
 
         {/* Progress Bar */}
-        <div className="px-6 py-3 bg-pitch-card/30 border-b border-pitch-border/60 flex items-center justify-between gap-4">
+        <div className="px-6 py-3 bg-sx-stone border-b border-sx-border flex items-center justify-between gap-4">
           <div className="flex items-center gap-2">
             <span className="text-xs font-bold text-sx-ink-soft">
               Security Progress: {completedCount} / {CHECKLIST_STEPS.length}
@@ -179,7 +180,7 @@ export function KonamiTransferChecklistModal({ isOpen, onClose }: Props) {
                 className={`p-4 rounded-2xl border transition cursor-pointer ${
                   isDone
                     ? "bg-sx-green-tint border-sx-green-border"
-                    : "bg-pitch-card/50 border-pitch-border hover:border-slate-500"
+                    : "bg-sx-subtle border-sx-border hover:border-sx-border-strong"
                 }`}
               >
                 <div className="flex items-start gap-3">
@@ -202,7 +203,7 @@ export function KonamiTransferChecklistModal({ isOpen, onClose }: Props) {
                       {step.title}
                     </h4>
                     <p className="text-xs text-sx-ink-soft leading-relaxed">{step.instruction}</p>
-                    <div className="flex items-start gap-1.5 pt-1 text-[11px] text-sx-amber-text/90 font-medium">
+                    <div className="flex items-start gap-1.5 pt-1 text-[11px] text-sx-amber-text font-medium">
                       <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-sx-amber-text" />
                       <span>{step.criticalTip}</span>
                     </div>
@@ -214,7 +215,7 @@ export function KonamiTransferChecklistModal({ isOpen, onClose }: Props) {
         </div>
 
         {/* Modal Footer with Actions */}
-        <div className="p-5 border-t border-pitch-border/80 bg-pitch-card/60 flex flex-col sm:flex-row items-center justify-between gap-3">
+        <div className="p-5 border-t border-sx-border bg-sx-subtle flex flex-col sm:flex-row items-center justify-between gap-3">
           <a
             href="https://my.konami.net"
             target="_blank"
@@ -307,7 +308,7 @@ export function EscrowHandoverGuideCard({ onOpenGuide }: { onOpenGuide: () => vo
           <span className="font-bold text-sx-red-text">
             STRICT SECURITY RULE: Never accept an account linked to Google Play (&quot;Googling&quot;)
           </span>
-          <p className="text-[11px] text-sx-red-text/90 leading-relaxed">
+          <p className="text-[11px] text-sx-ink-soft leading-relaxed">
             Google Play links can never be transferred and allow the seller to reclaim the account at any time via Google login. When you log in, check <em>Support &rarr; Link Data</em>. If Google Play is linked, <strong>STOP IMMEDIATELY</strong> and open a dispute for evidence review; a full refund may be approved under the policy and approved M-Pesa refunds are arranged manually.
           </p>
         </div>

@@ -1,12 +1,20 @@
 import { ListingFilters } from "@/components/marketplace/ListingFilters";
 import { ListingGrid } from "@/components/marketplace/ListingGrid";
 import { TrustBadgeGuide } from "@/components/marketplace/TrustBadgeGuide";
-import { AdBanner } from "@/components/common/AdBanner";
-import { Button } from "@/components/ui/Button";
+import { RecentlyViewedRow } from "@/components/marketplace/RecentlyViewedRow";
+import { SaveSearchAlertButton } from "@/components/marketplace/SaveSearchAlertButton";
+import { getButtonClasses } from "@/components/ui/Button";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { getCachedBrowseFacetCatalog } from "@/lib/cache/publicHomepageCache";
+import {
+  BROWSE_PAGE_SIZE,
+  computeBrowseFacets,
+  parseListingFilterParams,
+  type BrowseFacetEntry,
+} from "@/lib/marketplace/listingFilters";
 import { ListingService } from "@/services/listingService";
 import { Listing, Platform, Playstyle } from "@/types/database";
-import { getPlaystyleLabel } from "@/lib/utils";
+import { getPlaystyleLabel, getShortPlatformLabel } from "@/lib/utils";
 import { AlertCircle, ArrowLeft, ArrowRight, RotateCcw, ShieldCheck, X } from "lucide-react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
@@ -21,63 +29,36 @@ export const metadata: Metadata = {
   alternates: {
     canonical: "https://www.efootballmarket.co.ke/browse",
   },
+  openGraph: {
+    title: "Browse eFootball Squad Listings in Kenya | eFootballMarket",
+    description:
+      "Compare seller-listed Android, iOS, PlayStation, and PC squads by KES price, OVR, Coins, and notable players with 24-hour escrow protection.",
+    url: "https://www.efootballmarket.co.ke/browse",
+    type: "website",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "Browse eFootball Squad Listings in Kenya | eFootballMarket",
+    description:
+      "Compare seller-listed Android, iOS, PlayStation, and PC squads by KES price, OVR, Coins, and notable players.",
+  },
 };
-
-const PAGE_SIZE = 24;
-
-/**
- * Enum values accepted by the database CHECK constraints on
- * public.listings. Anything outside these sets is rejected by PostgREST with
- * a 400, which previously surfaced to the shopper as "no squads match your
- * filters" -- a claim about inventory made when no inventory query ever ran.
- */
-const VALID_PLATFORMS = new Set([
-  "android",
-  "ios",
-  "pc_steam",
-  "playstation_4",
-  "playstation_5",
-  "xbox_one",
-  "xbox_series_x",
-]);
-
-const VALID_PLAYSTYLES = new Set([
-  "possession",
-  "quick_counter",
-  "long_ball_counter",
-  "out_wide",
-  "long_ball",
-]);
-
-const VALID_SORTS = new Set([
-  "newest",
-  "price_asc",
-  "price_desc",
-  "strength_desc",
-  "coins_desc",
-  "views",
-]);
-
-function toPositiveInt(raw: string | undefined): number | undefined {
-  if (raw === undefined || raw === "") return undefined;
-  const n = Number(raw);
-  if (!Number.isFinite(n) || n <= 0) return undefined;
-  return Math.floor(n);
-}
 
 const SORT_OPTIONS = [
   { id: "newest", label: "Newest" },
   { id: "price_asc", label: "Lowest Price" },
   { id: "strength_desc", label: "Highest OVR" },
+  { id: "epics_desc", label: "Most Epics" },
   { id: "coins_desc", label: "Most Coins" },
   { id: "price_desc", label: "Highest Price" },
 ] as const;
 
 interface BrowsePageProps {
-  searchParams: {
+  searchParams: Promise<{
     search?: string;
     platform?: Platform | "all";
     playstyle?: Playstyle | "all";
+    konami?: string;
     minStrength?: string;
     minEpics?: string;
     minCoins?: string;
@@ -85,124 +66,187 @@ interface BrowsePageProps {
     manager?: string;
     minPrice?: string;
     maxPrice?: string;
-    sortBy?: "newest" | "price_asc" | "price_desc" | "strength_desc" | "coins_desc" | "views";
+    sortBy?:
+      | "newest"
+      | "price_asc"
+      | "price_desc"
+      | "strength_desc"
+      | "coins_desc"
+      | "epics_desc"
+      | "views";
     page?: string;
-  };
+    view?: string;
+    matchmaker?: string;
+  }>;
+}
+
+function buildPaginationSlots(currentPage: number, totalPages: number): Array<number | "ellipsis"> {
+  if (totalPages <= 7) {
+    return Array.from({ length: totalPages }, (_, i) => i + 1);
+  }
+  const pages = new Set<number>([1, totalPages, currentPage - 1, currentPage, currentPage + 1]);
+  const sorted = Array.from(pages)
+    .filter((p) => p >= 1 && p <= totalPages)
+    .sort((a, b) => a - b);
+
+  const slots: Array<number | "ellipsis"> = [];
+  for (let i = 0; i < sorted.length; i++) {
+    if (i > 0 && sorted[i] - sorted[i - 1] > 1) {
+      slots.push("ellipsis");
+    }
+    slots.push(sorted[i]);
+  }
+  return slots;
 }
 
 export default async function BrowsePage({ searchParams }: BrowsePageProps) {
-  const supabase = createServerSupabaseClient();
+  const nowMs = Date.now();
+  const resolvedSearchParams = await searchParams;
+  const supabase = await createServerSupabaseClient();
   const listingService = new ListingService(supabase);
 
-  const currentPage = Math.max(1, Math.floor(Number(searchParams.page)) || 1);
-
-  // Drop unknown enum values instead of forwarding them to PostgREST. An
-  // invalid value would 400 the whole query and render as an empty catalogue.
-  const platform =
-    searchParams.platform && VALID_PLATFORMS.has(searchParams.platform)
-      ? searchParams.platform
-      : undefined;
-  const playstyle =
-    searchParams.playstyle && VALID_PLAYSTYLES.has(searchParams.playstyle)
-      ? searchParams.playstyle
-      : undefined;
-  const activeSort =
-    searchParams.sortBy && VALID_SORTS.has(searchParams.sortBy)
-      ? searchParams.sortBy
-      : "newest";
-
-  const minPrice = toPositiveInt(searchParams.minPrice);
-  const maxPrice = toPositiveInt(searchParams.maxPrice);
-  // An inverted range can never match; treat it as "no price filter" rather
-  // than returning a misleading zero-result catalogue.
-  const priceRangeInverted =
-    minPrice !== undefined && maxPrice !== undefined && minPrice > maxPrice;
-
-  const filters = {
-    search: searchParams.search,
+  const normalized = parseListingFilterParams(resolvedSearchParams);
+  const currentPage = normalized.page;
+  const {
+    search,
     platform,
     playstyle,
-    minStrength: toPositiveInt(searchParams.minStrength),
-    minEpics: toPositiveInt(searchParams.minEpics),
-    minCoins: toPositiveInt(searchParams.minCoins),
-    allowsSwap: searchParams.swap === "1",
-    manager: searchParams.manager,
-    minPrice: priceRangeInverted ? undefined : minPrice,
-    maxPrice: priceRangeInverted ? undefined : maxPrice,
+    konamiStatus,
+    minPrice,
+    maxPrice,
+    priceRangeInverted,
+    minStrength,
+    minEpics,
+    minCoins,
+    allowsSwap,
+    manager,
     sortBy: activeSort,
-    limit: PAGE_SIZE,
-    offset: (currentPage - 1) * PAGE_SIZE,
+  } = normalized;
+
+  const filters = {
+    search,
+    platform,
+    playstyle,
+    konamiStatus,
+    minStrength,
+    minEpics,
+    minCoins,
+    allowsSwap,
+    manager,
+    minPrice,
+    maxPrice,
+    sortBy: activeSort,
+    limit: BROWSE_PAGE_SIZE,
+    offset: (currentPage - 1) * BROWSE_PAGE_SIZE,
   };
 
   let listings: Listing[] = [];
   let totalCount = 0;
   let loadError: string | null = null;
   let outOfRange = false;
+  let facetEntries: BrowseFacetEntry[] = [];
+  let facetTruncated = false;
 
-  try {
-    const result = await listingService.getListings(filters);
-    listings = result.listings;
-    totalCount = result.totalCount;
-    outOfRange = result.outOfRange === true;
-  } catch (err) {
-    // Previously swallowed by a bare `catch {}`, which hid a malformed query
-    // behind the "no squads match your filters" empty state.
-    loadError = err instanceof Error ? err.message : "Unknown listing query failure";
+  const [listingsOutcome, facetOutcome] = await Promise.allSettled([
+    listingService.getListings(filters),
+    getCachedBrowseFacetCatalog(),
+  ]);
+
+  if (listingsOutcome.status === "fulfilled") {
+    listings = listingsOutcome.value.listings;
+    totalCount = listingsOutcome.value.totalCount;
+    outOfRange = listingsOutcome.value.outOfRange === true;
+  } else {
+    loadError =
+      listingsOutcome.reason instanceof Error
+        ? listingsOutcome.reason.message
+        : "Unknown listing query failure";
     console.error("[browse] listing query failed:", loadError);
   }
 
-  const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE));
-
-  // A stale or hand-edited ?page= beyond the last page used to render an empty
-  // catalogue with "no open squads available right now" -- while stock was
-  // live. Send the shopper to the last real page instead. Only redirect when
-  // the query actually succeeded, so a genuine failure is never disguised as a
-  // page clamp.
-  if (!loadError && (outOfRange || (totalCount > 0 && currentPage > totalPages))) {
-    // Keep every filter, drop the page number. Landing on page 1 of current
-    // stock is the honest destination for a stale link -- and it is guaranteed
-    // to exist, unlike guessing the last page when the total is unknown.
-    const params = new URLSearchParams();
-    Object.entries(searchParams || {}).forEach(([k, v]) => {
-      if (v && k !== "page" && !(k === "sortBy" && v === "newest")) params.set(k, v);
-    });
-    const qs = params.toString();
-    redirect(qs ? `/browse?${qs}` : "/browse");
+  if (facetOutcome.status === "fulfilled") {
+    facetEntries = facetOutcome.value.entries;
+    facetTruncated = facetOutcome.value.truncated;
   }
+
+  const facets = computeBrowseFacets(facetEntries);
+  const totalPages = Math.max(1, Math.ceil(totalCount / BROWSE_PAGE_SIZE));
+
+  const canonicalBaseQuery: Record<string, string | undefined> = {
+    search,
+    platform,
+    playstyle,
+    konami: konamiStatus,
+    minStrength: minStrength !== undefined ? String(minStrength) : undefined,
+    minEpics: minEpics !== undefined ? String(minEpics) : undefined,
+    minCoins: minCoins !== undefined ? String(minCoins) : undefined,
+    swap: allowsSwap ? "1" : undefined,
+    manager,
+    minPrice: minPrice !== undefined ? String(minPrice) : undefined,
+    maxPrice: maxPrice !== undefined ? String(maxPrice) : undefined,
+    sortBy: activeSort !== "newest" ? activeSort : undefined,
+    page: currentPage > 1 ? String(currentPage) : undefined,
+  };
 
   const buildQueryHref = (overrides: Record<string, string | undefined>) => {
     const params = new URLSearchParams();
-    Object.entries(searchParams || {}).forEach(([k, v]) => {
-      if (v) params.set(k, v);
-    });
-    Object.entries(overrides).forEach(([k, v]) => {
+    const merged: Record<string, string | undefined> = {
+      ...canonicalBaseQuery,
+      ...overrides,
+    };
+    Object.entries(merged).forEach(([k, v]) => {
       if (!v || (k === "sortBy" && v === "newest") || (k === "page" && v === "1")) {
-        params.delete(k);
-      } else {
-        params.set(k, v);
+        return;
       }
+      params.set(k, v);
     });
     const qs = params.toString();
     return qs ? `/browse?${qs}` : "/browse";
   };
 
+  const currentBrowseHref = buildQueryHref({});
+
+  if (!loadError && (outOfRange || (totalCount > 0 && currentPage > totalPages))) {
+    redirect(buildQueryHref({ page: undefined }));
+  }
+
   const hasActiveFilters = Boolean(
-    searchParams.search ||
-      (searchParams.platform && searchParams.platform !== "all") ||
-      (searchParams.playstyle && searchParams.playstyle !== "all") ||
-      searchParams.minStrength ||
-      searchParams.minEpics ||
-      searchParams.minCoins ||
-      searchParams.swap === "1" ||
-      searchParams.manager ||
-      searchParams.minPrice ||
-      searchParams.maxPrice
+    search ||
+      platform ||
+      playstyle ||
+      konamiStatus ||
+      minStrength !== undefined ||
+      minEpics !== undefined ||
+      minCoins !== undefined ||
+      allowsSwap ||
+      manager ||
+      minPrice !== undefined ||
+      maxPrice !== undefined
   );
 
+  const rangeStart = totalCount === 0 ? 0 : (currentPage - 1) * BROWSE_PAGE_SIZE + 1;
+  const rangeEnd = totalCount === 0 ? 0 : Math.min(totalCount, rangeStart + listings.length - 1);
+  const paginationSlots = buildPaginationSlots(currentPage, totalPages);
+
+  const catalogJsonLd = {
+    "@context": "https://schema.org",
+    "@type": "CollectionPage",
+    name: "Browse eFootball Squad Listings in Kenya",
+    url: "https://www.efootballmarket.co.ke/browse",
+    numberOfItems: totalCount,
+  };
+
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 pb-24 md:pb-10 w-full space-y-6">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 pb-24 md:pb-10 w-full space-y-5 sm:space-y-6">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{
+          __html: JSON.stringify(catalogJsonLd).replace(/</g, "\\u003c"),
+        }}
+      />
+
       {/* Header */}
-      <div className="border-b border-sx-border pb-5 flex flex-col md:flex-row md:items-end justify-between gap-4">
+      <div className="border-b border-sx-border pb-4 sm:pb-5 flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div className="space-y-1.5">
           <div className="flex items-center gap-3 flex-wrap">
             <h1 className="text-2xl sm:text-3xl font-extrabold text-sx-ink font-display tracking-tight">
@@ -217,21 +261,23 @@ export default async function BrowsePage({ searchParams }: BrowsePageProps) {
           <p className="text-xs sm:text-sm text-sx-muted flex items-center gap-1.5">
             <ShieldCheck className="w-3.5 h-3.5 text-sx-green-text shrink-0" />
             <span>
-              Pay into M-Pesa Till <strong>1572931</strong> · Inspect the squad &amp; Link Data in-game for <strong>24 hours</strong> before the seller is paid.
+              Follow the protected checkout instructions only when available. Some prior checkouts need reconciliation; seller payouts are currently paused.
             </span>
           </p>
         </div>
 
         <div className="hidden sm:flex items-center gap-2.5 shrink-0">
-          <Link href="/wanted">
-            <Button variant="outline" size="sm">
-              Request a Squad
-            </Button>
+          <Link
+            href="/wanted"
+            className={getButtonClasses({ variant: "outline", size: "sm" })}
+          >
+            Request a Squad
           </Link>
-          <Link href="/seller/create-listing">
-            <Button variant="primary" size="sm">
-              Sell Your Squad
-            </Button>
+          <Link
+            href="/seller/create-listing"
+            className={getButtonClasses({ variant: "primary", size: "sm" })}
+          >
+            Sell Your Squad
           </Link>
         </div>
       </div>
@@ -239,137 +285,208 @@ export default async function BrowsePage({ searchParams }: BrowsePageProps) {
       {/* Plain-Language Trust Badge Guide */}
       <TrustBadgeGuide />
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 items-start">
-        <div className="lg:col-span-3 min-w-0 lg:sticky lg:top-[120px]">
-          <ListingFilters />
+      {priceRangeInverted && (
+        <div
+          role="alert"
+          className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-sx-amber-border bg-sx-amber-tint px-4 py-3 text-xs"
+        >
+          <p className="text-sx-ink">
+            Your minimum price is higher than your maximum, so that price filter was ignored.
+          </p>
+          <Link
+            href={buildQueryHref({ minPrice: undefined, maxPrice: undefined, page: "1" })}
+            className="font-bold text-sx-ink underline underline-offset-2 shrink-0"
+          >
+            Clear price range
+          </Link>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-7 items-start">
+        <div className="lg:col-span-3 min-w-0 lg:sticky lg:top-[116px]">
+          <ListingFilters
+            facetCatalog={facetEntries}
+            facets={facets}
+            facetCatalogTruncated={facetTruncated}
+          />
         </div>
 
         <div className="lg:col-span-9 min-w-0 space-y-5">
-          {/* Mobile & Desktop Quick Sort Bar */}
-          <div className="flex items-center justify-between gap-3 pb-3 border-b border-sx-border text-xs overflow-x-auto no-scrollbar">
+          {/* Desktop Result Count & Sort Strip */}
+          <div className="hidden lg:flex items-center justify-between gap-3 pb-3 border-b border-sx-border text-xs">
             <span className="text-sx-muted font-medium shrink-0">
-              Sort by:
+              {totalCount > 0 ? (
+                <>
+                  Showing <strong className="text-sx-ink">{rangeStart}&ndash;{rangeEnd}</strong> of{" "}
+                  <strong className="text-sx-ink">{totalCount}</strong>{" "}
+                  {totalCount === 1 ? "squad" : "squads"}
+                </>
+              ) : (
+                "No matching squads"
+              )}
             </span>
-            <div className="flex items-center gap-1.5 shrink-0">
-              {SORT_OPTIONS.map((opt) => {
-                const isSelected = activeSort === opt.id;
-                return (
-                  <Link
-                    key={opt.id}
-                    href={buildQueryHref({ sortBy: opt.id, page: "1" })}
-                    className={`px-3 py-1.5 rounded-full border font-semibold whitespace-nowrap transition-colors ${
-                      isSelected
-                        ? "bg-sx-green border-sx-green text-white"
-                        : "bg-sx-subtle border-sx-border text-sx-ink hover:border-sx-border-strong"
-                    }`}
-                  >
-                    {opt.label}
-                  </Link>
-                );
-              })}
+
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-sx-muted font-medium shrink-0">Sort by:</span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {SORT_OPTIONS.map((opt) => {
+                  const isSelected = activeSort === opt.id;
+                  return (
+                    <Link
+                      key={opt.id}
+                      href={buildQueryHref({ sortBy: opt.id, page: "1" })}
+                      className={`px-2.5 py-1.5 rounded-full border font-semibold whitespace-nowrap transition-colors ${
+                        isSelected
+                          ? "bg-sx-green border-sx-green text-white"
+                          : "bg-sx-subtle border-sx-border text-sx-ink hover:border-sx-border-strong"
+                      }`}
+                    >
+                      {opt.label}
+                    </Link>
+                  );
+                })}
+              </div>
             </div>
           </div>
+
+          {/* Mobile Result Range Summary */}
+          {!loadError && totalCount > 0 && (
+            <div className="flex lg:hidden items-center justify-between text-xs text-sx-muted">
+              <span>
+                Showing <strong className="text-sx-ink">{rangeStart}&ndash;{rangeEnd}</strong> of{" "}
+                <strong className="text-sx-ink">{totalCount}</strong>{" "}
+                {totalCount === 1 ? "squad" : "squads"}
+              </span>
+              {totalPages > 1 && (
+                <span className="font-mono">
+                  Page {currentPage}/{totalPages}
+                </span>
+              )}
+            </div>
+          )}
 
           {hasActiveFilters && (
             <div className="flex flex-wrap items-center gap-2 pb-3 border-b border-sx-border text-xs">
               <span className="text-sx-muted font-medium mr-1">Active Filters:</span>
-              {searchParams.search && (
+              {search && (
                 <Link
                   href={buildQueryHref({ search: undefined, page: "1" })}
                   title="Remove search filter"
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-sx-subtle hover:bg-sx-stone border border-sx-border text-sx-ink font-medium transition-colors"
                 >
-                  <span>&ldquo;{searchParams.search}&rdquo;</span>
+                  <span>&ldquo;{search}&rdquo;</span>
                   <X className="w-3 h-3 text-sx-muted" />
                 </Link>
               )}
-              {searchParams.swap === "1" && (
+              {allowsSwap && (
                 <Link
                   href={buildQueryHref({ swap: undefined, page: "1" })}
                   title="Remove swap filter"
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-sx-green-tint border border-sx-green-border text-sx-green-text font-semibold transition-colors"
                 >
-                  <span>Swap Open</span>
+                  <span>Swaps Paused</span>
                   <X className="w-3 h-3" />
                 </Link>
               )}
-              {searchParams.minStrength && (
+              {konamiStatus && (
+                <Link
+                  href={buildQueryHref({ konami: undefined, page: "1" })}
+                  title="Remove Konami ID status filter"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-sx-green-tint border border-sx-green-border text-sx-green-text font-semibold transition-colors"
+                >
+                  <span>
+                    {konamiStatus === "unlinked" ? "Unlinked Konami ID" : "Konami ID Changeable"}
+                  </span>
+                  <X className="w-3 h-3" />
+                </Link>
+              )}
+              {minStrength !== undefined && (
                 <Link
                   href={buildQueryHref({ minStrength: undefined, page: "1" })}
                   title="Remove minimum OVR filter"
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-sx-subtle hover:bg-sx-stone border border-sx-border text-sx-ink font-semibold transition-colors"
                 >
-                  <span>{searchParams.minStrength}+ OVR</span>
+                  <span>{minStrength}+ OVR</span>
                   <X className="w-3 h-3 text-sx-muted" />
                 </Link>
               )}
-              {searchParams.minEpics && (
+              {minEpics !== undefined && (
                 <Link
                   href={buildQueryHref({ minEpics: undefined, page: "1" })}
                   title="Remove minimum Epics filter"
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-sx-subtle hover:bg-sx-stone border border-sx-border text-sx-ink font-semibold transition-colors"
                 >
-                  <span>{searchParams.minEpics}+ Epics</span>
+                  <span>{minEpics}+ Epics</span>
                   <X className="w-3 h-3 text-sx-muted" />
                 </Link>
               )}
-              {searchParams.platform && searchParams.platform !== "all" && (
+              {platform && (
                 <Link
                   href={buildQueryHref({ platform: undefined, page: "1" })}
                   title="Remove platform filter"
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-sx-subtle hover:bg-sx-stone border border-sx-border text-sx-ink capitalize font-medium transition-colors"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-sx-subtle hover:bg-sx-stone border border-sx-border text-sx-ink font-medium transition-colors"
                 >
-                  <span>{searchParams.platform.replace(/_/g, " ")}</span>
+                  <span>{getShortPlatformLabel(platform)}</span>
                   <X className="w-3 h-3 text-sx-muted" />
                 </Link>
               )}
-              {searchParams.playstyle && searchParams.playstyle !== "all" && (
+              {playstyle && (
                 <Link
                   href={buildQueryHref({ playstyle: undefined, page: "1" })}
                   title="Remove playstyle filter"
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-sx-subtle hover:bg-sx-stone border border-sx-border text-sx-ink font-medium transition-colors"
                 >
-                  <span>{getPlaystyleLabel(searchParams.playstyle)}</span>
+                  <span>{getPlaystyleLabel(playstyle)}</span>
                   <X className="w-3 h-3 text-sx-muted" />
                 </Link>
               )}
-              {searchParams.minCoins && (
+              {minCoins !== undefined && (
                 <Link
                   href={buildQueryHref({ minCoins: undefined, page: "1" })}
                   title="Remove minimum coins filter"
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-sx-subtle hover:bg-sx-stone border border-sx-border text-sx-ink font-medium transition-colors"
                 >
-                  <span>{Number(searchParams.minCoins).toLocaleString()}+ Coins</span>
+                  <span>{minCoins.toLocaleString()}+ Coins</span>
                   <X className="w-3 h-3 text-sx-muted" />
                 </Link>
               )}
-              {searchParams.manager && (
+              {manager && (
                 <Link
                   href={buildQueryHref({ manager: undefined, page: "1" })}
                   title="Remove manager filter"
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-sx-subtle hover:bg-sx-stone border border-sx-border text-sx-ink font-medium transition-colors"
                 >
-                  <span>{searchParams.manager}</span>
+                  <span>{manager}</span>
                   <X className="w-3 h-3 text-sx-muted" />
                 </Link>
               )}
-              {(searchParams.minPrice || searchParams.maxPrice) && (
+              {(minPrice !== undefined || maxPrice !== undefined) && (
                 <Link
                   href={buildQueryHref({ minPrice: undefined, maxPrice: undefined, page: "1" })}
                   title="Remove price filter"
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-sx-subtle hover:bg-sx-stone border border-sx-border text-sx-ink font-mono font-medium transition-colors"
                 >
-                  <span>KES {searchParams.minPrice || "0"} – {searchParams.maxPrice || "Any"}</span>
+                  <span>
+                    KES {minPrice !== undefined ? minPrice.toLocaleString() : "0"} &ndash;{" "}
+                    {maxPrice !== undefined ? maxPrice.toLocaleString() : "Any"}
+                  </span>
                   <X className="w-3 h-3 text-sx-muted" />
                 </Link>
               )}
-              <Link
-                href="/browse"
-                className="inline-flex items-center gap-1 text-xs text-sx-green-text hover:underline font-semibold ml-auto"
-              >
-                <X className="w-3.5 h-3.5" />
-                <span>Clear All</span>
-              </Link>
+              <div className="flex items-center gap-3 ml-auto">
+                <SaveSearchAlertButton
+                  filters={filters}
+                  currentBrowseHref={currentBrowseHref}
+                  variant="inline"
+                />
+                <Link
+                  href="/browse"
+                  className="inline-flex items-center gap-1 text-xs text-sx-green-text hover:underline font-semibold shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>Clear All</span>
+                </Link>
+              </div>
             </div>
           )}
 
@@ -385,71 +502,107 @@ export default async function BrowsePage({ searchParams }: BrowsePageProps) {
                 We couldn&apos;t load the squads
               </h2>
               <p className="text-xs sm:text-sm text-sx-muted max-w-md mx-auto leading-relaxed">
-                This is a temporary problem on our side — the marketplace itself is
-                fine and nothing about your account or any escrow order has changed.
+                We couldn&apos;t complete this catalogue request. Please try again; if it keeps happening, contact support. Viewing this page has not changed your account or any order.
               </p>
               <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-                <Link href="/browse">
-                  <Button variant="primary" size="sm">
-                    <RotateCcw className="w-3.5 h-3.5 mr-1.5" />
-                    Try again
-                  </Button>
+                <Link
+                  href={buildQueryHref({})}
+                  className={getButtonClasses({ variant: "primary", size: "sm" })}
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Try again</span>
                 </Link>
-                <Link href="/wanted">
-                  <Button variant="outline" size="sm">
-                    Request a Squad
-                  </Button>
+                <Link
+                  href="/wanted"
+                  className={getButtonClasses({ variant: "outline", size: "sm" })}
+                >
+                  Request a Squad
                 </Link>
               </div>
             </div>
           ) : (
-            <ListingGrid listings={listings} filters={filters} />
+            <ListingGrid
+              listings={listings}
+              filters={filters}
+              nowMs={nowMs}
+              currentBrowseHref={currentBrowseHref}
+              facets={facets}
+              initialViewMode={resolvedSearchParams.view === "table" ? "table" : "grid"}
+              initialOpenMatchmaker={resolvedSearchParams.matchmaker === "1"}
+            />
           )}
 
           {/* Pagination Bar */}
           {!loadError && totalPages > 1 && (
             <nav
               aria-label="Squad catalog pagination"
-              className="pt-4 border-t border-sx-border flex items-center justify-between gap-3"
+              className="pt-4 border-t border-sx-border flex flex-wrap items-center justify-between gap-3"
             >
-              <Link
-                href={buildQueryHref({ page: String(Math.max(1, currentPage - 1)) })}
-                aria-disabled={currentPage <= 1}
-                className={`inline-flex items-center gap-1.5 min-h-[42px] px-4 py-2 rounded-lg border text-xs font-bold transition-colors ${
-                  currentPage <= 1
-                    ? "pointer-events-none opacity-45 bg-sx-subtle border-sx-border text-sx-muted"
-                    : "bg-sx-subtle hover:bg-sx-stone border-sx-border text-sx-ink"
-                }`}
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Previous</span>
-              </Link>
+              {currentPage <= 1 ? (
+                <span
+                  aria-disabled="true"
+                  className="inline-flex min-h-[42px] cursor-not-allowed items-center gap-1.5 rounded-lg border border-sx-border bg-sx-subtle px-4 py-2 text-xs font-bold text-sx-muted opacity-45"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Previous</span>
+                </span>
+              ) : (
+                <Link
+                  rel="prev"
+                  href={buildQueryHref({ page: String(currentPage - 1) })}
+                  className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg border border-sx-border bg-sx-subtle px-4 py-2 text-xs font-bold text-sx-ink transition-colors hover:bg-sx-stone"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Previous</span>
+                </Link>
+              )}
 
-              <span className="text-xs text-sx-muted font-mono">
-                Page <strong className="text-sx-ink">{currentPage}</strong> of{" "}
-                <strong className="text-sx-ink">{totalPages}</strong>
-              </span>
+              <div className="flex items-center gap-1.5">
+                {paginationSlots.map((slot, idx) =>
+                  slot === "ellipsis" ? (
+                    <span key={`gap-${idx}`} className="px-2 text-xs text-sx-muted">
+                      &hellip;
+                    </span>
+                  ) : (
+                    <Link
+                      key={slot}
+                      href={buildQueryHref({ page: String(slot) })}
+                      aria-current={slot === currentPage ? "page" : undefined}
+                      aria-label={`Page ${slot}`}
+                      className={`inline-flex min-h-[42px] min-w-[42px] items-center justify-center rounded-lg border px-3 text-xs font-bold font-mono transition-colors ${
+                        slot === currentPage
+                          ? "bg-sx-green border-sx-green text-white"
+                          : "bg-sx-subtle border-sx-border text-sx-ink hover:bg-sx-stone"
+                      }`}
+                    >
+                      {slot}
+                    </Link>
+                  )
+                )}
+              </div>
 
-              <Link
-                href={buildQueryHref({ page: String(Math.min(totalPages, currentPage + 1)) })}
-                aria-disabled={currentPage >= totalPages}
-                className={`inline-flex items-center gap-1.5 min-h-[42px] px-4 py-2 rounded-lg border text-xs font-bold transition-colors ${
-                  currentPage >= totalPages
-                    ? "pointer-events-none opacity-45 bg-sx-subtle border-sx-border text-sx-muted"
-                    : "bg-sx-subtle hover:bg-sx-stone border-sx-border text-sx-ink"
-                }`}
-              >
-                <span>Next</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </Link>
+              {currentPage >= totalPages ? (
+                <span
+                  aria-disabled="true"
+                  className="inline-flex min-h-[42px] cursor-not-allowed items-center gap-1.5 rounded-lg border border-sx-border bg-sx-subtle px-4 py-2 text-xs font-bold text-sx-muted opacity-45"
+                >
+                  <span>Next</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </span>
+              ) : (
+                <Link
+                  rel="next"
+                  href={buildQueryHref({ page: String(currentPage + 1) })}
+                  className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg border border-sx-border bg-sx-subtle px-4 py-2 text-xs font-bold text-sx-ink transition-colors hover:bg-sx-stone"
+                >
+                  <span>Next</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </Link>
+              )}
             </nav>
           )}
 
-          <AdBanner
-            slot="browse_bottom_feed"
-            format="horizontal"
-            hasContent={listings.length >= 4 && !loadError}
-          />
+          <RecentlyViewedRow minItems={1} />
         </div>
       </div>
     </div>

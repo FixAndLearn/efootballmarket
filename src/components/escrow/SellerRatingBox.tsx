@@ -73,7 +73,7 @@ export function SellerRatingBox({
 
   if (alreadyRated) {
     return (
-      <div className="p-4 rounded-xl bg-sx-green-tint border border-sx-green-border flex items-center justify-between gap-3">
+      <div id="rating" className="p-4 rounded-xl bg-sx-green-tint border border-sx-green-border flex items-center justify-between gap-3">
         <div className="space-y-0.5">
           <div className="flex items-center gap-1.5 text-xs font-bold text-sx-green-text">
             <CheckCircle2 className="w-4 h-4" />
@@ -103,6 +103,7 @@ export function SellerRatingBox({
 
   return (
     <form
+      id="rating"
       onSubmit={handleSubmit}
       className="p-4 rounded-xl bg-sx-stone border border-sx-border space-y-3"
     >

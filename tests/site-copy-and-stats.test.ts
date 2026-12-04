@@ -1,0 +1,140 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { computeHomeHeroStats } from "@/lib/home/homepageInsights";
+import { computeMarketSnapshot, groupDuplicateReposts } from "@/lib/marketplace/listingFilters";
+import type { Listing } from "@/types/database";
+
+const source = (name: string) => fs.readFileSync(path.join(process.cwd(), name), "utf8");
+
+test("catalogue labels its per-page median rather than claiming to price the entire market", () => {
+  const listings = [1000, 2000, 3000, 4000, 5000].map((price) => ({ price } as Listing));
+  assert.equal(computeHomeHeroStats(listings, listings.length).medianPriceKes, 3000);
+  assert.equal(computeMarketSnapshot(listings.slice(1))?.medianPrice, 3500);
+  const reposts = [1000, 1000, 2000, 4000].map((price, index) => ({
+    id: String(index), price, seller_id: "one-seller", title: "same squad",
+    overall_team_strength: 3200, platform: "android",
+  } as Listing));
+  assert.equal(computeMarketSnapshot(reposts)?.medianPrice, 1500);
+  assert.equal(computeMarketSnapshot(groupDuplicateReposts(reposts).primary)?.medianPrice, 2000);
+  assert.equal(groupDuplicateReposts(reposts).hiddenDuplicates.length, 1);
+  const browse = source("src/components/marketplace/ListingGrid.tsx");
+  assert.match(browse, /computeMarketSnapshot\(visibleListings\)/);
+  assert.match(browse, /Page median/);
+  assert.match(browse, /Page Range:/);
+});
+
+test("checkout and listing describe manual refund review and the 80\/20 hold without guaranteed instant refunds", () => {
+  const listing = source("src/components/marketplace/ListingEscrowTimeline.tsx");
+  const checkout = source("src/components/marketplace/DirectCheckoutForm.tsx");
+  assert.doesNotMatch(listing, /100% M-Pesa refund|instant cancellation|100% protected payout/);
+  assert.doesNotMatch(checkout, /Release or 100% Refund|payment stays held safely inside Till/);
+  assert.match(listing, /M-Pesa refund is arranged manually/);
+  assert.match(listing, /Final held release paused for review/);
+  assert.doesNotMatch(listing, /80% net now|title: "Pay Till/);
+  assert.match(checkout, /An upheld dispute may qualify for a manual refund/);
+  assert.doesNotMatch(checkout, /No payment was taken|Release Hold|cancel_unpaid/);
+  assert.match(checkout, /Only send the exact amount when the Till instructions appear/);
+  assert.match(checkout, /manualInstructionsReady/);
+  const orderModal = source("src/components/payments/MpesaPaymentModal.tsx");
+  assert.match(orderModal, /submit the original receipt code for statement reconciliation/);
+  assert.doesNotMatch(orderModal, /copyValue\("till"|Use Till 1572931|Retry STK Push/);
+  const orderRoom = source("src/components/escrow/OrderEscrowController.tsx");
+  assert.doesNotMatch(orderRoom, /Housekeeping Auto-Release|Releases automatically when the 7-day window/);
+  assert.match(orderRoom, /Payout Deferred for Review/);
+  const orderPage = source("src/app/(marketplace)/orders/[id]/page.tsx");
+  assert.doesNotMatch(orderPage, /This order was cancelled before funding|releases automatically unless/);
+  assert.match(source("src/app/terms/page.tsx"), /timer alone does not authorize release/);
+});
+
+test("existing order rooms and lost checkout responses cannot advertise another payment", () => {
+  const checkout = source("src/components/marketplace/DirectCheckoutForm.tsx");
+  const room = source("src/components/escrow/OrderEscrowController.tsx");
+  const chat = source("src/components/chat/OrderChatBox.tsx");
+  const modal = source("src/components/payments/MpesaPaymentModal.tsx");
+  assert.match(checkout, /if \(activeOrderState \|\| createdOrderId \|\| checkoutAttemptUncertain\)/);
+  assert.match(checkout, /setCheckoutAttemptUncertain\(true\)/);
+  assert.match(checkout, /setActiveOrderState\(\{/);
+  assert.doesNotMatch(checkout, /Existing unpaid hold|No payment was taken/);
+  assert.match(checkout, /Original Checkout: Reconcile Before Paying/);
+  assert.match(room, /allowStkPayment=\{false\}/);
+  assert.match(room, /Check Original Payment Status/);
+  assert.doesNotMatch(room, /Pay via M-Pesa STK Push|Start a protected STK request/);
+  assert.match(chat, /allowStkPayment=\{false\}/);
+  assert.match(chat, /Submit an Existing M-Pesa Receipt/);
+  assert.doesNotMatch(chat, /Pay .* via M-Pesa Escrow/);
+  assert.match(modal, /allowStkPayment = false/);
+  assert.match(modal, /Status could not be checked\. A transfer may still be in flight/);
+});
+
+test("seller balances are never advertised as immediately withdrawable while B2C reconciliation is paused", () => {
+  const guide = source("src/app/seller/guidelines/page.tsx");
+  const pricing = source("src/app/pricing/page.tsx");
+  const terms = source("src/app/terms/page.tsx");
+  const earnings = source("src/app/seller/earnings/page.tsx");
+  const dashboard = source("src/components/seller/SellerDashboardView.tsx");
+  const staff = source("src/components/admin/AdminWithdrawalsTab.tsx");
+  const create = source("src/app/seller/create-listing/page.tsx");
+  assert.match(guide, /M-Pesa withdrawals paused/);
+  assert.doesNotMatch(guide, /Submit a withdrawal request/);
+  assert.match(pricing, /Withdrawals are separate and currently paused/);
+  assert.match(terms, /New seller withdrawal requests, B2C payout dispatch, and automatic balance restoration are paused/);
+  assert.match(earnings, /New withdrawal requests and payouts are paused/);
+  assert.match(dashboard, /Withdrawal Pause Details/);
+  assert.doesNotMatch(dashboard, /Withdraw to M-Pesa|Released to M-Pesa wallet once buyer verifies/);
+  assert.match(staff, /no payout retry or balance restoration/);
+  assert.doesNotMatch(staff, /Send Auto B2C|Reject &amp; Restore|Record Paid/);
+  assert.doesNotMatch(create, /Your Net M-Pesa Payout/);
+});
+
+test("paused swaps and uncertain STK attempts are never advertised as safe new trades", () => {
+  const contact = source("src/app/contact/page.tsx");
+  const faq = source("src/components/support/SupportMessageBuilder.tsx");
+  const home = source("src/app/page.tsx");
+  const search = source("src/components/marketplace/SmartSearchBar.tsx");
+  const catalogue = source("src/lib/home/homepageInsights.ts");
+  assert.doesNotMatch(contact, /Browse squads marked open to swaps and send a proposal|swap proposals, or scammer reports/);
+  assert.match(contact, /New swap proposals, top-ups, and credential handovers are paused/);
+  assert.doesNotMatch(faq, /before retrying so you do not pay twice/);
+  assert.match(faq, /Do not start another STK prompt or send a new Till transfer/);
+  assert.doesNotMatch(home, /Swap-Open Squads|Swap Open/);
+  assert.match(search, /Historical Swap Preferences \(Paused\)/);
+  assert.match(catalogue, /no new proposals/);
+  assert.match(source("src/app/api/admin/recall-claims/route.ts"), /outcome === "rejected"/);
+  assert.match(source("src/app/api/admin/disputes/route.ts"), /action !== "refund_buyer"/);
+});
+
+test("payment confirmation requires the verified status endpoint rather than a Realtime status change", () => {
+  const modal = source("src/components/payments/MpesaPaymentModal.tsx");
+  assert.match(modal, /data\.status === "completed"/);
+  assert.match(modal, /\/api\/payments\/status/);
+  assert.doesNotMatch(modal, /postgres_changes|payload\.new\.status !== "payment_pending"/);
+  const checkout = source("src/components/marketplace/DirectCheckoutForm.tsx");
+  assert.match(checkout, /data\.status === "completed"/);
+  assert.doesNotMatch(checkout, /postgres_changes|data\.status === "success"/);
+});
+
+test("private order rooms poll state safely and purchase checkout never reuses a swap top-up", () => {
+  const orderRoom = source("src/components/escrow/OrderEscrowController.tsx");
+  const checkout = source("src/app/api/payments/direct-checkout/route.ts");
+  assert.match(orderRoom, /fetch\(`\/api\/orders\/\$\{encodeURIComponent\(order.id\)\}`/);
+  assert.match(orderRoom, /document.visibilityState !== "visible"/);
+  assert.match(orderRoom, /orderStateFingerprint\(latest\)/);
+  assert.doesNotMatch(orderRoom, /postgres_changes|createClient\(/,
+    "An unpublished Realtime table must not be the source of order state");
+  assert.match(checkout, /\.eq\("order_type", "purchase"\)/);
+  assert.match(checkout, /\.is\("swap_buyer_listing_id", null\)/);
+});
+
+
+test("blocked listing actions and payment guidance agree with current safety pauses", () => {
+  const detail = source("src/app/(marketplace)/listings/[id]/page.tsx");
+  const sticky = source("src/components/marketplace/ListingStickyBottomBar.tsx");
+  const browse = source("src/app/(marketplace)/browse/page.tsx");
+  assert.match(detail, /checkoutBlocked=\{!checkoutHistoryVerified \|\| hasPriorCheckout \|\| Boolean\(listing.reserved_until\)\}/);
+  assert.match(sticky, /checkoutBlocked \? \(/);
+  assert.match(sticky, /Contact Escrow Desk/);
+  assert.match(browse, /seller payouts are currently paused/);
+  assert.doesNotMatch(browse, /Pay into M-Pesa Till/);
+});

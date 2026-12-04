@@ -3,68 +3,26 @@
 import { useCallback, useEffect, useState } from "react";
 import { Listing } from "@/types/database";
 import { formatSmartListingTitle } from "@/lib/utils";
+import {
+  MAX_COMPARE_SQUADS,
+  listingToCompareSnapshotData,
+  parseCompareIdsParam,
+  buildCompareUrlPath,
+  type CompareSquadSnapshot,
+} from "./compareUtils";
 
-export const MAX_COMPARE_SQUADS = 4;
+export {
+  MAX_COMPARE_SQUADS,
+  parseCompareIdsParam,
+  buildCompareUrlPath,
+  type CompareSquadSnapshot,
+};
+
 const COMPARE_STORAGE_KEY = "efm_compare_squads_v1";
 const COMPARE_EVENT_NAME = "efm:compare-updated";
 
-export interface CompareSquadSnapshot {
-  id: string;
-  title: string;
-  price: number;
-  currency: string;
-  overall_team_strength: number;
-  platform: string;
-  primary_playstyle: string;
-  epic_players_count: number;
-  big_time_players_count: number;
-  highlight_players_count: number;
-  featured_players_count: number;
-  coin_balance: number;
-  gp_balance: number;
-  current_division: number;
-  highest_division: number;
-  allows_swap: boolean;
-  konami_id_status: string;
-  manager_name: string | null;
-  formation: string | null;
-  key_players_list: string[];
-  thumbUrl: string | null;
-  sellerUsername: string | null;
-  isVerifiedSeller: boolean;
-}
-
 export function listingToCompareSnapshot(listing: Listing): CompareSquadSnapshot {
-  const thumb =
-    listing.images?.find((img) => img.is_primary)?.image_url ||
-    listing.images?.[0]?.image_url ||
-    null;
-
-  return {
-    id: listing.id,
-    title: formatSmartListingTitle(listing),
-    price: Number(listing.price || 0),
-    currency: listing.currency || "KES",
-    overall_team_strength: Number(listing.overall_team_strength || 0),
-    platform: listing.platform || "android",
-    primary_playstyle: listing.primary_playstyle || "quick_counter",
-    epic_players_count: Number(listing.epic_players_count || 0),
-    big_time_players_count: Number(listing.big_time_players_count || 0),
-    highlight_players_count: Number(listing.highlight_players_count || 0),
-    featured_players_count: Number(listing.featured_players_count || 0),
-    coin_balance: Number(listing.coin_balance || 0),
-    gp_balance: Number(listing.gp_balance || 0),
-    current_division: Number(listing.current_division || 10),
-    highest_division: Number(listing.highest_division || listing.current_division || 10),
-    allows_swap: Boolean(listing.allows_swap),
-    konami_id_status: listing.konami_id_status || "linked_changeable",
-    manager_name: listing.manager_name || null,
-    formation: listing.formation || null,
-    key_players_list: Array.isArray(listing.key_players_list) ? listing.key_players_list : [],
-    thumbUrl: thumb,
-    sellerUsername: listing.seller?.username || null,
-    isVerifiedSeller: Boolean(listing.seller?.is_verified_seller),
-  };
+  return listingToCompareSnapshotData(listing, formatSmartListingTitle(listing));
 }
 
 export function readCompareSquads(): CompareSquadSnapshot[] {
@@ -82,11 +40,37 @@ export function readCompareSquads(): CompareSquadSnapshot[] {
 function writeCompareSquads(items: CompareSquadSnapshot[]) {
   if (typeof window === "undefined") return;
   try {
-    localStorage.setItem(COMPARE_STORAGE_KEY, JSON.stringify(items.slice(0, MAX_COMPARE_SQUADS)));
+    localStorage.setItem(
+      COMPARE_STORAGE_KEY,
+      JSON.stringify(items.slice(0, MAX_COMPARE_SQUADS))
+    );
     window.dispatchEvent(new CustomEvent(COMPARE_EVENT_NAME));
   } catch {
     // ignore
   }
+}
+
+export function replaceCompareSnapshots(
+  snapshots: CompareSquadSnapshot[]
+): CompareSquadSnapshot[] {
+  const next = snapshots.slice(0, MAX_COMPARE_SQUADS);
+  writeCompareSquads(next);
+  return next;
+}
+
+export function replaceCompareListings(
+  listings: Listing[]
+): CompareSquadSnapshot[] {
+  const seen = new Set<string>();
+  const next: CompareSquadSnapshot[] = [];
+  for (const item of listings) {
+    if (!item?.id || seen.has(item.id)) continue;
+    seen.add(item.id);
+    next.push(listingToCompareSnapshot(item));
+    if (next.length >= MAX_COMPARE_SQUADS) break;
+  }
+  writeCompareSquads(next);
+  return next;
 }
 
 export function toggleCompareListing(listing: Listing): {
@@ -147,5 +131,7 @@ export function useCompareSquads() {
     toggle: toggleCompareListing,
     remove: removeCompareSquad,
     clear: clearCompareSquads,
+    replaceListings: replaceCompareListings,
+    replaceSnapshots: replaceCompareSnapshots,
   };
 }

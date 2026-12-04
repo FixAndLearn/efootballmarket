@@ -1,1 +1,5 @@
-export { default } from "@/app/profile/page";
+import { permanentRedirect } from "next/navigation";
+
+export default function DashboardProfileRedirectPage() {
+  permanentRedirect("/profile");
+}

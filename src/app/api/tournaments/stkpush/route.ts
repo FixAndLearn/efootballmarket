@@ -1,178 +1,76 @@
-import { randomUUID } from "crypto";
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { mpesaClient } from "@/lib/mpesa/client";
 import { checkRateLimit } from "@/lib/security/rateLimiter";
+import { getClientIp } from "@/lib/security/guards";
+import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { normalizePhoneNumber } from "@/lib/utils/phone";
 import { TournamentService } from "@/services/tournamentService";
-import { NextRequest, NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
+const schema = z.object({
+  tournament_id: z.string().uuid(),
+  gamer_tag: z.string().trim().min(1).max(60),
+  friend_id: z.string().trim().min(1).max(40),
+  phone_number: z.string().min(9).max(24),
+});
+const noStore = { "Cache-Control": "no-store" };
+const ambiguous = "The payment request may have started. Do not pay again; contact support to reconcile it.";
 
+/** The flag defaults OFF. Enabling also requires the guarded v3 DB migration. */
 export async function POST(req: NextRequest) {
-  let providerRequestAttempted = false;
+  if (process.env.TOURNAMENT_MPESA_V3_ENABLED !== "true" || process.env.MPESA_CALLBACK_INBOX_ENABLED !== "true") {
+    return NextResponse.json({ error: "New tournament M-Pesa prompts are paused while earlier payments are reconciled. Do not pay again; check any earlier payment status or contact support. No new prompt was sent.", code: "TOURNAMENT_STK_PAUSED" }, { status: 409, headers: noStore });
+  }
   try {
-    const supabase = createServerSupabaseClient();
-    const {
-      data: { user: authUser },
-    } = await supabase.auth.getUser();
-
-    const body = await req.json();
-    const { tournament_id, gamer_tag, friend_id, phone_number } = body;
-
-    const verifiedUserId = authUser?.id || null;
-
-    if (!verifiedUserId) {
-      return NextResponse.json(
-        {
-          error:
-            "Community Membership Required: Only signed-in members can join tournaments. Please log in or register first.",
-        },
-        { status: 401 }
-      );
+    const rate = await checkRateLimit(`tourney_stk_v3:${getClientIp(req)}`, 8, 60000);
+    if (!rate.success) return NextResponse.json({ error: "Too many requests. No new prompt was sent." }, { status: 429, headers: noStore });
+    const server = await createServerSupabaseClient();
+    const { data: { user }, error: authError } = await server.auth.getUser();
+    if (authError || !user) return NextResponse.json({ error: "Sign in to register for a tournament." }, { status: 401, headers: noStore });
+    const parsed = schema.safeParse(await req.json());
+    if (!parsed.success) return NextResponse.json({ error: "Invalid registration details. No payment was started." }, { status: 400, headers: noStore });
+    const phone = normalizePhoneNumber(parsed.data.phone_number);
+    if (!phone.isValid || !/^254[17]\d{8}$/.test(phone.digits)) return NextResponse.json({ error: "Enter a valid Kenyan M-Pesa phone number." }, { status: 400, headers: noStore });
+    // Only providers with an independent status check and protected webhook are
+    // eligible for this tentative rollout. Daraja is intentionally excluded.
+    const provider = mpesaClient.getIncomingPaymentProvider();
+    const secret = provider === "paywave" ? process.env.PAYWAVE_WEBHOOK_SECRET : provider === "unifiedpay" ? process.env.UNIFIEDPAY_WEBHOOK_SECRET : "";
+    if (!hasServiceRoleKey() || !secret?.trim() || !mpesaClient.isIncomingProviderConfigured() || !mpesaClient.supportsIncomingStatusChecks()) {
+      return NextResponse.json({ error: "Secure tournament payments are not configured. No prompt was sent." }, { status: 503, headers: noStore });
     }
-
-    const { data: callerProf } = await supabase
-      .from("profiles")
-      .select("is_suspended")
-      .eq("id", verifiedUserId)
-      .maybeSingle();
-
-    if (callerProf?.is_suspended) {
-      return NextResponse.json(
-        { error: "Your account is suspended and cannot join tournaments." },
-        { status: 403 }
-      );
+    const admin = createAdminClient();
+    const inbox = await admin.rpc("unlinked_callback_inbox_ready");
+    if (inbox.error || inbox.data !== true) {
+      return NextResponse.json({ error: "Callback recovery is unavailable. No prompt was sent." }, { status: 503, headers: noStore });
     }
-
-    if (!tournament_id || !gamer_tag || !friend_id || !phone_number) {
-      return NextResponse.json(
-        { error: "Tournament ID, Gamer Tag, Friend ID, and Safaricom Phone Number are required." },
-        { status: 400 }
-      );
+    const { data: tournament, error } = await admin.from("tournaments").select("id, entry_fee_kes").eq("id", parsed.data.tournament_id).maybeSingle();
+    const fee = Number(tournament?.entry_fee_kes);
+    if (error || !tournament || !Number.isSafeInteger(fee) || fee <= 0) {
+      return NextResponse.json({ error: "Tournament entry fee cannot be verified. No prompt was sent." }, { status: 409, headers: noStore });
     }
-
-    // Rate limit checks (e.g. max 5 STK pushes per minute)
-    const forwarded = req.headers.get("x-forwarded-for");
-    const ip = forwarded ? forwarded.split(",")[0].trim() : "127.0.0.1";
-    const rateCheck = await checkRateLimit(`tourney_stk:${verifiedUserId}:${ip}`, 5, 60000);
-    if (!rateCheck.success) {
-      return NextResponse.json(
-        { error: "Too many payment attempts. Please wait a minute before requesting another STK Push." },
-        { status: 429 }
-      );
+    let intent;
+    try {
+      intent = await TournamentService.prepareTournamentMpesaIntent({ tournamentId: parsed.data.tournament_id, userId: user.id,
+        gamerTag: parsed.data.gamer_tag, friendId: parsed.data.friend_id, phoneNumber: phone.digits, expectedFee: fee });
+    } catch {
+      return NextResponse.json({ error: "A reservation could not be confirmed. No prompt was sent by this request; contact support before retrying." }, { status: 409, headers: noStore });
     }
-
-    const tourney = await TournamentService.getTournamentById(tournament_id);
-    if (!tourney) {
-      return NextResponse.json({ error: "Tournament not found." }, { status: 404 });
+    // Exactly this invocation can send once; a retry cannot acquire another
+    // reservation, even after a timeout or a response lost in transit.
+    try {
+      const response = await mpesaClient.initiateStkPush({ phoneNumber: phone.digits, amount: fee,
+        orderNumber: intent.payment.checkout_request_id!, description: "Tournament entry" });
+      if (response.ResponseCode !== "0" || !response.CheckoutRequestID || !response.MerchantRequestID) throw new Error("Invalid provider response");
+      const linked = await TournamentService.attachTournamentPaymentRequestIds(intent.payment, response.CheckoutRequestID, response.MerchantRequestID);
+      return NextResponse.json({ status: "pending", checkoutRequestId: linked.checkout_request_id, customerMessage: "Check your phone for the M-Pesa prompt. Do not pay twice." }, { headers: noStore });
+    } catch {
+      // Never delete a reservation or retry a provider call after an ambiguous
+      // response. The UUID is an internal reference, not a provider status ID.
+      return NextResponse.json({ status: "pending", needsReconciliation: true, reference: intent.payment.checkout_request_id, error: ambiguous }, { status: 202, headers: noStore });
     }
-
-    if (tourney.status !== "registration_open") {
-      return NextResponse.json(
-        { error: "Registration is closed for this tournament." },
-        { status: 400 }
-      );
-    }
-
-    if (tourney.entry_fee_kes <= 0) {
-      return NextResponse.json(
-        { error: "This is a free tournament! Register directly with zero payment." },
-        { status: 400 }
-      );
-    }
-
-    const participants = tourney.participants || [];
-    if (participants.length >= tourney.max_players) {
-      return NextResponse.json(
-        { error: "This tournament is already full. No remaining slots." },
-        { status: 400 }
-      );
-    }
-
-    const cleanFriendId = friend_id.trim().toLowerCase();
-    if (participants.some((p) => p.friend_id.trim().toLowerCase() === cleanFriendId)) {
-      return NextResponse.json(
-        { error: "A player with this eFootball Friend ID has already registered." },
-        { status: 400 }
-      );
-    }
-
-    if (participants.some((p) => p.user_id === verifiedUserId)) {
-      return NextResponse.json(
-        { error: "You have already joined this tournament with your account." },
-        { status: 400 }
-      );
-    }
-
-    const normalizedPhone = mpesaClient.normalizePhoneNumber(phone_number);
-    if (normalizedPhone.length < 12) {
-      return NextResponse.json(
-        { error: "Please enter a valid Safaricom phone number (e.g. 0712345678 or 254712345678)." },
-        { status: 400 }
-      );
-    }
-
-    const existingPayment = await TournamentService.getLatestPaymentForUser(tourney.id, verifiedUserId);
-    if (existingPayment?.status === "pending") {
-      return NextResponse.json(
-        { error: "A payment attempt is already pending for this tournament. Do not request another prompt; check its status or contact support." },
-        { status: 409 }
-      );
-    }
-
-    const orderRef = `TRN-${tourney.id.slice(0, 6)}-${Date.now().toString().slice(-4)}`;
-    const reservationId = randomUUID();
-
-    // Persist a pending payment reservation before contacting M-Pesa. This
-    // prevents deletion or another payment attempt while the provider request is in flight.
-    const paymentReservation = await TournamentService.createTournamentPayment({
-      tournament_id: tourney.id,
-      user_id: verifiedUserId,
-      gamer_tag: gamer_tag.trim(),
-      friend_id: friend_id.trim(),
-      phone_number: normalizedPhone,
-      amount: tourney.entry_fee_kes,
-      checkout_request_id: reservationId,
-    });
-
-    providerRequestAttempted = true;
-    const stkResponse = await mpesaClient.initiateStkPush({
-      phoneNumber: normalizedPhone,
-      amount: tourney.entry_fee_kes,
-      orderNumber: orderRef,
-      description: `Entry: ${tourney.title.slice(0, 20)}`,
-    });
-
-    const checkoutRequestId = stkResponse.CheckoutRequestID;
-    if (!checkoutRequestId) {
-      return NextResponse.json(
-        { error: "The payment prompt could not be confirmed. A pending request was recorded; contact support before retrying." },
-        { status: 503 }
-      );
-    }
-
-    await TournamentService.attachTournamentPaymentRequestIds(
-      paymentReservation,
-      checkoutRequestId,
-      stkResponse.MerchantRequestID
-    );
-
-    return NextResponse.json({
-      success: true,
-      checkoutRequestId,
-      customerMessage:
-        stkResponse.CustomerMessage ||
-        `M-Pesa STK Push sent to ${normalizedPhone}. Please check your phone and enter your PIN.`,
-    });
   } catch {
-    // Provider errors can contain credential-bearing URLs; never log or echo them.
-    console.error("Tournament STK Push initiation or reservation update failed.");
-    return NextResponse.json(
-      {
-        error: providerRequestAttempted
-          ? "The M-Pesa prompt may have been sent, but its status could not be confirmed. Do not retry yet; contact support to check the pending request."
-          : "Could not safely record the tournament payment request. No M-Pesa prompt was sent; please try again later.",
-      },
-      { status: providerRequestAttempted ? 503 : 500 }
-    );
+    return NextResponse.json({ error: "Could not start tournament registration. Contact support before retrying if you received a prompt." }, { status: 503, headers: noStore });
   }
 }

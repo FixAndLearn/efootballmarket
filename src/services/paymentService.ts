@@ -1,15 +1,20 @@
 import { mpesaClient } from "@/lib/mpesa/client";
 import { AnyCallbackBody, VerifiedMpesaSettlement } from "@/lib/mpesa/types";
+import { isProvenPreProviderFailure } from "@/lib/mpesa/orderPaymentSafety";
 import {
   amountsMatch,
   isValidSettlementEvidence,
-  isVerifiedSettlementClaim,
   normalizeMpesaReceiptNumber,
   normalizePositiveAmount,
 } from "@/lib/mpesa/settlement";
 import { dispatchAdminOrderAlert } from "@/lib/notifications/adminAlert";
+import { sendEscrowPaymentReceivedEmail } from "@/lib/notifications/emailAlert";
 import { sendBuyerPaymentSecuredWhatsApp, sendSellerDeliverCredentialsWhatsApp } from "@/lib/whatsapp/notifications";
-import { Payment } from "@/types/database";
+import {
+  claimIdempotencyKey,
+  completeIdempotencyKey,
+  releaseIdempotencyKey,
+} from "@/lib/security/rateLimiter";
 import { SupabaseClient } from "@supabase/supabase-js";
 
 export class PaymentService {
@@ -21,7 +26,8 @@ export class PaymentService {
   async initiateOrderPayment(
     orderId: string,
     rawPhoneNumber: string,
-    onStkPushRequestStart?: () => void
+    onStkPushRequestStart?: () => void,
+    freshlyCreatedOrder = false
   ): Promise<{ checkoutRequestId: string; customerMessage: string }> {
     const { data: order, error: orderError } = await this.supabase
       .from("orders")
@@ -36,39 +42,191 @@ export class PaymentService {
     if (order.status !== "payment_pending") {
       throw new Error(`Order is not in payment_pending status (current: ${order.status})`);
     }
-
-    const normalizedPhone = mpesaClient.normalizePhoneNumber(rawPhoneNumber);
-
-    // Call Daraja STK Push API
-    const response = await mpesaClient.initiateStkPush({
-      phoneNumber: normalizedPhone,
-      amount: order.total_amount,
-      orderNumber: order.order_number,
-      description: `Payment for ${order.listing?.title || "eFootball Account"}`,
-    }, onStkPushRequestStart);
-
-    // Record pending payment entry
-    const { error: insertError } = await this.supabase
-      .from("payments")
-      .insert({
-        order_id: orderId,
-        payment_method: "mpesa",
-        phone_number: normalizedPhone,
-        amount: order.total_amount,
-        currency: order.currency || "KES",
-        merchant_request_id: response.MerchantRequestID,
-        checkout_request_id: response.CheckoutRequestID,
-        status: "pending",
-      });
-
-    if (insertError) {
-      console.error("Failed to log payment record:", insertError);
+    if (order.order_type !== "purchase" || order.swap_buyer_listing_id) {
+      throw new Error("Swap top-ups cannot be initiated without atomic dual-listing settlement.");
     }
 
-    return {
-      checkoutRequestId: response.CheckoutRequestID,
-      customerMessage: response.CustomerMessage,
-    };
+    const normalizedPhone = mpesaClient.normalizePhoneNumber(rawPhoneNumber);
+    if (!/^254[17]\d{8}$/.test(normalizedPhone)) {
+      throw new Error("A valid Kenyan M-Pesa phone number is required.");
+    }
+    const amount = normalizePositiveAmount(order.total_amount);
+    if (amount === null) {
+      throw new Error("Order total is invalid; payment was not started.");
+    }
+
+    // A distributed order-level claim serializes calls across both checkout
+    // routes and ignores caller-chosen idempotency-key variations.
+    const paymentLockKey = `order-payment:${orderId}`;
+    const paymentLock = await claimIdempotencyKey<{
+      checkoutRequestId: string;
+      customerMessage: string;
+    }>(paymentLockKey, 300000, 300000);
+    if (paymentLock.status === "cached") return paymentLock.response;
+    if (paymentLock.status === "in_progress") {
+      throw new Error("A payment request is already processing for this order.");
+    }
+
+    let providerRequestStarted = false;
+    try {
+      // Re-check after taking the shared order-payment lock. A buyer may have
+      // cancelled an unpaid order while this request was waiting to start.
+      const { data: latestOrder, error: latestOrderError } = await this.supabase
+        .from("orders")
+        .select("status")
+        .eq("id", orderId)
+        .maybeSingle();
+      if (latestOrderError || !latestOrder) {
+        throw new Error("Could not re-check this order. Payment was not started.");
+      }
+      if (latestOrder.status !== "payment_pending") {
+        throw new Error("This order is no longer awaiting payment.");
+      }
+
+      // A recent LIMIT 1 on pending payments can miss an earlier provider
+      // request that was marked failed but can still settle late. Inspect the
+      // COMPLETE order history before issuing a second prompt. Even an old
+      // failed callback with a provider ID needs independent reconciliation.
+      const { data: paymentHistory, error: historyError, count: historyCount } = await this.supabase
+        .from("payments")
+        .select("id, checkout_request_id, merchant_request_id, status, result_desc, raw_callback", { count: "exact" })
+        .eq("order_id", orderId);
+      if (historyError || !Array.isArray(paymentHistory) || historyCount !== paymentHistory.length) {
+        throw new Error("Could not verify the complete payment history. No new prompt was started.");
+      }
+      const activePayments = paymentHistory.filter((p) =>
+        p.status === "pending" || p.status === "processing"
+      );
+      if (activePayments.length > 1) {
+        providerRequestStarted = true;
+        onStkPushRequestStart?.();
+        throw new Error("Multiple payment attempts need Escrow Desk reconciliation before retrying.");
+      }
+      if (activePayments.length === 1) {
+        if (paymentHistory.some((p) => p !== activePayments[0] &&
+            !isProvenPreProviderFailure(p))) {
+          providerRequestStarted = true;
+          onStkPushRequestStart?.();
+          throw new Error("Another payment attempt may still settle. Reconcile every attempt with the Escrow Desk before responding to a prompt.");
+        }
+        const existingCheckoutId = String(activePayments[0].checkout_request_id || "");
+        if (existingCheckoutId && !String(existingCheckoutId).startsWith("MANUAL-")) {
+          const existingResponse = {
+            checkoutRequestId: existingCheckoutId,
+            customerMessage: "A payment prompt is already pending for this order. Do not pay twice.",
+          };
+          await completeIdempotencyKey(paymentLockKey, paymentLock.ownerToken, existingResponse, 300000);
+          return existingResponse;
+        }
+        // A Manual Till intent or a provider request with an unknown outcome
+        // cannot be safely replaced with a fresh STK request.
+        providerRequestStarted = true;
+        onStkPushRequestStart?.();
+        throw new Error("A payment attempt is still being reconciled for this order. Contact support before retrying.");
+      }
+      if (paymentHistory.some((p) => !isProvenPreProviderFailure(p))) {
+        providerRequestStarted = true;
+        onStkPushRequestStart?.();
+        throw new Error("An earlier payment might still settle. Reconcile it with the Escrow Desk before starting another prompt.");
+      }
+      // An EXISTING payment_pending order could have displayed Manual Till
+      // details in the legacy checkout without ever saving a payment row.
+      // Neither zero attempts nor a pre-provider STK failure proves no Till
+      // transfer was sent. Only the just-created atomic v2 order may start its
+      // first provider request; a reused Order Room stays on the Desk queue.
+      if (!freshlyCreatedOrder) {
+        providerRequestStarted = true;
+        onStkPushRequestStart?.();
+        throw new Error("This existing order may have shown Manual Till details. Reconcile it with the Escrow Desk before requesting an STK prompt.");
+      }
+
+      // Create a durable ledger intent BEFORE contacting M-Pesa. A provider call
+      // must never be started if the internal payment row cannot be saved.
+      const { data: paymentIntent, error: intentError } = await this.supabase
+        .from("payments")
+        .insert({
+          order_id: orderId,
+          payment_method: "mpesa",
+          phone_number: normalizedPhone,
+          amount,
+          currency: order.currency || "KES",
+          status: "pending",
+        })
+        .select("id")
+        .single();
+      if (intentError || !paymentIntent) {
+        console.error("Could not create payment intent:", intentError?.message || "no row returned");
+        throw new Error("Could not create a secure payment record. Payment was not started.");
+      }
+
+      let response: Awaited<ReturnType<typeof mpesaClient.initiateStkPush>>;
+      try {
+        response = await mpesaClient.initiateStkPush(
+          {
+            phoneNumber: normalizedPhone,
+            amount,
+            orderNumber: order.order_number,
+            description: `Payment for ${order.listing?.title || "eFootball Account"}`,
+          },
+          () => {
+            providerRequestStarted = true;
+            onStkPushRequestStart?.();
+          }
+        );
+      } catch (providerError) {
+        // If no provider request was sent (for example, missing credentials),
+        // the intent is safely terminal. If a network request began, keep the
+        // row pending for reconciliation because acceptance may be ambiguous.
+        if (!providerRequestStarted) {
+          await this.supabase
+            .from("payments")
+            .update({ status: "failed", result_desc: "Provider request was not started." })
+            .eq("id", paymentIntent.id)
+            .eq("status", "pending");
+        }
+        throw providerError;
+      }
+
+      if (
+        response.ResponseCode !== "0" ||
+        !response.CheckoutRequestID ||
+        !response.MerchantRequestID
+      ) {
+        throw new Error("Payment provider did not return valid transaction IDs. The pending intent was retained for reconciliation.");
+      }
+
+      const { data: linkedPayment, error: linkError } = await this.supabase
+        .from("payments")
+        .update({
+          merchant_request_id: response.MerchantRequestID,
+          checkout_request_id: response.CheckoutRequestID,
+          status: "pending",
+        })
+        .eq("id", paymentIntent.id)
+        .eq("status", "pending")
+        .select("id")
+        .maybeSingle();
+      if (linkError || !linkedPayment) {
+        console.error("Provider transaction could not be linked to payment intent:", linkError?.message || "no row updated");
+        throw new Error("The payment prompt may have started, but its ledger link could not be confirmed. Contact support before retrying.");
+      }
+
+      const paymentResponse = {
+        checkoutRequestId: response.CheckoutRequestID,
+        customerMessage: response.CustomerMessage,
+      };
+      await completeIdempotencyKey(paymentLockKey, paymentLock.ownerToken, paymentResponse, 300000);
+      return paymentResponse;
+    } catch (error) {
+      if (!providerRequestStarted) {
+        try {
+          await releaseIdempotencyKey(paymentLockKey, paymentLock.ownerToken);
+        } catch {
+          console.warn("Could not release an order payment lock before provider initiation.");
+        }
+      }
+      throw error;
+    }
   }
 
   /**
@@ -117,6 +275,21 @@ export class PaymentService {
     }
 
     const order = Array.isArray(payment.order) ? payment.order[0] : payment.order;
+    if (order?.order_type !== "purchase" || order.swap_buyer_listing_id) {
+      throw new Error("Swap settlement is paused until both listings can be locked atomically. Reconcile the provider transfer with the Escrow Desk.");
+    }
+    // A late callback can settle an older failed attempt while a newer STK
+    // prompt is still in flight. Never pick the first payment as the winner:
+    // investigate all possible transfers before changing the order or listing.
+    const { data: history, count: historyCount, error: historyError } = await this.supabase
+      .from("payments")
+      .select("id, status, checkout_request_id, merchant_request_id, result_desc, raw_callback", { count: "exact" })
+      .eq("order_id", payment.order_id);
+    if (historyError || !Array.isArray(history) || historyCount !== history.length ||
+        history.filter((attempt) => !isProvenPreProviderFailure(attempt)).length !== 1 ||
+        !history.some((attempt) => attempt.id === paymentId)) {
+      throw new Error("The complete payment history has conflicting or unreadable attempts. Reconcile it with the Escrow Desk before settlement.");
+    }
     const paymentAmount = normalizePositiveAmount(payment.amount);
     const orderAmount = normalizePositiveAmount(order?.total_amount);
     const storedCheckout = String(payment.checkout_request_id || '');
@@ -180,127 +353,56 @@ export class PaymentService {
         ).catch(() => console.warn('Buyer payment WhatsApp notification failed.'));
       }
 
-      // Seller "deliver credentials" WhatsApp notice removed along with the
-      // transport, and the profile lookup that existed only to feed it with it.
-    }
-  }
-
-  /**
-   * Checks the real-time status of a payment by its CheckoutRequestID, MerchantRequestID, or OrderID.
-   */
-  async getPaymentStatus(identifier?: string, orderId?: string): Promise<Payment | null> {
-    let query = this.supabase.from('payments').select('*, order:orders(*)');
-
-    if (orderId) {
-      query = query.eq('order_id', orderId);
-    } else if (identifier) {
-      const safeIdent = identifier.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80);
-      if (!safeIdent) return null;
-      query = query.or(
-        `checkout_request_id.eq.${safeIdent},merchant_request_id.eq.${safeIdent}`
-      );
-    } else {
-      return null;
-    }
-
-    const { data: payments, error } = await query
-      .order('created_at', { ascending: false })
-      .limit(1);
-    if (error || !payments?.length) return null;
-
-    const payment = payments[0] as Payment;
-    if (payment.status === 'completed') {
-      const order = Array.isArray(payment.order) ? payment.order[0] : payment.order;
-      const receipt = normalizeMpesaReceiptNumber(payment.mpesa_receipt_number);
-      if (!receipt) return null;
-      const { data: claim, error: claimError } = await this.supabase
-        .from('mpesa_settlement_receipts')
-        .select('source, entity_id, provider, verification_method, transaction_id, amount')
-        .eq('receipt_number', receipt)
-        .maybeSingle();
-      if (
-        claimError ||
-        !isVerifiedSettlementClaim(claim, {
-          source: 'marketplace',
-          entityId: payment.id,
-          transactionIds: [payment.checkout_request_id, payment.merchant_request_id],
-          amount: payment.amount,
-        }) ||
-        !order ||
-        order.status === 'payment_pending' ||
-        !amountsMatch(payment.amount, order.total_amount) ||
-        !amountsMatch(claim?.amount, order.total_amount)
-      ) {
-        return null;
-      }
-      return payment;
-    }
-
-    if (
-      ['pending', 'failed'].includes(payment.status) &&
-      mpesaClient.isUnifiedPay()
-    ) {
-      const idsToTry = Array.from(
-        new Set([payment.checkout_request_id, payment.merchant_request_id].filter(Boolean))
-      ) as string[];
-      const order = Array.isArray(payment.order) ? payment.order[0] : payment.order;
-
-      for (const transactionId of idsToTry) {
-        const liveStatus = await mpesaClient.checkUnifiedPayStatus(transactionId);
-        const receipt = normalizeMpesaReceiptNumber(liveStatus?.receiptNumber);
-        const settledAmount = normalizePositiveAmount(liveStatus?.amount);
-        if (
-          liveStatus?.isSuccess &&
-          receipt &&
-          settledAmount !== null &&
-          amountsMatch(settledAmount, payment.amount) &&
-          order &&
-          amountsMatch(settledAmount, order.total_amount)
-        ) {
-          const settlement: VerifiedMpesaSettlement = {
-            provider: 'unifiedpay',
-            verificationMethod: 'provider_status_query',
-            providerStatus: 'completed',
-            transactionId,
-            checkoutRequestId: payment.checkout_request_id || undefined,
-            merchantRequestId: payment.merchant_request_id || undefined,
-            receiptNumber: receipt,
-            amount: settledAmount,
-            verifiedAt: new Date().toISOString(),
-          };
-          await this.markPaymentSuccessful(payment.id, settlement, liveStatus);
-
-          const { data: updated } = await this.supabase
-            .from('payments')
-            .select('*, order:orders(*)')
-            .eq('id', payment.id)
+      // Notify the seller only after the provider-confirmed settlement has
+      // been atomically recorded. This alert does not initiate a payout.
+      const settledOrder = Array.isArray(payment.order) ? payment.order[0] : payment.order;
+      const sellerId = settledOrder?.seller_id;
+      if (sellerId) {
+        try {
+          const { data: seller, error: sellerLookupError } = await this.supabase
+            .from("profiles")
+            .select("email, first_name, username")
+            .eq("id", sellerId)
             .maybeSingle();
-          return (updated as Payment) || payment;
-        }
 
-        if (
-          liveStatus &&
-          !liveStatus.isSuccess &&
-          (liveStatus.resultCode === 1037 ||
-            liveStatus.resultDesc?.toLowerCase().includes('cancelled') ||
-            liveStatus.resultDesc?.toLowerCase().includes('failed'))
-        ) {
-          await this.supabase
-            .from('payments')
-            .update({
-              status: 'failed',
-              result_code: liveStatus.resultCode,
-              result_desc: String(liveStatus.resultDesc || 'Provider confirmed payment failure').slice(0, 300),
-            })
-            .eq('id', payment.id)
-            .eq('status', 'pending');
-          payment.status = 'failed';
-          payment.result_desc = liveStatus.resultDesc;
+          if (sellerLookupError) {
+            console.warn("Seller payment notification lookup failed:", sellerLookupError.message);
+          } else if (seller) {
+            const listing = Array.isArray(settledOrder?.listing)
+              ? settledOrder.listing[0]
+              : settledOrder?.listing;
+            const sellerName = seller.first_name || seller.username || "Seller";
+            const orderNumber = settledOrder?.order_number || `ORD-${paymentId.slice(0, 8)}`;
+            const paymentTitle = listing?.title || "eFootball squad listing";
+
+            void (async () => {
+              const { error } = await this.supabase.from("notifications").insert({
+                recipient_id: sellerId,
+                type: "payment_received",
+                title: "Marketplace payment secured in escrow",
+                message: `Provider-confirmed payment of KES ${amount.toLocaleString()} was secured for order #${orderNumber}. Please deliver the account through your Seller Hub. This notice does not mean funds were paid out.`,
+                action_url: `/orders/${payment.order_id}`,
+                is_read: false,
+              });
+              if (error) console.warn("Seller payment in-app notice failed:", error.message);
+            })().catch(() => console.warn("Seller payment in-app notice failed."));
+
+            if (seller.email) {
+              void sendEscrowPaymentReceivedEmail({
+                sellerEmail: seller.email,
+                sellerName,
+                buyerName: "A marketplace buyer",
+                orderId: payment.order_id,
+                amount,
+                squadTitle: paymentTitle,
+              }).catch(() => console.warn("Seller escrow payment email failed."));
+            }
+          }
+        } catch {
+          console.warn("Seller payment notification dispatch failed.");
         }
       }
     }
-
-    return payment;
   }
 
   /**

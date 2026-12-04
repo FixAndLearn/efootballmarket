@@ -117,39 +117,41 @@ export function WhatsAppChannelBanner({
         className="pointer-events-none absolute -right-10 -top-10 h-32 w-32 rounded-full bg-sx-green/10 blur-2xl"
       />
 
-      <div className="relative flex items-center gap-3.5">
-        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-sx-green text-white shadow-sm">
-          <WhatsAppIcon className="h-5 w-5" />
-        </span>
+      <div className="relative flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-3.5">
+        <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
+          <span className="flex h-10 w-10 sm:h-11 sm:w-11 shrink-0 items-center justify-center rounded-full bg-sx-green text-white shadow-sm">
+            <WhatsAppIcon className="h-5 w-5" />
+          </span>
 
-        <div className="min-w-0 flex-1">
-          <p
-            className={`font-bold text-sx-ink leading-tight ${
-              compact ? "text-xs" : "text-sm sm:text-base"
-            }`}
-          >
-            Join the eFootballMarket WhatsApp Channel
-          </p>
-          <p
-            className={`text-sx-muted leading-snug ${
-              compact ? "text-[11px]" : "text-[11px] sm:text-xs"
-            } mt-0.5`}
-          >
-            New squad drops, price cuts and restock alerts&nbsp;&mdash; straight to
-            WhatsApp. No group chat, no spam, leave anytime.
-          </p>
+          <div className="min-w-0 flex-1">
+            <p
+              className={`font-bold text-sx-ink leading-tight ${
+                compact ? "text-xs" : "text-sm sm:text-base"
+              }`}
+            >
+              Join the eFootballMarket WhatsApp Channel
+            </p>
+            <p
+              className={`text-sx-muted leading-snug ${
+                compact ? "text-[11px]" : "text-[11px] sm:text-xs"
+              } mt-0.5`}
+            >
+              New squad drops, price cuts and restock alerts&nbsp;&mdash; straight to
+              WhatsApp. No group chat, no spam, leave anytime.
+            </p>
+          </div>
         </div>
 
         <a
           href={SUPPORT_WHATSAPP_CHANNEL_URL}
           target="_blank"
           rel="noopener noreferrer"
-          className={`shrink-0 inline-flex items-center justify-center gap-1.5 rounded-full bg-sx-green text-white font-bold hover:bg-sx-green-hover transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-sx-green ${
-            compact ? "h-8 px-3 text-[11px]" : "h-9 sm:h-10 px-3.5 sm:px-4 text-xs"
+          aria-label="Follow the eFootballMarket WhatsApp Channel"
+          className={`shrink-0 self-start sm:self-center inline-flex items-center justify-center gap-1.5 rounded-full bg-sx-green text-white font-bold hover:bg-sx-green-hover transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-sx-green ${
+            compact ? "h-9 px-3.5 text-[11px]" : "h-9 sm:h-10 px-3.5 sm:px-4 text-xs"
           }`}
         >
-          <span className="hidden sm:inline">Follow Channel</span>
-          <span className="sm:hidden">Follow</span>
+          <span>Follow Channel</span>
           <svg
             viewBox="0 0 24 24"
             fill="none"

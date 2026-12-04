@@ -1,6 +1,8 @@
 import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
-import { isSuperAdminEmail, isUserAdmin } from "@/lib/security/adminAuth";
+import { getCallerProfileSafe } from "@/lib/security/adminApi";
+import { isUserAdmin } from "@/lib/security/adminAuth";
+import { isAllowedDisputeEvidenceUrl } from "@/lib/security/evidenceUrl";
 import { isValidUuid } from "@/lib/security/guards";
 import { EscrowService, SecureEscrowDisputeUnavailableError } from "@/services/escrowService";
 import { NextRequest, NextResponse } from "next/server";
@@ -27,7 +29,7 @@ const disputeSchema = z.object({
 
 export async function GET(req: NextRequest) {
   try {
-    const supabase = createServerSupabaseClient();
+    const supabase = await createServerSupabaseClient();
     const {
       data: { user },
     } = await supabase.auth.getUser();
@@ -59,15 +61,10 @@ export async function GET(req: NextRequest) {
     }
 
     if (order.buyer_id !== user.id && order.seller_id !== user.id) {
-      let isAdmin = isSuperAdminEmail(user.email);
-      if (!isAdmin) {
-        const { data: prof } = await client
-          .from("profiles")
-          .select("role, is_suspended")
-          .eq("id", user.id)
-          .maybeSingle();
-        isAdmin = isUserAdmin(user.email, prof?.role, prof?.is_suspended);
-      }
+      const prof = await getCallerProfileSafe(supabase, user.id);
+      const isAdmin = Boolean(
+        prof && isUserAdmin(user.email, prof.role, prof.is_suspended)
+      );
       if (!isAdmin) {
         return NextResponse.json(
           { error: "Forbidden: Only parties to this order can view dispute records." },
@@ -105,7 +102,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const supabase = createServerSupabaseClient();
+    const supabase = await createServerSupabaseClient();
     const {
       data: { user },
     } = await supabase.auth.getUser();
@@ -119,6 +116,13 @@ export async function POST(req: NextRequest) {
 
     if (!parsed.success) {
       return NextResponse.json({ error: "Invalid dispute submission", details: parsed.error.format() }, { status: 400 });
+    }
+
+    if (parsed.data.evidenceUrls.some((url) => !isAllowedDisputeEvidenceUrl(url))) {
+      return NextResponse.json(
+        { error: "Evidence must be uploaded to the marketplace's approved image storage." },
+        { status: 400 }
+      );
     }
 
     if (!hasServiceRoleKey()) {

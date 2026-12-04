@@ -1,147 +1,79 @@
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { EscrowService } from "@/services/escrowService";
 import { checkRateLimit } from "@/lib/security/rateLimiter";
 import { getClientIp } from "@/lib/security/guards";
+import { readBoundedRequestText } from "@/lib/security/boundedRequestBody";
+import { isSafeEvidenceUrl } from "@/lib/security/externalEvidence";
 import { sendAdminAlertEmail } from "@/lib/notifications/emailAlert";
 
-const UUID_RE =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const dynamic = "force-dynamic";
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const headers = { "Cache-Control": "private, no-store" };
+const respond = (body: object, status = 200) => NextResponse.json(body, { status, headers });
+const claimSchema = z.object({
+  description: z.string().trim().min(20).max(4000),
+  konamiNoticeReference: z.string().trim().max(200).optional(),
+  evidenceUrls: z.array(z.string().trim().max(500).refine(isSafeEvidenceUrl, "Use a public HTTPS evidence link without credentials, IP address or localhost.")).max(5).default([]),
+}).strict();
 
-/**
- * POST /api/orders/[id]/recall-claim
- *
- * The buyer reports that the seller recovered the account after handover.
- *
- * This is the counterpart to the recall window: the window only helps if the
- * buyer can actually raise the claim while funds are still held. Filing a claim
- * freezes the held portion and escalates to an admin -- it never moves money by
- * itself, so a false report costs the seller nothing but time.
+/** Filing freezes only the held remainder. The escrow RPC locks the order and
+ * ledger and writes the claim, seller notice and audit entry atomically.
  */
-export async function POST(
-  req: NextRequest,
-  { params }: { params: { id: string } }
-) {
+export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
-    const orderId = params.id;
-    if (!UUID_RE.test(orderId)) {
-      return NextResponse.json({ error: "Invalid order ID" }, { status: 400 });
-    }
-
-    const supabase = createServerSupabaseClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json({ error: "Please log in." }, { status: 401 });
-    }
-
-    const rate = await checkRateLimit(
-      `recall-claim:${user.id}:${getClientIp(req)}`,
-      5,
-      60 * 60 * 1000
-    );
-    if (!rate.success) {
-      return NextResponse.json(
-        { error: "Too many reports. Contact support if this is urgent." },
-        { status: 429 }
-      );
-    }
-
-    const body = await req.json().catch(() => ({}));
-    const description = typeof body?.description === "string" ? body.description.trim() : "";
-    const evidenceUrls = Array.isArray(body?.evidenceUrls)
-      ? body.evidenceUrls.filter((u: unknown) => typeof u === "string").slice(0, 10)
-      : [];
-    const konamiNoticeReference =
-      typeof body?.konamiNoticeReference === "string"
-        ? body.konamiNoticeReference.trim().slice(0, 200)
-        : null;
-
-    if (description.length < 20) {
-      return NextResponse.json(
-        {
-          error:
-            "Describe what happened in at least 20 characters — when you lost access, and what Konami support told you.",
-        },
-        { status: 400 }
-      );
-    }
-    if (description.length > 4000) {
-      return NextResponse.json({ error: "Keep the description under 4,000 characters." }, { status: 400 });
-    }
-
-    if (!hasServiceRoleKey()) {
-      return NextResponse.json(
-        { error: "Secure claim filing is temporarily unavailable. No money was moved; contact support." },
-        { status: 503 }
-      );
-    }
+    const orderId = (await params).id;
+    if (!UUID_RE.test(orderId)) return respond({ error: "Invalid order ID." }, 400);
+    const supabase = await createServerSupabaseClient();
+    const { data: { user }, error: authError } = await supabase.auth.getUser();
+    if (authError || !user) return respond({ error: "Sign in to file a recovery claim." }, 401);
+    const rate = await checkRateLimit(`recall-claim:${user.id}:${getClientIp(req)}`, 5, 60 * 60 * 1000);
+    if (!rate.success) return respond({ error: "Too many claims. Contact support if this is urgent." }, 429);
+    if (!req.headers.get("content-type")?.toLowerCase().startsWith("application/json")) return respond({ error: "Send JSON claim details." }, 415);
+    const text = await readBoundedRequestText(req, 7_500);
+    if (text === null) return respond({ error: "Claim details are too long." }, 413);
+    let input: unknown;
+    try { input = JSON.parse(text); } catch { return respond({ error: "Invalid claim details." }, 400); }
+    const parsed = claimSchema.safeParse(input);
+    if (!parsed.success) return respond({ error: parsed.error.issues[0]?.message || "Check your claim details." }, 400);
+    if (!hasServiceRoleKey()) return respond({ error: "Secure claim filing is unavailable. No money was moved; contact support." }, 503);
     const client = createAdminClient();
+    const { data: order, error: lookupError } = await client.from("orders")
+      .select("id, order_number, buyer_id, status, total_amount").eq("id", orderId).maybeSingle();
+    if (lookupError) throw lookupError;
+    if (!order) return respond({ error: "Order not found." }, 404);
+    if (order.buyer_id !== user.id) return respond({ error: "Only the order buyer can file a recovery claim." }, 403);
+    if (order.status !== "recall_window") return respond({ error: "A claim can be filed only during the active recovery window. Contact support if you need help." }, 409);
 
-    // Confirm the caller is the buyer before touching anything.
-    const { data: order } = await client
-      .from("orders")
-      .select("id, order_number, buyer_id, seller_id, status, total_amount")
-      .eq("id", orderId)
-      .maybeSingle();
-
-    if (!order) {
-      return NextResponse.json({ error: "Order not found." }, { status: 404 });
+    let claimId: string;
+    try {
+      claimId = await new EscrowService(client as any).openRecallClaim({
+        orderId, claimantId: user.id, description: parsed.data.description,
+        evidenceUrls: parsed.data.evidenceUrls,
+        konamiNoticeReference: parsed.data.konamiNoticeReference || undefined,
+      });
+    } catch (error: any) {
+      if (/active recovery window|positive held reserve|active recall window|window has closed|duplicate key/i.test(error?.message || "")) {
+        return respond({ error: "There is no active recovery window with held funds, or another claim is already open. Contact support for a manual review; no refund was confirmed." }, 409);
+      }
+      throw error;
     }
-    if (order.buyer_id !== user.id) {
-      return NextResponse.json(
-        { error: "Only the buyer on this order can report an account recovery." },
-        { status: 403 }
-      );
-    }
 
-    const escrowService = new EscrowService(client as any);
-    const claimId = await escrowService.openRecallClaim({
-      orderId,
-      claimantId: user.id,
-      description,
-      evidenceUrls,
-      konamiNoticeReference: konamiNoticeReference ?? undefined,
-    });
-
-    // A frozen payout is the most time-sensitive event on the platform: the
-    // seller's money is stuck until a human looks at it.
+    // Keep unreviewed allegations and external URLs out of third-party email.
+    // Staff must open the private claim queue to inspect evidence.
     const adminEmail = process.env.ADMIN_EMAIL || "brianokibo@gmail.com";
     sendAdminAlertEmail({
-      toEmail: adminEmail,
-      subject: `[ACTION] Account-recovery claim on ${order.order_number}`,
+      toEmail: adminEmail, subject: `[ACTION] Account-recovery claim on ${order.order_number}`,
       severity: "action",
-      body: [
-        "An account-recovery claim was filed. The held portion of this payment is frozen until you resolve it.",
-        "",
-        `Order: ${order.order_number}`,
-        `Order URL: https://www.efootballmarket.co.ke/orders/${orderId}`,
-        `Claim ID: ${claimId}`,
-        `Order total: KES ${Number(order.total_amount || 0).toLocaleString()}`,
-        konamiNoticeReference ? `Konami reference: ${konamiNoticeReference}` : "",
-        evidenceUrls.length ? `Evidence files: ${evidenceUrls.length}` : "",
-        "",
-        "Buyer's description:",
-        description,
-      ]
-        .filter(Boolean)
-        .join("\n"),
-    }).catch((err) => console.error("Recall claim admin alert failed:", err));
+      body: `Account-recovery claim ${claimId} is awaiting private review. Order ${order.order_number}; held funds are frozen. Open https://www.efootballmarket.co.ke/admin/recall-claims before a payout decision.`,
+    }).catch(() => console.warn("Recall claim admin alert unavailable"));
 
-    return NextResponse.json({
-      success: true,
-      claimId,
-      message:
-        "Report received. The held portion of this payment is frozen while an admin reviews it. Keep every email from Konami support — that is the evidence that decides the outcome.",
-    });
+    return respond({ success: true, claimId,
+      message: "Claim received. The held portion is frozen while staff review the evidence. Keep Konami correspondence and follow up in the order chat." });
   } catch (err: any) {
-    console.error("Recall claim error:", err);
-    return NextResponse.json(
-      { error: err?.message || "Could not file the report." },
-      { status: 400 }
-    );
+    console.warn("Recall claim unavailable:", err?.code);
+    return respond({ error: "Could not file this recovery claim. No new claim was confirmed; check the order and contact support." }, 503);
   }
 }

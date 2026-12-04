@@ -9,7 +9,6 @@ import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import {
-  calculateTournamentFee,
   calculateNetPrizePool,
 } from "@/lib/utils/tournamentFee";
 import {
@@ -19,15 +18,8 @@ import {
   ShieldCheck,
   Clock,
   Crown,
-  Zap,
   AlertCircle,
-  Sparkles,
-  CheckCircle2,
   Lock,
-  UserPlus,
-  LogIn,
-  Check,
-  Share2,
 } from "lucide-react";
 
 function HostTournamentPageInner() {
@@ -151,9 +143,13 @@ function HostTournamentPageInner() {
         throw new Error(data.error || "Failed to create tournament.");
       }
 
-      // Success: redirect back to tournaments with the new tournament highlighted
+      // For 1v1 matches, send the host directly to claim Slot #1; multi-player cups open the bracket hub
       if (data.tournament?.id) {
-        router.push(`/tournaments?join=${data.tournament.id}&created=true`);
+        if (arenaType === "1v1") {
+          router.push(`/tournaments/register?id=${data.tournament.id}`);
+        } else {
+          router.push(`/tournaments?join=${data.tournament.id}&created=true`);
+        }
       } else {
         router.push("/tournaments");
       }
@@ -346,7 +342,11 @@ function HostTournamentPageInner() {
           </div>
 
           {/* STEP 3: Basic Info (Title, Platform, Slots) */}
-          <div className="p-5 sm:p-6 rounded-3xl bg-pitch-surface border border-pitch-border space-y-4 shadow-xl">
+          <div className="space-y-2.5">
+            <label className="block text-xs font-bold text-sx-ink-soft uppercase tracking-wider">
+              3. Match Details &amp; Schedule
+            </label>
+            <div className="p-5 sm:p-6 rounded-3xl bg-pitch-surface border border-pitch-border space-y-4 shadow-xl">
             <Input
               label="Match / Tournament Title"
               placeholder={
@@ -361,10 +361,14 @@ function HostTournamentPageInner() {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-semibold text-sx-ink-soft mb-1.5">
+                <label
+                  htmlFor="host-platform"
+                  className="block text-xs font-semibold text-sx-ink-soft mb-1.5"
+                >
                   Platform
                 </label>
                 <select
+                  id="host-platform"
                   className="w-full px-3.5 py-2.5 rounded-xl bg-pitch-card border border-pitch-border text-sx-ink text-xs focus:outline-none focus:border-amber-500"
                   value={platform}
                   onChange={(e: any) => setPlatform(e.target.value)}
@@ -377,7 +381,10 @@ function HostTournamentPageInner() {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-sx-ink-soft mb-1.5">
+                <label
+                  htmlFor="host-max-players"
+                  className="block text-xs font-semibold text-sx-ink-soft mb-1.5"
+                >
                   Total Player Slots
                 </label>
                 {arenaType === "1v1" ? (
@@ -386,6 +393,7 @@ function HostTournamentPageInner() {
                   </div>
                 ) : (
                   <select
+                    id="host-max-players"
                     className="w-full px-3.5 py-2.5 rounded-xl bg-pitch-card border border-pitch-border text-sx-ink text-xs focus:outline-none focus:border-amber-500"
                     value={maxPlayers}
                     onChange={(e) => setMaxPlayers(e.target.value)}
@@ -398,18 +406,41 @@ function HostTournamentPageInner() {
               </div>
             </div>
 
-            <Input
-              label="Match Date &amp; Start Time"
-              placeholder="e.g. Today 8:00 PM EAT (or This Saturday, 8:00 PM)"
-              value={startDate}
-              onChange={(e) => setStartDate(e.target.value)}
-              required
-            />
+            <div className="space-y-2">
+              <Input
+                label="Match Date & Start Time"
+                placeholder="e.g. Today 8:00 PM EAT (or This Saturday, 8:00 PM)"
+                value={startDate}
+                onChange={(e) => setStartDate(e.target.value)}
+                required
+              />
+              <div className="flex flex-wrap items-center gap-1.5">
+                {[
+                  "Tonight 8:00 PM EAT",
+                  "Tomorrow 8:00 PM EAT",
+                  "This Saturday 7:00 PM EAT",
+                ].map((quickTime) => (
+                  <button
+                    key={quickTime}
+                    type="button"
+                    onClick={() => setStartDate(quickTime)}
+                    className="px-2.5 py-1 rounded-full bg-pitch-card hover:bg-sx-stone border border-pitch-border text-[11px] font-medium text-sx-ink-soft hover:text-sx-ink transition cursor-pointer"
+                  >
+                    {quickTime}
+                  </button>
+                ))}
+              </div>
+            </div>
+            </div>
           </div>
 
-          {/* STEP 4: Financial Calculation Card (Fair Tiered Admin Deal) */}
+          {/* STEP 4: Financial Calculation Card */}
           {hostType === "paid" && (
-            <div className="p-5 sm:p-6 rounded-3xl bg-pitch-surface border border-sx-amber-border space-y-4 shadow-xl">
+            <div className="space-y-2.5">
+              <label className="block text-xs font-bold text-sx-ink-soft uppercase tracking-wider">
+                4. Entry Fee &amp; Prize Split
+              </label>
+              <div className="p-5 sm:p-6 rounded-3xl bg-pitch-surface border border-sx-amber-border space-y-4 shadow-xl">
               <div>
                 <div className="flex items-center justify-between mb-1.5">
                   <label className="block text-xs font-bold text-sx-ink-soft">
@@ -513,7 +544,7 @@ function HostTournamentPageInner() {
                       KES {adminFee.toLocaleString()}
                     </strong>
                     <span className="text-[10px] text-sx-muted block">
-                      ({totalPot > 0 ? Math.round((adminFee / totalPot) * 100) : 0}% fair deal)
+                      ({totalPot > 0 ? Math.round((adminFee / totalPot) * 100) : 0}% platform fee)
                     </span>
                   </div>
                 </div>
@@ -550,6 +581,7 @@ function HostTournamentPageInner() {
                   Fee guide: for a total pot up to KES 100, the fee is 15% rounded to whole shillings (min KES 10, max KES 15, capped at the pot). See the full <Link href="/escrow-guarantee#fees" className="underline text-sx-green-text">fee schedule</Link>.
                 </p>
               </div>
+              </div>
             </div>
           )}
 
@@ -557,10 +589,11 @@ function HostTournamentPageInner() {
           <div className="p-5 sm:p-6 rounded-3xl bg-pitch-surface border border-pitch-border space-y-4 shadow-xl">
             <div className="flex items-center justify-between">
               <label className="block text-xs font-bold text-sx-ink-soft uppercase tracking-wider">
-                3. Match Duration &amp; Rules
+                {hostType === "paid" ? "5." : "4."} Match Duration &amp; Rules
               </label>
-              <span className="text-[10px] text-sx-amber-text font-bold font-mono">
-                ⏱12-Minute Match Standard
+              <span className="inline-flex items-center gap-1 text-[10px] text-sx-amber-text font-bold font-mono">
+                <Clock className="w-3.5 h-3.5" />
+                <span>12-Minute Match Standard</span>
               </span>
             </div>
 
@@ -589,7 +622,7 @@ function HostTournamentPageInner() {
                     : "bg-pitch-card border-pitch-border text-sx-muted hover:border-sx-border-strong"
                 }`}
               >
-                <span className="font-bold text-sx-ink block text-xs">⏱12-Min Knockout</span>
+                <span className="font-bold text-sx-ink block text-xs">12-Min Knockout</span>
                 <span className="text-[10px] text-sx-muted block mt-0.5">
                   Extra Time &amp; PK shootout enabled
                 </span>
@@ -637,7 +670,9 @@ function HostTournamentPageInner() {
               </span>
             </Button>
             <p className="text-center text-[11px] text-sx-muted mt-2">
-              You will be redirected to your live bracket center to share the WhatsApp invite link with opponents!
+              {arenaType === "1v1"
+                ? "Next: claim Slot #1 with your Gamer Tag & Friend ID, then share your WhatsApp invite link!"
+                : "You will be redirected to your live bracket center to share the WhatsApp invite link with opponents!"}
             </p>
           </div>
         </form>

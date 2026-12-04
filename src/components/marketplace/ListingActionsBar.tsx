@@ -6,6 +6,8 @@ import { Share2, Flag, Check, X, AlertTriangle, MessageCircle } from "lucide-rea
 interface ListingActionsBarProps {
   listingId: string;
   listingTitle: string;
+  showReport?: boolean;
+  squadSummary?: string;
 }
 
 const REPORT_REASONS = [
@@ -18,6 +20,8 @@ const REPORT_REASONS = [
 export function ListingActionsBar({
   listingId,
   listingTitle,
+  showReport = true,
+  squadSummary,
 }: ListingActionsBarProps) {
   const [copied, setCopied] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
@@ -83,9 +87,26 @@ export function ListingActionsBar({
     setReportSent(true);
   };
 
+  const handleWhatsAppClanShare = () => {
+    const shareUrl =
+      typeof window !== "undefined"
+        ? window.location.href
+        : `https://www.efootballmarket.co.ke/listings/${listingId}`;
+    const text = squadSummary
+      ? `Bro check this eFootball squad on eFootballMarket: ${squadSummary} — Protected by M-Pesa Till 1572931 Escrow: ${shareUrl}`
+      : `Check this eFootball squad on eFootballMarket (${listingTitle}): ${shareUrl}`;
+    if (typeof window !== "undefined") {
+      window.open(
+        `https://wa.me/?text=${encodeURIComponent(text)}`,
+        "_blank",
+        "noopener,noreferrer"
+      );
+    }
+  };
+
   return (
     <>
-      <div className="inline-flex items-center gap-2">
+      <div className="inline-flex items-center gap-2 flex-wrap">
         <button
           type="button"
           onClick={handleShare}
@@ -104,17 +125,31 @@ export function ListingActionsBar({
           )}
         </button>
 
-        <button
-          type="button"
-          onClick={() => {
-            setReportSent(false);
-            setReportOpen(true);
-          }}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-sx-stone hover:bg-sx-subtle border border-sx-border text-xs font-semibold text-sx-muted hover:text-sx-red-text transition-colors cursor-pointer"
-        >
-          <Flag className="w-3.5 h-3.5" />
-          <span>Report</span>
-        </button>
+        {squadSummary && (
+          <button
+            type="button"
+            onClick={handleWhatsAppClanShare}
+            title="Ask your friend or WhatsApp clan if this price is fair"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-sx-green-tint hover:bg-sx-green hover:text-white border border-sx-green-border text-xs font-semibold text-sx-green-text transition-colors cursor-pointer"
+          >
+            <MessageCircle className="w-3.5 h-3.5" />
+            <span>Ask Clan</span>
+          </button>
+        )}
+
+        {showReport && (
+          <button
+            type="button"
+            onClick={() => {
+              setReportSent(false);
+              setReportOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-sx-stone hover:bg-sx-subtle border border-sx-border text-xs font-semibold text-sx-muted hover:text-sx-red-text transition-colors cursor-pointer"
+          >
+            <Flag className="w-3.5 h-3.5" />
+            <span>Report</span>
+          </button>
+        )}
       </div>
 
       {reportOpen && (

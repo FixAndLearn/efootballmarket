@@ -61,6 +61,7 @@ export function AdminReportsTab({ onFeedback }: Props) {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to resolve report");
       onFeedback({ type: "success", message: data.message });
+      window.dispatchEvent(new CustomEvent("efm:admin-refresh"));
       await load();
     } catch (err: any) {
       onFeedback({ type: "error", message: err.message });
@@ -192,6 +193,7 @@ export function AdminReportsTab({ onFeedback }: Props) {
                       <Link
                         href={`/listings/${r.target_id}`}
                         target="_blank"
+                        rel="noopener noreferrer"
                         className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-sx-border text-[11px] font-semibold text-sx-ink hover:border-sx-border-strong"
                       >
                         <ExternalLink className="w-3 h-3" />

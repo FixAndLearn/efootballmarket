@@ -1,13 +1,21 @@
 import { createServerClient } from "@supabase/ssr";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
+import { getSupabaseCookieOptions } from "@/lib/supabase/cookieOptions";
 
-export function createServerSupabaseClient() {
-  const cookieStore = cookies();
+export async function createServerSupabaseClient() {
+  const [cookieStore, headerStore] = await Promise.all([cookies(), headers()]);
+  const hostname = (headerStore.get("x-forwarded-host") || headerStore.get("host") || "")
+    .split(",")[0]
+    .trim();
 
   return createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
     {
+      cookieOptions: getSupabaseCookieOptions(
+        hostname,
+        cookieStore.get("efm_remember_device")?.value === "1"
+      ),
       cookies: {
         getAll() {
           return cookieStore.getAll();
@@ -18,8 +26,8 @@ export function createServerSupabaseClient() {
               cookieStore.set(name, value, options)
             );
           } catch {
-            // The `setAll` method was called from a Server Component.
-            // This can be ignored if you have middleware refreshing user sessions.
+            // Cookie writes are unavailable in Server Components; middleware
+            // refreshes the auth session for those read-only render paths.
           }
         },
       },

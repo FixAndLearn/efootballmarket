@@ -1,18 +1,11 @@
-import { isUserAdmin } from "@/lib/security/adminAuth";
+import { requireAdminContext, writeAdminAuditLog } from "@/lib/security/adminApi";
 import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
-import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { revalidatePath } from "next/cache";
+import { revalidatePublicHomepageCache } from "@/lib/cache/publicHomepageCache";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 
 export const dynamic = "force-dynamic";
-
-/**
- * Admin report queue.
- *
- * Buyers can submit listing reports since the report dialog shipped, but
- * nothing could read them: the row was written, the desk got a WhatsApp ping,
- * and then the report dead-ended with no way to triage or resolve it.
- */
 
 const resolveSchema = z.object({
   reportId: z.string().uuid(),
@@ -20,40 +13,9 @@ const resolveSchema = z.object({
   notes: z.string().trim().max(1000).optional(),
 });
 
-async function requireAdmin() {
-  const supabase = createServerSupabaseClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (!user) {
-    return { error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }) };
-  }
-
-  const adminSupabase = createAdminClient();
-  const primaryClient = hasServiceRoleKey() ? adminSupabase : supabase;
-
-  const { data: callerProfile } = await primaryClient
-    .from("profiles")
-    .select("role, is_suspended")
-    .eq("id", user.id)
-    .single();
-
-  if (!isUserAdmin(user.email, callerProfile?.role, callerProfile?.is_suspended)) {
-    return {
-      error: NextResponse.json(
-        { error: "Forbidden: Admin access required." },
-        { status: 403 }
-      ),
-    };
-  }
-
-  return { user, primaryClient };
-}
-
 export async function GET(req: NextRequest) {
   try {
-    const ctx = await requireAdmin();
+    const ctx = await requireAdminContext();
     if ("error" in ctx) return ctx.error;
     const { primaryClient } = ctx;
 
@@ -89,11 +51,13 @@ export async function GET(req: NextRequest) {
     if (error) {
       // The FK hint can be absent on some deployments; fall back to a plain
       // select so the queue still loads.
-      const { data: plain, error: plainErr } = await primaryClient
+      let fallbackQuery = primaryClient
         .from("reports")
         .select("id, target_type, target_id, reason, details, status, created_at, reviewed_by, reporter_id")
         .order("created_at", { ascending: false })
         .limit(200);
+      if (status !== "all") fallbackQuery = fallbackQuery.eq("status", status);
+      const { data: plain, error: plainErr } = await fallbackQuery;
       if (plainErr) throw plainErr;
       return NextResponse.json({ reports: plain || [] });
     }
@@ -125,7 +89,7 @@ export async function GET(req: NextRequest) {
 
 export async function PATCH(req: NextRequest) {
   try {
-    const ctx = await requireAdmin();
+    const ctx = await requireAdminContext();
     if ("error" in ctx) return ctx.error;
     const { user, primaryClient } = ctx;
 
@@ -150,64 +114,118 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: "Report not found." }, { status: 404 });
     }
 
+    if (report.status !== "pending" && report.status !== "investigating") {
+      return NextResponse.json(
+        { error: "This report has already been reviewed." },
+        { status: 409 }
+      );
+    }
+
     const nowIso = new Date().toISOString();
+    let reportResolvedAtomically = false;
 
     // Act on the listing BEFORE closing the report, so a failure leaves the
     // report open rather than marking something resolved that was not.
     if (action === "takedown" && report.target_type === "listing") {
-      await primaryClient
+      const { data: targetListing } = await primaryClient
+        .from("listings")
+        .select("id, status")
+        .eq("id", report.target_id)
+        .maybeSingle();
+
+      if (targetListing && (targetListing.status === "in_escrow" || targetListing.status === "sold")) {
+        return NextResponse.json(
+          { error: `Listing is currently ${targetListing.status}; resolve the escrow transaction before taking it down.` },
+          { status: 409 }
+        );
+      }
+
+      const { error: takeDownError } = await primaryClient
         .from("listings")
         .update({ status: "suspended", updated_at: nowIso })
         .eq("id", report.target_id);
+      if (takeDownError) {
+        console.error("Reported listing takedown failed:", takeDownError.message);
+        return NextResponse.json({ error: "The listing could not be taken down; the report remains open." }, { status: 500 });
+      }
+      revalidatePath("/sitemap.xml");
+      revalidatePublicHomepageCache();
     }
 
     if (action === "suspend_seller" && report.target_type === "listing") {
-      const { data: listing } = await primaryClient
+      if (!hasServiceRoleKey()) {
+        return NextResponse.json(
+          { error: "Secure seller suspension is temporarily unavailable. The report remains open." },
+          { status: 503 }
+        );
+      }
+      const { data: listing, error: listingError } = await primaryClient
         .from("listings")
         .select("seller_id")
         .eq("id", report.target_id)
         .maybeSingle();
 
-      if (listing?.seller_id) {
-        await primaryClient
-          .from("profiles")
-          .update({ is_suspended: true })
-          .eq("id", listing.seller_id);
+      if (listingError) throw listingError;
+      if (!listing?.seller_id) {
+        return NextResponse.json({ error: "The reported listing or its seller could not be found; the report remains open." }, { status: 404 });
+      }
 
-        await primaryClient.from("notifications").insert({
-          recipient_id: listing.seller_id,
-          type: "account_suspended",
-          title: "Account Suspended",
-          message:
-            "Your account has been suspended following a review of a reported listing. Contact support if you believe this is a mistake.",
-          action_url: "/contact",
-          is_read: false,
-        });
+      const { error: suspendError } = await createAdminClient().rpc("admin_suspend_user_atomic", {
+        p_target_user_id: listing.seller_id,
+        p_report_id: reportId,
+        p_actor_id: user.id,
+      });
+      if (suspendError) {
+        console.error("Atomic reported seller suspension failed:", suspendError.message);
+        return NextResponse.json(
+          { error: "The seller suspension and report update could not be committed atomically." },
+          { status: 500 }
+        );
+      }
+      reportResolvedAtomically = true;
+      revalidatePath("/sitemap.xml");
+      revalidatePublicHomepageCache();
+
+      await primaryClient.from("notifications").insert({
+        recipient_id: listing.seller_id,
+        type: "account_suspended",
+        title: "Account Suspended",
+        message:
+          "Your account has been suspended following a review of a reported listing. Contact support if you believe this is a mistake.",
+        action_url: "/contact",
+        is_read: false,
+      });
+    }
+
+    if (!reportResolvedAtomically) {
+      const { error: reportUpdateError } = await primaryClient
+        .from("reports")
+        .update({
+          // reports_status_check only permits
+          // pending | investigating | resolved | dismissed.
+          status: action === "dismiss" ? "dismissed" : "resolved",
+          reviewed_by: user.id,
+          updated_at: nowIso,
+        })
+        .eq("id", reportId);
+      if (reportUpdateError) {
+        console.error("Report status update failed:", reportUpdateError.message);
+        return NextResponse.json({ error: "The moderation action ran, but the report could not be closed. Check it before retrying." }, { status: 500 });
       }
     }
 
-    await primaryClient
-      .from("reports")
-      .update({
-        // reports_status_check only permits
-        // pending | investigating | resolved | dismissed.
-        status: action === "dismiss" ? "dismissed" : "resolved",
-        reviewed_by: user.id,
-        updated_at: nowIso,
-      })
-      .eq("id", reportId);
-
-    await primaryClient.from("audit_logs").insert({
-      actor_id: user.id,
+    await writeAdminAuditLog(primaryClient, {
+      actorId: user.id,
+      actorEmail: user.email,
       action: `REPORT_${action.toUpperCase()}`,
-      resource_type: "reports",
-      resource_id: reportId,
+      resourceType: "reports",
+      resourceId: reportId,
       changes: {
         target_type: report.target_type,
         target_id: report.target_id,
         notes: notes || null,
-        actor_email: user.email || null,
       },
+      req,
     });
 
     return NextResponse.json({

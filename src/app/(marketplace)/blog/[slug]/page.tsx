@@ -1,9 +1,12 @@
-import { redirect } from "next/navigation";
+import { notFound, permanentRedirect } from "next/navigation";
+import { isValidNewsIdentifier } from "@/lib/news/publishing";
 
-export default function BlogArticleRedirect({
+export default async function BlogArticleRedirect({
   params,
 }: {
-  params: { slug: string };
+  params: Promise<{ slug: string }>;
 }) {
-  redirect(`/news/${params.slug}`);
+  const { slug } = await params;
+  if (!isValidNewsIdentifier(slug)) notFound();
+  permanentRedirect(`/news/${encodeURIComponent(slug)}`);
 }

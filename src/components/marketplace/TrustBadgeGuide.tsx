@@ -1,5 +1,5 @@
 import React from "react";
-import { Lock, Shield, ShieldCheck } from "lucide-react";
+import { BadgeCheck, Lock, Shield, ShieldCheck } from "lucide-react";
 import { DetailTabLink } from "@/components/ui/DetailTabLink";
 
 export function TrustBadgeGuide() {
@@ -19,6 +19,10 @@ export function TrustBadgeGuide() {
           <ShieldCheck className="w-3 h-3" />
           <span>ID-Verified</span>
         </span>
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-sx-green-border bg-sx-green-tint text-[11px] font-semibold text-sx-green-text">
+          <BadgeCheck className="w-3 h-3" />
+          <span>EFM Checked</span>
+        </span>
         <span className="hidden md:inline-flex items-center gap-1 text-sx-muted pl-1">
           <Lock className="w-3 h-3 text-sx-green-text" />
           <span>Eligible checkout orders held 24h on Till 1572931</span>
@@ -28,9 +32,17 @@ export function TrustBadgeGuide() {
       <DetailTabLink href="/escrow-guarantee">
         Badge &amp; Escrow Details
       </DetailTabLink>
-      <p className="w-full border-t border-sx-border pt-2 text-[11px] leading-relaxed text-sx-muted">
-        Seller badges describe registration, identity checks, or completed-sale history—not an audit of a particular game account or its listed players. Confirm squad details in-game during eligible checkout inspection.
+      <p className="hidden sm:block w-full border-t border-sx-border pt-2 text-[11px] leading-relaxed text-sx-muted">
+        ID-Verified means identity documents and the matching M-Pesa line were checked. EFM Checked means seller contact and a live in-game ownership check were reviewed without collecting ID documents or login credentials. Neither badge guarantees a listing; confirm squad details in-game during eligible checkout inspection.
       </p>
+      <details className="sm:hidden w-full border-t border-sx-border pt-2">
+        <summary className="cursor-pointer select-none text-[11px] font-semibold text-sx-ink-soft hover:text-sx-ink">
+          What ID-Verified &amp; EFM Checked check
+        </summary>
+        <p className="mt-1.5 text-[11px] leading-relaxed text-sx-muted">
+          ID-Verified means identity documents and the matching M-Pesa line were checked. EFM Checked means seller contact and a live in-game ownership check were reviewed without collecting ID documents or login credentials. Neither badge guarantees a listing; confirm squad details in-game during eligible checkout inspection.
+        </p>
+      </details>
     </div>
   );
 }

@@ -3,6 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import type { Metadata } from "next";
 import {
   ArrowLeft,
+  ArrowRight,
   MessageCircle,
   MessageSquare,
   ShieldCheck,
@@ -10,32 +11,39 @@ import {
 import { OrderChatBox } from "@/components/chat/OrderChatBox";
 import { OrderCopyButton } from "@/components/orders/OrderCopyButton";
 import { formatCurrency } from "@/lib/utils";
-import { formatWhatsAppPhone } from "@/lib/utils/phone";
+import { sanitizePublicUsername } from "@/lib/security/publicSanitizer";
 import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { MessageService } from "@/services/messageService";
 import { OrderService } from "@/services/orderService";
-import { isSuperAdminEmail } from "@/lib/security/adminAuth";
+import { getCallerProfileSafe } from "@/lib/security/adminApi";
+import { isUserAdmin } from "@/lib/security/adminAuth";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 interface OrderChatPageProps {
-  params: {
+  params: Promise<{
     id: string;
-  };
+  }>;
 }
 
 /**
  * Existence check before the loading shell flushes, so a missing order returns
  * a real 404 instead of a 200 carrying not-found text.
  */
-export async function generateMetadata({ params }: { params: { id: string } }): Promise<Metadata> {
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}): Promise<Metadata> {
   try {
     const resolved = await Promise.resolve(params);
     if (!resolved?.id) notFound();
 
-    const primaryClient = hasServiceRoleKey() ? createAdminClient() : createServerSupabaseClient();
+    const primaryClient = hasServiceRoleKey()
+      ? createAdminClient()
+      : await createServerSupabaseClient();
     const orderService = new OrderService(primaryClient);
     const order = await orderService.getOrderById(resolved.id);
     if (!order) notFound();
@@ -54,33 +62,40 @@ export default async function OrderDedicatedChatPage({
   params,
 }: OrderChatPageProps) {
   const resolved = await Promise.resolve(params);
-  const supabase = createServerSupabaseClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (!user) {
-    redirect(`/login?redirect=/orders/${resolved.id}/chat`);
-  }
-
+  const supabase = await createServerSupabaseClient();
   const primaryClient = hasServiceRoleKey() ? createAdminClient() : supabase;
-
   const orderService = new OrderService(primaryClient);
-  const order = await orderService.getOrderById(resolved.id);
+
+  const [authResult, order] = await Promise.all([
+    supabase.auth.getUser(),
+    orderService.getOrderById(resolved.id),
+  ]);
 
   if (!order) {
     notFound();
   }
 
-  const isAdmin = isSuperAdminEmail(user.email);
+  const user = authResult.data.user;
+  if (!user) {
+    redirect(`/login?redirect=/orders/${resolved.id}/chat`);
+  }
+
+  const viewerProfile = await getCallerProfileSafe(supabase, user.id);
+
+  const isAdmin = isUserAdmin(
+    user.email,
+    viewerProfile?.role,
+    viewerProfile?.is_suspended
+  );
   if (order.buyer_id !== user.id && order.seller_id !== user.id && !isAdmin) {
     redirect("/dashboard/buyer");
   }
 
   const isBuyer = order.buyer_id === user.id;
-  const counterpartyName = isBuyer
-    ? order.seller?.username || "Seller"
-    : order.buyer?.username || "Buyer";
+  const counterpartyName = sanitizePublicUsername(
+    (isBuyer ? order.seller?.username : order.buyer?.username) ||
+      (isBuyer ? "Seller" : "Buyer")
+  );
 
   const messageService = new MessageService(primaryClient);
   const conversation = await messageService.getOrCreateOrderConversation(
@@ -88,9 +103,30 @@ export default async function OrderDedicatedChatPage({
     order.buyer_id,
     order.seller_id
   );
-  const messages = await messageService.getMessages(conversation.id);
+  const [messages, paymentRes] = await Promise.all([
+    messageService.getMessages(conversation.id),
+    isBuyer
+      ? primaryClient
+          .from("payments")
+          .select("raw_callback", { count: "exact" })
+          .eq("order_id", order.id)
+          .order("created_at", { ascending: false })
+      : Promise.resolve({ data: [], count: 0, error: null }),
+  ]);
+
+  const completePaymentRead = !paymentRes.error && Array.isArray(paymentRes.data) &&
+    paymentRes.count === paymentRes.data.length;
+  const submittedReceipt = completePaymentRead
+    ? paymentRes.data.find((p: any) => p.raw_callback?.buyer_submitted_receipt)
+      ?.raw_callback?.buyer_submitted_receipt || null
+    : null;
+  const viewerPhone = isBuyer
+    ? String(viewerProfile?.phone_number || "").trim()
+    : "";
 
   const orderUrl = `https://www.efootballmarket.co.ke/orders/${order.id}/chat`;
+  const isInspectionActive =
+    order.status === "seller_delivered" || order.status === "buyer_reviewing";
 
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6 w-full space-y-4">
@@ -126,7 +162,7 @@ export default async function OrderDedicatedChatPage({
           <div className="inline-flex rounded-xl bg-sx-subtle border border-sx-border p-1 text-xs font-bold">
             <Link
               href={`/orders/${order.id}`}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sx-muted hover:text-sx-ink transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sx-ink hover:text-sx-green-text transition-colors"
             >
               <ShieldCheck className="w-3.5 h-3.5" />
               <span>Escrow &amp; Credentials</span>
@@ -152,6 +188,22 @@ export default async function OrderDedicatedChatPage({
         </div>
       </div>
 
+      {isInspectionActive && isBuyer && (
+        <div className="px-4 py-2.5 rounded-xl bg-sx-green-tint border border-sx-green-border flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="text-sx-ink font-medium">
+            <strong className="text-sx-green-text">24h Inspection Active:</strong>{" "}
+            Finished changing Konami email, password &amp; 2FA using the OTPs here?
+          </span>
+          <Link
+            href={`/orders/${order.id}`}
+            className="inline-flex items-center gap-1 font-bold text-sx-green-text hover:underline"
+          >
+            <span>Confirm Release in Escrow Room</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </Link>
+        </div>
+      )}
+
       {/* Dedicated Full-Screen Chat Room */}
       <OrderChatBox
         conversationId={conversation.id}
@@ -161,9 +213,12 @@ export default async function OrderDedicatedChatPage({
         orderNumber={order.order_number}
         orderStatus={order.status}
         isBuyer={isBuyer}
+        isSwapTopUp={order.order_type === "swap"}
         counterpartyName={counterpartyName}
         totalAmount={order.total_amount}
         currency={order.currency}
+        defaultPhone={viewerPhone}
+        initialSubmittedReceipt={submittedReceipt}
         fullPage={true}
       />
     </div>

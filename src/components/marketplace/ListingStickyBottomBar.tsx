@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/Button";
 interface ListingStickyBottomBarProps {
   listing: Listing;
   isOwner: boolean;
+  checkoutBlocked: boolean;
   targetElementId?: string;
 }
 
@@ -22,6 +23,7 @@ interface ListingStickyBottomBarProps {
 export function ListingStickyBottomBar({
   listing,
   isOwner,
+  checkoutBlocked,
   targetElementId = "listing-inline-cta",
 }: ListingStickyBottomBarProps) {
   const [inlineVisible, setInlineVisible] = useState(false);
@@ -57,9 +59,23 @@ export function ListingStickyBottomBar({
       }`}
     >
       <div className="min-w-0 shrink-0">
-        <p className="text-[9px] font-mono uppercase text-sx-muted leading-tight">
-          Price
-        </p>
+        <div className="flex items-center gap-1.5">
+          <p className="text-[9px] font-mono uppercase text-sx-muted leading-tight">
+            {checkoutBlocked ? "Checkout unavailable" : "KES 0 buyer fee"}
+          </p>
+          {listing.previous_price &&
+            Number(listing.previous_price) > Number(listing.price || 0) && (
+              <span className="px-1.5 py-0.5 rounded bg-sx-red-tint text-[9px] font-bold text-sx-red-text leading-none">
+                -
+                {Math.round(
+                  ((Number(listing.previous_price) - Number(listing.price)) /
+                    Number(listing.previous_price)) *
+                    100
+                )}
+                %
+              </span>
+            )}
+        </div>
         <p className="text-base font-bold font-mono text-sx-ink leading-tight whitespace-nowrap">
           {formatCurrency(listing.price, listing.currency)}
         </p>
@@ -82,6 +98,10 @@ export function ListingStickyBottomBar({
           <span className="px-3 py-1.5 rounded-lg bg-sx-stone border border-sx-border text-xs font-mono text-sx-muted">
             {listing.status === "sold" ? "Sold" : "In Escrow"}
           </span>
+        ) : checkoutBlocked ? (
+          <Link href="/contact" className="px-3 py-2 rounded-lg bg-sx-amber-tint border border-sx-amber-border text-xs font-semibold text-sx-ink">
+            Contact Escrow Desk
+          </Link>
         ) : (
           <>
             <MakeOfferButton listing={listing} size="sm" />

@@ -5,6 +5,8 @@
  * profiles, M-Pesa STK push, and direct WhatsApp links (wa.me).
  */
 
+import { SUPPORT_WHATSAPP_DIGITS } from "@/lib/constants/support";
+
 export interface NormalizedPhone {
   international: string;    // e.g. "+254105472373" (E.164 standard)
   digits: string;           // e.g. "254105472373" (For Safaricom Daraja STK Push)
@@ -91,6 +93,13 @@ export function formatInternationalPhone(rawPhone: string): string {
   return normalizePhoneNumber(rawPhone).international;
 }
 
+/** A payout/contact number must be a Kenyan 07... or 01... mobile line. */
+export function isKenyanMobileNumber(rawPhone: string): boolean {
+  if (!/^\+?[\d\s().-]+$/.test(rawPhone.trim())) return false;
+  const phone = normalizePhoneNumber(rawPhone);
+  return phone.isValid && /^\+254[17]\d{8}$/.test(phone.international);
+}
+
 /**
  * Returns clean display phone: "+254 105 472 373"
  */
@@ -110,7 +119,7 @@ export function formatWhatsAppPhone(rawPhone: string): string {
  */
 export function buildWhatsAppLink(rawPhone: string, message?: string): string {
   const norm = normalizePhoneNumber(rawPhone);
-  const target = norm.whatsappDigits || "254105472373";
+  const target = norm.whatsappDigits || SUPPORT_WHATSAPP_DIGITS;
   if (!message) {
     return `https://wa.me/${target}`;
   }

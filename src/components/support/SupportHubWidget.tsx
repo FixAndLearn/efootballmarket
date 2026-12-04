@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { WhatsAppIcon } from "@/components/support/WhatsAppSupport";
 import {
-  SUPPORT_WHATSAPP_DIGITS,
+  buildSupportWhatsAppUrl,
+  SUPPORT_EMAIL,
   SUPPORT_WHATSAPP_CHANNEL_URL,
 } from "@/lib/constants/support";
 import Link from "next/link";
@@ -19,30 +20,58 @@ import {
   ExternalLink,
 } from "lucide-react";
 import { isStandaloneDocPath } from "@/components/legal/StandaloneDocLayout";
-
-const WHATSAPP_NUMBER =
-  process.env.NEXT_PUBLIC_SUPPORT_WHATSAPP || SUPPORT_WHATSAPP_DIGITS;
+import { normalizeAppPathname } from "@/lib/layout/footerVisibility";
 
 export function SupportHubWidget() {
-  const pathname = usePathname();
+  const pathname = normalizeAppPathname(usePathname());
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+
+  const setSupportOpen = (nextOpen: boolean) => {
+    setOpen(nextOpen);
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent("efm:support-widget-toggled", { detail: { open: nextOpen } })
+      );
+    }
+  };
+
+  useEffect(() => {
+    const closeSupportWidget = () => setSupportOpen(false);
+    window.addEventListener("efm:close-support-widget", closeSupportWidget);
+    return () => window.removeEventListener("efm:close-support-widget", closeSupportWidget);
+  }, []);
 
   useEffect(() => {
     if (!open) return;
+    // The panel precedes the trigger in DOM order: move focus inside on open
+    // so Tab can reach its links, and close when keyboard focus leaves it.
+    panelRef.current?.querySelector<HTMLElement>("a, button")?.focus();
+    const onFocusIn = (e: FocusEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
+        setSupportOpen(false);
+      }
+    };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key === "Escape") {
+        setSupportOpen(false);
+        triggerRef.current?.focus();
+      }
     };
     const onMouseDown = (e: MouseEvent) => {
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
-        setOpen(false);
+        setSupportOpen(false);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     document.addEventListener("mousedown", onMouseDown);
+    document.addEventListener("focusin", onFocusIn);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("mousedown", onMouseDown);
+      document.removeEventListener("focusin", onFocusIn);
     };
   }, [open]);
 
@@ -65,9 +94,10 @@ export function SupportHubWidget() {
     return () => window.removeEventListener("efm:cookie-consent-settled", check);
   }, []);
 
-  // Hide floating help pill inside Checkout, Order Rooms, Auth forms & Standalone Policy pages
+  // Hide floating help pill inside Checkout, Order Rooms, Admin Console, Auth forms & Standalone Policy pages
   if (
     isStandaloneDocPath(pathname) ||
+    pathname?.startsWith("/admin") ||
     pathname?.startsWith("/pay/") ||
     pathname?.startsWith("/orders/") ||
     pathname === "/login" ||
@@ -78,23 +108,33 @@ export function SupportHubWidget() {
     return null;
   }
 
-  const whatsappHref = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(
+  const whatsappHref = buildSupportWhatsAppUrl(
     "Hello eFootballMarket Support, I need help with a marketplace listing or an active escrow order."
-  )}`;
+  );
 
   const isListingDetail = pathname?.startsWith("/listings/");
 
+  const toggleSupportWidget = () => {
+    const nextOpen = !open;
+    if (nextOpen) {
+      window.dispatchEvent(new Event("efm:close-mobile-menu"));
+    }
+    setSupportOpen(nextOpen);
+  };
 
   return (
     <div
       ref={rootRef}
-      className={`fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] md:bottom-5 right-3 sm:right-4 z-40 ${
+      className={`fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] md:bottom-5 right-3 sm:right-4 z-[60] ${
         isListingDetail ? "hidden lg:block" : ""
       } ${cookieSettled ? "" : "max-md:hidden"}`}
     >
       {open && (
         <div
+          id="support-desk-panel"
+          ref={panelRef}
           role="dialog"
+          aria-modal="false"
           aria-label="Services and Support Desk"
           className="mb-3 w-[min(340px,calc(100vw-1.5rem))] rounded-2xl bg-sx-canvas border border-sx-border shadow-xl overflow-hidden"
         >
@@ -112,7 +152,10 @@ export function SupportHubWidget() {
             </div>
             <button
               type="button"
-              onClick={() => setOpen(false)}
+              onClick={() => {
+                setSupportOpen(false);
+                triggerRef.current?.focus();
+              }}
               aria-label="Close support menu"
               className="p-1.5 rounded-md text-sx-muted hover:text-sx-ink hover:bg-sx-elevated transition-colors"
             >
@@ -139,7 +182,7 @@ export function SupportHubWidget() {
             </a>
             <Link
               href="/wanted"
-              onClick={() => setOpen(false)}
+              onClick={() => setSupportOpen(false)}
               className="flex items-center justify-between px-3 py-2.5 rounded-xl hover:bg-sx-stone transition-colors group"
             >
               <span className="flex items-center gap-2.5 text-xs font-semibold text-sx-ink">
@@ -152,8 +195,22 @@ export function SupportHubWidget() {
             </Link>
 
             <Link
+              href="/contact#my-support-cases"
+              onClick={() => setSupportOpen(false)}
+              className="flex items-center justify-between px-3 py-2.5 rounded-xl hover:bg-sx-stone transition-colors group"
+            >
+              <span className="flex items-center gap-2.5 text-xs font-semibold text-sx-ink">
+                <MessageCircle className="w-4 h-4 text-sx-green-text shrink-0" />
+                Save / Track a Support Case
+              </span>
+              <span className="text-[11px] text-sx-muted group-hover:text-sx-ink">
+                Cases &rarr;
+              </span>
+            </Link>
+
+            <Link
               href="/scammer-check"
-              onClick={() => setOpen(false)}
+              onClick={() => setSupportOpen(false)}
               className="flex items-center justify-between px-3 py-2.5 rounded-xl hover:bg-sx-stone transition-colors group"
             >
               <span className="flex items-center gap-2.5 text-xs font-semibold text-sx-ink">
@@ -169,7 +226,7 @@ export function SupportHubWidget() {
               href="/escrow-guarantee"
               target="_blank"
               rel="noopener noreferrer"
-              onClick={() => setOpen(false)}
+              onClick={() => setSupportOpen(false)}
               className="flex items-center justify-between px-3 py-2.5 rounded-xl hover:bg-sx-stone transition-colors group"
             >
               <span className="flex items-center gap-2.5 text-xs font-semibold text-sx-ink">
@@ -194,15 +251,18 @@ export function SupportHubWidget() {
               <ExternalLink className="w-3.5 h-3.5 opacity-80" />
             </a>
             <p className="mt-2 text-[11px] text-center text-sx-muted">
-              Email: support@efootballmarket.co.ke
+              Email: {SUPPORT_EMAIL}
             </p>
           </div>
         </div>
       )}
 
       <button
+        ref={triggerRef}
         type="button"
-        onClick={() => setOpen((prev) => !prev)}
+        onClick={toggleSupportWidget}
+        aria-expanded={open}
+        aria-controls={open ? "support-desk-panel" : undefined}
         aria-label={open ? "Close Services and Help Desk" : "Open Services and Help Desk"}
         className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-full bg-sx-contrast hover:bg-sx-contrast-hover text-sx-contrast-fg text-xs font-bold shadow-lg border border-sx-border transition-colors"
       >

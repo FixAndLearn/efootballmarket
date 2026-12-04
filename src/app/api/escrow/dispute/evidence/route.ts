@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
+import { isAllowedDisputeEvidenceUrl } from "@/lib/security/evidenceUrl";
 
 export const dynamic = "force-dynamic";
 
@@ -14,7 +15,7 @@ const evidenceSchema = z.object({
 
 export async function POST(req: NextRequest) {
   try {
-    const supabase = createServerSupabaseClient();
+    const supabase = await createServerSupabaseClient();
     const {
       data: { user },
     } = await supabase.auth.getUser();
@@ -31,6 +32,12 @@ export async function POST(req: NextRequest) {
     }
 
     const { orderId, evidenceUrl, title, description } = parsed.data;
+    if (!isAllowedDisputeEvidenceUrl(evidenceUrl)) {
+      return NextResponse.json(
+        { error: "Evidence must be uploaded to the marketplace's approved image storage." },
+        { status: 400 }
+      );
+    }
 
     if (!hasServiceRoleKey()) {
       return NextResponse.json(

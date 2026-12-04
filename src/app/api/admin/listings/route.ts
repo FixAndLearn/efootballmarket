@@ -1,34 +1,19 @@
-import { isUserAdmin } from "@/lib/security/adminAuth";
-import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
-import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { requireAdminContext, writeAdminAuditLog } from "@/lib/security/adminApi";
+import { hasServiceRoleKey } from "@/lib/supabase/admin";
 import { NextRequest, NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
+import { revalidatePublicHomepageCache } from "@/lib/cache/publicHomepageCache";
+import { sendSellerListingReviewEmail } from "@/lib/notifications/emailAlert";
+import { notifyMatchingSavedSearches } from "@/lib/marketplace/savedSearchAlerts";
 import { z } from "zod";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
   try {
-    const supabase = createServerSupabaseClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
-    const adminSupabase = createAdminClient();
-    const primaryClient = hasServiceRoleKey() ? adminSupabase : supabase;
-
-    const { data: callerProfile } = await primaryClient
-      .from("profiles")
-      .select("role, is_suspended")
-      .eq("id", user.id)
-      .single();
-
-    if (!isUserAdmin(user.email, callerProfile?.role, callerProfile?.is_suspended)) {
-      return NextResponse.json({ error: "Forbidden: Admin access required." }, { status: 403 });
-    }
+    const ctx = await requireAdminContext();
+    if ("error" in ctx) return ctx.error;
+    const { primaryClient } = ctx;
 
     const { data: listings, error } = await primaryClient
       .from("listings")
@@ -37,41 +22,31 @@ export async function GET(req: NextRequest) {
 
     if (error) throw error;
 
-    return NextResponse.json({ listings: listings || [] });
+    return NextResponse.json({ listings: listings || [] }, { headers: { "Cache-Control": "no-store" } });
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 }
 
 const listingActionSchema = z.object({
-  listingId: z.string().min(1, "Listing ID required"),
-  action: z.enum(["take_down", "reinstate", "delete"]),
-  reason: z.string().optional(),
+  listingId: z.string().uuid("Listing ID must be a valid UUID"),
+  action: z.enum(["take_down", "reinstate", "delete", "approve", "reject"]),
+  reason: z.string().trim().max(1000).optional(),
+}).superRefine((value, context) => {
+  if (value.action === "reject" && (!value.reason || value.reason.length < 10)) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["reason"],
+      message: "Give the seller a clear rejection reason (at least 10 characters).",
+    });
+  }
 });
 
 export async function PATCH(req: NextRequest) {
   try {
-    const supabase = createServerSupabaseClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
-    const adminSupabase = createAdminClient();
-    const primaryClient = hasServiceRoleKey() ? adminSupabase : supabase;
-
-    const { data: callerProfile } = await primaryClient
-      .from("profiles")
-      .select("role, is_suspended")
-      .eq("id", user.id)
-      .single();
-
-    if (!isUserAdmin(user.email, callerProfile?.role, callerProfile?.is_suspended)) {
-      return NextResponse.json({ error: "Forbidden: Admin access required." }, { status: 403 });
-    }
+    const ctx = await requireAdminContext();
+    if ("error" in ctx) return ctx.error;
+    const { user, admin: adminSupabase, primaryClient } = ctx;
 
     const json = await req.json();
     const parsed = listingActionSchema.safeParse(json);
@@ -85,19 +60,197 @@ export async function PATCH(req: NextRequest) {
     // Get listing details
     const { data: listing } = await primaryClient
       .from("listings")
-      .select("id, title, seller_id")
+      .select("id, title, seller_id, status")
       .eq("id", listingId)
       .single();
 
     if (!listing) {
       return NextResponse.json({ error: "Listing not found" }, { status: 404 });
     }
+    if (action === "take_down" && !["published", "active"].includes(listing.status)) {
+      return NextResponse.json({ error: "Only a live listing can be taken down." }, { status: 409 });
+    }
+    if (action === "reinstate" && !["archived", "suspended"].includes(listing.status)) {
+      return NextResponse.json({ error: "Only an archived or suspended listing can be reinstated." }, { status: 409 });
+    }
+
+    if (action === "approve" || action === "reject") {
+      if (listing.status !== "pending_review") {
+        return NextResponse.json({ error: "Only listings awaiting review can be approved or rejected." }, { status: 409 });
+      }
+
+      const decision = action === "approve" ? "approved" : "rejected";
+      const nextStatus = action === "approve" ? "published" : "archived";
+      const reasonText = reason?.trim() || "";
+      const { data: changed, error: decisionError } = await primaryClient
+        .from("listings")
+        .update({ status: nextStatus, updated_at: new Date().toISOString() })
+        .eq("id", listingId)
+        .eq("status", "pending_review")
+        .is("deleted_at", null)
+        .select("id")
+        .maybeSingle();
+
+      if (decisionError) {
+        console.error("Listing review decision failed:", decisionError.message);
+        return NextResponse.json({ error: "Could not save the listing review decision." }, { status: 500 });
+      }
+      if (!changed) {
+        return NextResponse.json({ error: "The listing changed before this decision was saved. Refresh and review it again." }, { status: 409 });
+      }
+
+      revalidatePath("/browse");
+      revalidatePublicHomepageCache();
+      revalidatePath(`/listings/${listingId}`);
+      revalidatePath("/sitemap.xml");
+
+      if (nextStatus === "published") {
+        void Promise.resolve(
+          primaryClient
+            .from("listings")
+            .select("*")
+            .eq("id", listingId)
+            .maybeSingle()
+        )
+          .then(({ data: fullListing }) => {
+            if (fullListing) {
+              return notifyMatchingSavedSearches(primaryClient, fullListing as any);
+            }
+            return 0;
+          })
+          .catch(() => {});
+      }
+
+      const { data: seller, error: sellerError } = await primaryClient
+        .from("profiles")
+        .select("id, username, first_name, email, phone_number")
+        .eq("id", listing.seller_id)
+        .maybeSingle();
+      if (sellerError) console.warn("Listing review seller lookup failed:", sellerError.message);
+
+      const sellerName = seller?.first_name || seller?.username || "Seller";
+      const editUrl = `https://www.efootballmarket.co.ke/seller/edit-listing/${listingId}`;
+      const listingUrl = `https://www.efootballmarket.co.ke/listings/${listingId}`;
+      const notificationTitle = decision === "approved"
+        ? "Your listing is approved and live"
+        : "Your listing needs changes before it can go live";
+      const notificationMessage = decision === "approved"
+        ? `Your listing "${listing.title}" was approved and is now published in the marketplace.`
+        : `Your listing "${listing.title}" was not approved. Reason: ${reasonText} You can correct it and submit it for review again.`;
+      const { error: notificationError } = await primaryClient.from("notifications").insert({
+        recipient_id: listing.seller_id,
+        type: decision === "approved" ? "listing_approved" : "listing_rejected",
+        title: notificationTitle,
+        message: notificationMessage,
+        action_url: decision === "approved" ? listingUrl : editUrl,
+        is_read: false,
+      });
+      const notificationSent = !notificationError;
+      if (notificationError) console.error("Listing review in-app notification failed:", notificationError.message);
+
+      const whatsappMessage = decision === "rejected"
+        ? `Hello @${seller?.username || "Seller"}, this is eFootballMarket Admin about your listing "${listing.title}". It was not approved for the marketplace. Reason: ${reasonText} Please update the listing and resubmit it here: ${editUrl}`
+        : "";
+
+      let sellerEmail = typeof seller?.email === "string" ? seller.email.trim() : "";
+      if (!sellerEmail && hasServiceRoleKey()) {
+        try {
+          const { data: authUser } = await adminSupabase.auth.admin.getUserById(listing.seller_id);
+          sellerEmail = authUser.user?.email || "";
+        } catch (authLookupError) {
+          console.warn("Listing review auth email lookup failed:", authLookupError instanceof Error ? authLookupError.message : "unknown error");
+        }
+      }
+
+      let emailSent = false;
+      if (sellerEmail) {
+        try {
+          const emailResult = await sendSellerListingReviewEmail({
+            sellerEmail,
+            sellerName,
+            listingTitle: listing.title,
+            listingId,
+            decision,
+            reason: decision === "rejected" ? reasonText : undefined,
+            idempotencyKey: `listing-review-${listingId}-${decision}-${Date.now()}`,
+          });
+          emailSent = emailResult.success;
+          if (!emailResult.success) console.warn("Listing review email was not sent:", emailResult.error);
+        } catch (emailError) {
+          console.warn("Listing review email failed:", emailError instanceof Error ? emailError.message : "unknown error");
+        }
+      }
+
+      await writeAdminAuditLog(primaryClient, {
+        actorId: user.id,
+        actorEmail: user.email,
+        action: decision === "approved" ? "LISTING_APPROVED" : "LISTING_REJECTED",
+        resourceType: "listings",
+        resourceId: listingId,
+        changes: { title: listing.title, decision, reason: reasonText || null },
+        req,
+      });
+
+      return NextResponse.json({
+        success: true,
+        status: nextStatus,
+        notificationSent,
+        emailSent,
+        whatsappMessage,
+        message: decision === "approved"
+          ? "Listing approved and published. Seller notification and email were attempted."
+          : "Listing rejected with a reason. Seller notification and email were attempted.",
+      });
+    }
+
+    const updateListing = async (changes: any) => {
+      const { data, error } = await primaryClient
+        .from("listings")
+        .update(changes)
+        .eq("id", listingId)
+        .select("id")
+        .maybeSingle();
+      if (error) {
+        console.error("Admin listing update failed:", error.message);
+        return NextResponse.json({ error: "The listing update could not be saved." }, { status: 500 });
+      }
+      if (!data) return NextResponse.json({ error: "Listing not found." }, { status: 404 });
+      return null;
+    };
+
+    if (action === "take_down" || action === "delete") {
+      if (listing.status === "in_escrow" || listing.status === "sold") {
+        return NextResponse.json(
+          { error: `Cannot modify a listing that is currently ${listing.status}. Resolve the escrow order first.` },
+          { status: 409 }
+        );
+      }
+
+      const { data: activeOrder } = await primaryClient
+        .from("orders")
+        .select("id, status")
+        .eq("listing_id", listingId)
+        .not("status", "in", '("cancelled","refunded")')
+        .maybeSingle();
+
+      if (activeOrder) {
+        return NextResponse.json(
+          { error: "Cannot moderate or delete a listing with an active or completed escrow order." },
+          { status: 409 }
+        );
+      }
+    }
 
     if (action === "take_down") {
-      await primaryClient
-        .from("listings")
-        .update({ status: "suspended" })
-        .eq("id", listingId);
+      const updateError = await updateListing({
+        status: "suspended",
+        updated_at: new Date().toISOString(),
+      });
+      if (updateError) return updateError;
+      revalidatePath("/browse");
+      revalidatePublicHomepageCache();
+      revalidatePath(`/listings/${listingId}`);
+      revalidatePath("/sitemap.xml");
 
       // Alert the seller
       await primaryClient.from("notifications").insert({
@@ -111,14 +264,51 @@ export async function PATCH(req: NextRequest) {
         is_read: false,
       });
 
+      await writeAdminAuditLog(primaryClient, {
+        actorId: user.id,
+        actorEmail: user.email,
+        action: "LISTING_TAKEN_DOWN",
+        resourceType: "listings",
+        resourceId: listingId,
+        changes: { title: listing.title, reason: reason || null },
+        req,
+      });
+
       return NextResponse.json({ success: true, message: "Listing brought down and seller alerted." });
     }
 
     if (action === "reinstate") {
-      await primaryClient
-        .from("listings")
-        .update({ status: "published" })
-        .eq("id", listingId);
+      if (listing.status === "in_escrow" || listing.status === "sold") {
+        return NextResponse.json(
+          { error: `Listing is ${listing.status} and cannot be reinstated to published.` },
+          { status: 409 }
+        );
+      }
+
+      const updateError = await updateListing({
+        status: "published",
+        updated_at: new Date().toISOString(),
+      });
+      if (updateError) return updateError;
+      revalidatePath("/browse");
+      revalidatePublicHomepageCache();
+      revalidatePath(`/listings/${listingId}`);
+      revalidatePath("/sitemap.xml");
+
+      void Promise.resolve(
+        primaryClient
+          .from("listings")
+          .select("*")
+          .eq("id", listingId)
+          .maybeSingle()
+      )
+        .then(({ data: fullListing }) => {
+          if (fullListing) {
+            return notifyMatchingSavedSearches(primaryClient, fullListing as any);
+          }
+          return 0;
+        })
+        .catch(() => {});
 
       await primaryClient.from("notifications").insert({
         recipient_id: listing.seller_id,
@@ -129,14 +319,41 @@ export async function PATCH(req: NextRequest) {
         is_read: false,
       });
 
+      await writeAdminAuditLog(primaryClient, {
+        actorId: user.id,
+        actorEmail: user.email,
+        action: "LISTING_REINSTATED",
+        resourceType: "listings",
+        resourceId: listingId,
+        changes: { title: listing.title },
+        req,
+      });
+
       return NextResponse.json({ success: true, message: "Listing reinstated to active catalog." });
     }
 
     if (action === "delete") {
-      await primaryClient
-        .from("listings")
-        .update({ deleted_at: new Date().toISOString(), status: "cancelled" })
-        .eq("id", listingId);
+      const nowIso = new Date().toISOString();
+      const updateError = await updateListing({
+        deleted_at: nowIso,
+        status: "archived",
+        updated_at: nowIso,
+      });
+      if (updateError) return updateError;
+      revalidatePath("/browse");
+      revalidatePublicHomepageCache();
+      revalidatePath(`/listings/${listingId}`);
+      revalidatePath("/sitemap.xml");
+
+      await writeAdminAuditLog(primaryClient, {
+        actorId: user.id,
+        actorEmail: user.email,
+        action: "LISTING_SOFT_DELETED",
+        resourceType: "listings",
+        resourceId: listingId,
+        changes: { title: listing.title },
+        req,
+      });
 
       return NextResponse.json({ success: true, message: "Listing deleted." });
     }

@@ -2,12 +2,16 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { BadgeCheck, Wallet, Percent, Clock, ShieldCheck, ArrowRight } from "lucide-react";
 import { StandaloneDocLayout } from "@/components/legal/StandaloneDocLayout";
-import { calculateEscrowCommission } from "@/lib/utils/commission";
+import { FeeBreakdownCalculator } from "@/components/pricing/FeeBreakdownCalculator";
+import { calculateEscrowCommission, getCommissionCap } from "@/lib/utils/commission";
+import { getPlatformSettings } from "@/lib/settings/platformSettings";
+
+export const revalidate = 60;
 
 export const metadata: Metadata = {
   title: "Price Transparency — Exactly What You Pay and What the Seller Receives",
   description:
-    "Every number on an eFootballMarket order: the price you see, the 5% seller fee (minimum KES 50, capped at KES 500), the 80/20 payout split and the 7-day recovery hold. Nothing hidden, nothing added at checkout.",
+    "See the current seller fee, buyer checkout total, 80/20 seller balance split and 7-day recovery hold with a live calculator. No added buyer checkout fee.",
   keywords: [
     "efootball account price",
     "efootballmarket fees",
@@ -18,9 +22,12 @@ export const metadata: Metadata = {
 
 const SAMPLE_PRICES = [1500, 3000, 5000, 10000, 20000];
 
-export default function PriceTransparencyPage() {
+export default async function PriceTransparencyPage() {
+  const settings = await getPlatformSettings();
+  const feePercent = settings.platformFeePercent;
+  const feeCap = getCommissionCap(feePercent);
   const rows = SAMPLE_PRICES.map((price) => {
-    const fee = calculateEscrowCommission(price);
+    const fee = calculateEscrowCommission(price, feePercent);
     const net = price - fee;
     return {
       price,
@@ -40,13 +47,20 @@ export default function PriceTransparencyPage() {
       title="Price Transparency"
       subtitle="One price. One seller fee. Everything that happens to the money, in order."
       keyFacts={[
-        { label: "Seller fee", value: "5% of order value" },
-        { label: "Fee floor / cap", value: "KES 50 / KES 500" },
+        { label: "Seller fee", value: `${feePercent}% of order value` },
+        { label: "Fee floor / cap", value: feePercent > 0 ? `KES 50 / KES ${feeCap.toLocaleString("en-KE")}` : "No seller fee" },
         { label: "Buyer fee", value: "KES 0" },
         { label: "Held after confirm", value: "20% for 7 days" },
       ]}
+      sections={[
+        { id: "buyer-pays", label: "1. What the Buyer Pays" },
+        { id: "seller-pays", label: "2. What the Seller Pays & Calculator" },
+        { id: "money-flow", label: "3. Where Money Sits & When" },
+        { id: "zero-fees", label: "4. What Is Never Charged" },
+        { id: "refund-fees", label: "5. Refunds & Fees" },
+      ]}
     >
-      <section className="space-y-3">
+      <section id="buyer-pays" className="scroll-mt-24 space-y-3">
         <h2 className="text-lg sm:text-xl font-bold text-sx-ink font-display">
           1. What the buyer pays
         </h2>
@@ -60,30 +74,36 @@ export default function PriceTransparencyPage() {
         <div className="p-4 rounded-2xl bg-sx-green-tint/50 border border-sx-green-border flex items-start gap-2.5">
           <BadgeCheck className="w-4 h-4 text-sx-green-text shrink-0 mt-0.5" />
           <p className="text-xs sm:text-[13px] text-sx-ink-soft">
-            <strong>Buyer fee: KES 0.</strong> The 5% service fee below is deducted
+            <strong>Buyer fee: KES 0.</strong> The seller service fee below is deducted
             from the seller&apos;s side of the payment, not added to yours.
           </p>
         </div>
       </section>
 
-      <section className="space-y-3 pt-6 border-t border-sx-border">
+      <section id="seller-pays" className="scroll-mt-24 space-y-3 pt-6 border-t border-sx-border">
         <h2 className="text-lg sm:text-xl font-bold text-sx-ink font-display">
           2. What the seller pays
         </h2>
         <p>
-          A single service fee of <strong>5%</strong> of the order price, with a{" "}
-          <strong>minimum of {kes(50)}</strong> and a <strong>maximum of {kes(500)}</strong>.
-          The cap matters at the top end: a {kes(20000)} sale is charged{" "}
-          {kes(500)}, not {kes(1000)}. There is no separate listing fee, no
-          subscription, and no charge for relisting.
+          {feePercent > 0 ? (
+            <>
+              A single service fee of <strong>{feePercent}%</strong> of the order price,
+              with a <strong>minimum of {kes(50)}</strong> and a{" "}
+              <strong>maximum of {kes(feeCap)}</strong>. For example, a {kes(20000)} sale
+              is charged {kes(calculateEscrowCommission(20000, feePercent))}. There is no
+              separate listing fee, subscription, or charge for relisting.
+            </>
+          ) : (
+            <>The current seller service fee is <strong>0%</strong>. There is no listing fee, subscription, or charge for relisting.</>
+          )}
         </p>
         <div className="overflow-x-auto rounded-2xl border border-sx-border">
           <table className="w-full text-xs sm:text-[13px]">
             <thead className="bg-sx-stone text-sx-ink-soft">
               <tr>
                 <th className="text-left font-bold px-3 py-2.5">Sale price</th>
-                <th className="text-left font-bold px-3 py-2.5">Service fee (5%)</th>
-                <th className="text-left font-bold px-3 py-2.5">Seller receives</th>
+                <th className="text-left font-bold px-3 py-2.5">Service fee ({feePercent}%)</th>
+                <th className="text-left font-bold px-3 py-2.5">Net seller share</th>
                 <th className="text-left font-bold px-3 py-2.5">On confirm (80%)</th>
                 <th className="text-left font-bold px-3 py-2.5">Held 7 days (20%)</th>
               </tr>
@@ -106,9 +126,11 @@ export default function PriceTransparencyPage() {
           price, so an accepted offer is charged on the offer amount, not the
           original asking price.
         </p>
+
+        <FeeBreakdownCalculator feePercent={feePercent} />
       </section>
 
-      <section className="space-y-3 pt-6 border-t border-sx-border">
+      <section id="money-flow" className="scroll-mt-24 space-y-3 pt-6 border-t border-sx-border">
         <h2 className="text-lg sm:text-xl font-bold text-sx-ink font-display">
           3. Where the money physically sits, and when
         </h2>
@@ -124,7 +146,7 @@ export default function PriceTransparencyPage() {
             paid out yet.
           </li>
           <li>
-            <strong>You inspect (24 hours).</strong> You log in, check permanent
+            <strong>You inspect ({settings.escrowInspectionHours} hours).</strong> You log in, check permanent
             players and coins, and confirm Google Play and Apple are unlinked. Still
             nothing paid out.
           </li>
@@ -134,23 +156,26 @@ export default function PriceTransparencyPage() {
             tied to that specific order, with a visible release date.
           </li>
           <li>
-            <strong>Day 7.</strong> If you have not reported an account recovery, the
-            held 20% releases to the seller automatically. If you did report one, the
-            held amount stays frozen until an admin resolves the claim.
+            <strong>After day 7.</strong> The held 20% remains protected until the
+            Escrow Desk checks the recall deadline, claims, and ledger; scheduled
+            release is paused. If you reported recovery, the funds stay frozen for
+            evidence review. The timer alone does not authorize a balance credit.
           </li>
         </ul>
         <div className="p-4 rounded-2xl bg-sx-amber-tint/60 border border-sx-amber-border flex items-start gap-2.5">
           <Clock className="w-4 h-4 text-sx-amber-text shrink-0 mt-0.5" />
           <p className="text-xs sm:text-[13px] text-sx-ink-soft">
-            <strong>Withdrawals are separate.</strong> A seller balance is not a
-            payment. Sellers request an M-Pesa withdrawal, and staff review and
-            process it manually. Request timing varies, and the seller dashboard
-            shows the request status rather than confirming that funds were sent.
+            <strong>Withdrawals are separate and currently paused.</strong> A seller
+            balance is not an M-Pesa payment. New withdrawal requests and payout
+            dispatch are paused for provider-statement reconciliation; the configured
+            minimum of <strong>{kes(settings.minWithdrawalAmount)}</strong> does not
+            mean a transfer can be requested now. Existing requests remain visible
+            in Seller Earnings; contact the Escrow Desk before any new payout decision.
           </p>
         </div>
       </section>
 
-      <section className="space-y-3 pt-6 border-t border-sx-border">
+      <section id="zero-fees" className="scroll-mt-24 space-y-3 pt-6 border-t border-sx-border">
         <h2 className="text-lg sm:text-xl font-bold text-sx-ink font-display">
           4. What is not charged, ever
         </h2>
@@ -163,13 +188,13 @@ export default function PriceTransparencyPage() {
         </ul>
       </section>
 
-      <section className="space-y-3 pt-6 border-t border-sx-border">
+      <section id="refund-fees" className="scroll-mt-24 space-y-3 pt-6 border-t border-sx-border">
         <h2 className="text-lg sm:text-xl font-bold text-sx-ink font-display">
           5. Refunds and the fee
         </h2>
         <p>
           If an order is refunded, the service fee goes back with the order — you are
-          not charged 5% for a sale that did not happen. Approved M-Pesa refunds are
+          not charged a seller service fee for a sale that did not happen. Approved M-Pesa refunds are
           arranged manually by staff after a moderator reviews the evidence, so the
           order status records the decision, not proof that funds were sent.
         </p>
@@ -202,7 +227,7 @@ export default function PriceTransparencyPage() {
         <h2 className="text-sm font-bold text-sx-ink font-display">Quick numbers</h2>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
           {[
-            { icon: <Percent className="w-3.5 h-3.5" />, label: "Seller fee", value: "5%" },
+            { icon: <Percent className="w-3.5 h-3.5" />, label: "Seller fee", value: `${feePercent}%` },
             { icon: <Wallet className="w-3.5 h-3.5" />, label: "Payable on confirm", value: "80%" },
             { icon: <Clock className="w-3.5 h-3.5" />, label: "Recovery hold", value: "7 days" },
             { icon: <BadgeCheck className="w-3.5 h-3.5" />, label: "Buyer fee", value: "KES 0" },

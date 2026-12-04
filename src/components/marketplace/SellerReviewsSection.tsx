@@ -9,6 +9,7 @@ interface SellerReviewsSectionProps {
   completedSalesCount?: number | null;
   reviews: VerifiedSellerReview[];
   compact?: boolean;
+  inspectionHours?: number;
 }
 
 export function SellerReviewsSection({
@@ -18,6 +19,7 @@ export function SellerReviewsSection({
   completedSalesCount,
   reviews,
   compact = false,
+  inspectionHours = 24,
 }: SellerReviewsSectionProps) {
   const avgRating = Number(sellerRating || 0);
   const reviewTotal = Math.max(Number(totalReviewsCount || 0), reviews.length);
@@ -37,7 +39,7 @@ export function SellerReviewsSection({
           </span>
         </div>
         <p className="text-xs text-sx-muted leading-relaxed">
-          @{sellerUsername} hasn&apos;t received written buyer reviews yet. Every purchase on eFootballMarket uses Buy Goods Till <strong>1572931</strong> payment holding and a 24-hour buyer login check before seller payout.
+          @{sellerUsername} hasn&apos;t received written buyer reviews yet. Eligible orders have a {inspectionHours}-hour inspection period. Follow checkout instructions only when available; seller payouts are currently paused for reconciliation.
         </p>
       </section>
     );

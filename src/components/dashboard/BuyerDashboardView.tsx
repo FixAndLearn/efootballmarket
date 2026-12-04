@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
+import { useRouter } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
 import {
@@ -15,6 +16,9 @@ import {
   CheckCircle2,
   ShieldAlert,
   Heart,
+  XCircle,
+  Loader2,
+  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { ListingCard } from "@/components/marketplace/ListingCard";
@@ -25,6 +29,8 @@ interface BuyerOfferItem {
   id: string;
   listing_id: string;
   offer_amount: number;
+  counter_price?: number | null;
+  expires_at?: string | null;
   currency: string;
   message: string | null;
   status: string;
@@ -42,6 +48,7 @@ interface BuyerDashboardViewProps {
   orders: Order[];
   myOffers?: BuyerOfferItem[];
   savedListings?: Listing[];
+  ratedOrderIds?: string[];
 }
 
 type StatusFilter = "all" | "action_needed" | "active" | "completed" | "cancelled";
@@ -50,9 +57,81 @@ export const BuyerDashboardView: React.FC<BuyerDashboardViewProps> = ({
   orders,
   myOffers = [],
   savedListings = [],
+  ratedOrderIds = [],
 }) => {
+  const router = useRouter();
+  const ratedOrderIdSet = useMemo(() => new Set(ratedOrderIds), [ratedOrderIds]);
   const [filter, setFilter] = useState<StatusFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");
+  const [confirmCancelOrder, setConfirmCancelOrder] = useState<Order | null>(null);
+  const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
+  const [cancelError, setCancelError] = useState("");
+  const [cancelNotice, setCancelNotice] = useState("");
+  const [acceptingOfferId, setAcceptingOfferId] = useState<string | null>(null);
+  const [offerActionError, setOfferActionError] = useState("");
+
+  useEffect(() => {
+    if (!confirmCancelOrder || cancellingOrderId) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setConfirmCancelOrder(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [confirmCancelOrder, cancellingOrderId]);
+
+  const acceptSellerCounterOffer = async (offer: BuyerOfferItem) => {
+    setAcceptingOfferId(offer.id);
+    setOfferActionError("");
+    try {
+      const res = await fetch("/api/offers", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          offer_id: offer.id,
+          action: "buyer_accept_counter",
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || "Could not accept this counter-offer.");
+      }
+      const nextUrl =
+        data.checkoutUrl ||
+        `/pay/${offer.listing_id}?offerId=${encodeURIComponent(offer.id)}`;
+      router.push(nextUrl);
+    } catch (err: any) {
+      setOfferActionError(err?.message || "Could not accept counter-offer.");
+      setAcceptingOfferId(null);
+    }
+  };
+
+  const executeCancelUnpaidOrder = async (order: Order) => {
+    setCancellingOrderId(order.id);
+    setCancelError("");
+    setCancelNotice("");
+    try {
+      const response = await fetch(`/api/orders/${encodeURIComponent(order.id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "cancel_unpaid" }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || result.success !== true) {
+        throw new Error(result.error || "Could not cancel this order.");
+      }
+
+      setConfirmCancelOrder(null);
+      setCancelNotice(`Order #${order.order_number} was cancelled. No payment was taken.`);
+      router.refresh();
+    } catch (error) {
+      setConfirmCancelOrder(null);
+      setCancelError(error instanceof Error ? error.message : "Could not cancel this order.");
+    } finally {
+      setCancellingOrderId(null);
+    }
+  };
 
   const actionNeededCount = useMemo(
     () =>
@@ -125,6 +204,14 @@ export const BuyerDashboardView: React.FC<BuyerDashboardViewProps> = ({
           cta: "Inspect & Verify Squad",
           urgent: true,
           icon: KeyRound,
+        };
+      case "recall_window":
+        return {
+          label: "7-Day Recall Hold Active",
+          cls: "bg-sx-amber-tint text-sx-amber-text border-sx-amber-border",
+          cta: "Inspect / Report Recall",
+          urgent: true,
+          icon: ShieldCheck,
         };
       case "completed":
         return {
@@ -214,6 +301,17 @@ export const BuyerDashboardView: React.FC<BuyerDashboardViewProps> = ({
             />
           </div>
         </div>
+
+        {cancelNotice && (
+          <div role="status" className="mx-4 mt-4 rounded-lg border border-sx-green-border bg-sx-green-tint p-3 text-xs text-sx-green-text">
+            {cancelNotice}
+          </div>
+        )}
+        {cancelError && (
+          <div role="alert" className="mx-4 mt-4 rounded-lg border border-sx-red-border bg-sx-red-tint p-3 text-xs text-sx-red-text">
+            {cancelError}
+          </div>
+        )}
 
         {/* Order Rows */}
         {orders.length === 0 ? (
@@ -326,7 +424,7 @@ export const BuyerDashboardView: React.FC<BuyerDashboardViewProps> = ({
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center justify-end gap-2">
                       {order.status !== "payment_pending" && (
                         <Link
                           href={`/orders/${order.id}/chat`}
@@ -337,6 +435,21 @@ export const BuyerDashboardView: React.FC<BuyerDashboardViewProps> = ({
                           <span>Chat</span>
                         </Link>
                       )}
+                      {(order.status === "recall_window" || order.status === "completed") && (
+                        ratedOrderIdSet.has(order.id) ? (
+                          <span className="h-9 px-3 rounded-lg bg-sx-green-tint border border-sx-green-border inline-flex items-center gap-1.5 text-xs font-bold text-sx-green-text">
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>Rated</span>
+                          </span>
+                        ) : (
+                          <Link
+                            href={`/orders/${order.id}#rating`}
+                            className="h-9 px-3 rounded-lg bg-sx-amber-tint hover:bg-sx-elevated border border-sx-amber-border inline-flex items-center gap-1.5 text-xs font-bold text-sx-amber-text transition-colors"
+                          >
+                            <span>Rate Seller</span>
+                          </Link>
+                        )
+                      )}
                       <Link href={`/orders/${order.id}`}>
                         <Button
                           variant={badge.urgent ? "primary" : "secondary"}
@@ -346,6 +459,26 @@ export const BuyerDashboardView: React.FC<BuyerDashboardViewProps> = ({
                           <ArrowRight className="w-3.5 h-3.5" />
                         </Button>
                       </Link>
+                      {order.status === "payment_pending" && (
+                        <button
+                          type="button"
+                          title="Available only before an M-Pesa payment attempt has started"
+                          aria-label={`Cancel unpaid order ${order.order_number}`}
+                          disabled={cancellingOrderId === order.id}
+                          onClick={() => {
+                            setCancelError("");
+                            setConfirmCancelOrder(order);
+                          }}
+                          className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg border border-sx-border px-3 py-2 text-xs font-bold text-sx-red-text hover:bg-sx-red-tint disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                          {cancellingOrderId === order.id ? (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          ) : (
+                            <XCircle className="h-4 w-4" />
+                          )}
+                          <span>{cancellingOrderId === order.id ? "Cancelling…" : "Cancel order"}</span>
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -366,7 +499,24 @@ export const BuyerDashboardView: React.FC<BuyerDashboardViewProps> = ({
           </div>
 
           <div className="divide-y divide-sx-border">
-            {myOffers.map((offer) => (
+            {offerActionError && (
+              <div className="px-5 py-3 bg-sx-red-tint border-b border-sx-red-border text-xs text-sx-red-text font-medium">
+                {offerActionError}
+              </div>
+            )}
+            {myOffers.map((offer) => {
+              const isCountered =
+                offer.status === "countered" && Number(offer.counter_price || 0) >= 100;
+              const isExpired = offer.status === "expired";
+              const expiryLabel = (() => {
+                if (!offer.expires_at) return null;
+                const ms = Date.parse(offer.expires_at) - Date.now();
+                if (!Number.isFinite(ms) || ms <= 0) return null;
+                const mins = Math.floor(ms / 60_000);
+                return mins < 60 ? `${Math.max(1, mins)}m left` : `${Math.floor(mins / 60)}h left`;
+              })();
+
+              return (
               <div
                 key={offer.id}
                 className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
@@ -379,15 +529,26 @@ export const BuyerDashboardView: React.FC<BuyerDashboardViewProps> = ({
                           ? "bg-sx-green-tint text-sx-green-text border-sx-green-border"
                           : offer.status === "declined"
                           ? "bg-sx-red-tint text-sx-red-text border-sx-red-border"
+                          : isExpired
+                          ? "bg-sx-stone text-sx-muted border-sx-border"
                           : "bg-sx-amber-tint text-sx-amber-text border-sx-amber-border"
                       }`}
                     >
                       {offer.status === "accepted"
                         ? "Accepted · Ready for Checkout"
+                        : isCountered
+                        ? `Seller Countered: ${formatCurrency(Number(offer.counter_price), offer.currency)}`
                         : offer.status === "declined"
                         ? "Declined"
+                        : isExpired
+                        ? "Expired"
                         : "Awaiting Seller Reply"}
                     </span>
+                    {expiryLabel && (offer.status === "accepted" || isCountered) && (
+                      <span className="text-[11px] font-mono font-bold text-sx-amber-text">
+                        {expiryLabel}
+                      </span>
+                    )}
                     {offer.listing && (
                       <span className="text-[11px] text-sx-muted font-mono">
                         {getPlatformLabel(offer.listing.platform)} ·{" "}
@@ -406,31 +567,49 @@ export const BuyerDashboardView: React.FC<BuyerDashboardViewProps> = ({
 
                 <div className="flex items-center justify-between sm:justify-end gap-4">
                   <div className="text-left sm:text-right">
-                    <span className="text-[11px] text-sx-muted block">Your Offer</span>
+                    <span className="text-[11px] text-sx-muted block">
+                      {isCountered ? "Counter Price" : "Your Offer"}
+                    </span>
                     <span className="text-sm font-extrabold font-mono text-sx-green-text">
-                      {formatCurrency(offer.offer_amount, offer.currency)}
+                      {formatCurrency(
+                        isCountered ? Number(offer.counter_price) : offer.offer_amount,
+                        offer.currency
+                      )}
                     </span>
                   </div>
 
                   {offer.listing && (
-                    <Link
-                      href={
-                        offer.status === "accepted"
-                          ? `/pay/${offer.listing.id}?offerId=${encodeURIComponent(offer.id)}`
-                          : `/listings/${offer.listing.id}`
-                      }
-                    >
+                    isCountered ? (
                       <Button
-                        variant={offer.status === "accepted" ? "primary" : "secondary"}
+                        type="button"
+                        variant="gold"
                         size="sm"
+                        isLoading={acceptingOfferId === offer.id}
+                        onClick={() => void acceptSellerCounterOffer(offer)}
                       >
-                        {offer.status === "accepted" ? "Checkout Now" : "View Squad"}
+                        Accept &amp; Pay
                       </Button>
-                    </Link>
+                    ) : (
+                      <Link
+                        href={
+                          offer.status === "accepted"
+                            ? `/pay/${offer.listing.id}?offerId=${encodeURIComponent(offer.id)}`
+                            : `/listings/${offer.listing.id}`
+                        }
+                      >
+                        <Button
+                          variant={offer.status === "accepted" ? "primary" : "secondary"}
+                          size="sm"
+                        >
+                          {offer.status === "accepted" ? "Checkout Now" : "View Squad"}
+                        </Button>
+                      </Link>
+                    )
                   )}
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
@@ -462,6 +641,80 @@ export const BuyerDashboardView: React.FC<BuyerDashboardViewProps> = ({
           </div>
         )}
       </div>
+
+      {/* In-Page Confirm Cancel Modal (replaces native browser confirm) */}
+      {confirmCancelOrder && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="cancel-order-modal-title"
+          onClick={() => {
+            if (!cancellingOrderId) setConfirmCancelOrder(null);
+          }}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl bg-sx-canvas border border-sx-border shadow-floating p-6 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-sx-red-tint border border-sx-red-border flex items-center justify-center text-sx-red-text shrink-0">
+                  <XCircle className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 id="cancel-order-modal-title" className="text-base font-bold text-sx-ink font-display">
+                    Cancel Unpaid Order #{confirmCancelOrder.order_number}?
+                  </h3>
+                  <p className="text-xs text-sx-muted">
+                    {formatCurrency(confirmCancelOrder.total_amount, confirmCancelOrder.currency)}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Close cancellation dialog"
+                disabled={Boolean(cancellingOrderId)}
+                onClick={() => setConfirmCancelOrder(null)}
+                className="p-1.5 rounded-lg text-sx-muted hover:text-sx-ink hover:bg-sx-stone transition-colors disabled:opacity-50"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-sx-stone border border-sx-border text-xs text-sx-ink-soft leading-relaxed">
+              <p className="font-semibold text-sx-ink mb-1">
+                {confirmCancelOrder.listing?.title || "eFootball Squad Order"}
+              </p>
+              <p>
+                You can cancel unpaid orders only before an M-Pesa STK payment attempt has started. No funds have been deducted and the squad will be released back to the marketplace.
+              </p>
+            </div>
+
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-1">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                disabled={Boolean(cancellingOrderId)}
+                onClick={() => setConfirmCancelOrder(null)}
+              >
+                Keep Order
+              </Button>
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                isLoading={cancellingOrderId === confirmCancelOrder.id}
+                onClick={() => void executeCancelUnpaidOrder(confirmCancelOrder)}
+                className="bg-sx-red hover:opacity-90 text-white font-bold"
+              >
+                Confirm Cancellation
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

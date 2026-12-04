@@ -1,7 +1,8 @@
 import React, { Suspense } from "react";
 import { Metadata } from "next";
 import { ScammerLookupTool } from "@/components/scammer/ScammerLookupTool";
-import { ShieldCheck, MessageCircle } from "lucide-react";
+import { PreTradeRedFlagChecklist } from "@/components/scammer/PreTradeRedFlagChecklist";
+import { ShieldCheck, MessageCircle, Flag } from "lucide-react";
 import Link from "next/link";
 import { Button } from "@/components/ui/Button";
 import { DetailTabLink } from "@/components/ui/DetailTabLink";
@@ -39,9 +40,17 @@ export default function ScammerCheckPage() {
           </p>
         </div>
 
-        <DetailTabLink href="/fraud-prevention" variant="pill">
-          Anti-Fraud &amp; Free Appeals
-        </DetailTabLink>
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <a href="#scammer-report-anchor">
+            <Button variant="secondary" size="sm">
+              <Flag className="w-3.5 h-3.5 text-sx-red-text" />
+              <span>Report Incident</span>
+            </Button>
+          </a>
+          <DetailTabLink href="/fraud-prevention" variant="pill">
+            Anti-Fraud &amp; Free Appeals
+          </DetailTabLink>
+        </div>
       </div>
 
       {/* Lookup Panel */}
@@ -50,6 +59,9 @@ export default function ScammerCheckPage() {
           <ScammerLookupTool />
         </Suspense>
       </div>
+
+      {/* Interactive Pre-Payment Red Flag Checklist */}
+      <PreTradeRedFlagChecklist />
 
       {/* 3 Most Common Scams */}
       <div className="space-y-4">

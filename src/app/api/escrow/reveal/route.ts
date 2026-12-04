@@ -8,11 +8,12 @@ export const dynamic = "force-dynamic";
 
 const revealSchema = z.object({
   orderId: z.string().uuid(),
+  deliverySide: z.enum(["seller", "buyer"]).optional().default("seller"),
 });
 
 export async function POST(req: NextRequest) {
   try {
-    const supabase = createServerSupabaseClient();
+    const supabase = await createServerSupabaseClient();
     const {
       data: { user },
     } = await supabase.auth.getUser();
@@ -32,7 +33,11 @@ export async function POST(req: NextRequest) {
     const serviceRoleConfigured = hasServiceRoleKey();
     const primaryClient = serviceRoleConfigured ? adminSupabase : supabase;
     const escrowService = new EscrowService(primaryClient);
-    const credentials = await escrowService.revealCredentials(parsed.data.orderId, user.id);
+    const credentials = await escrowService.revealCredentials(
+      parsed.data.orderId,
+      user.id,
+      parsed.data.deliverySide
+    );
 
     return NextResponse.json({ success: true, credentials });
   } catch (error: any) {

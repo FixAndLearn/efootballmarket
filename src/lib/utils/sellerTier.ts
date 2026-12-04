@@ -56,7 +56,7 @@ export function getSellerTier(
   // The database tier is authoritative when available: its thresholds are
   // based on confirmed sales and clean recall-window history, not a client-side
   // estimate. Older profiles without seller_tier keep the legacy fallback.
-  if (tierStatus === "trusted") {
+  if (tierStatus === "trusted" && !isVerifiedSeller) {
     return {
       level: "top_seller",
       label: `Trusted Seller · ${count} Sales`,
@@ -70,7 +70,7 @@ export function getSellerTier(
       perks: ["Trusted Seller badge", "Completed sale history shown to buyers"],
     };
   }
-  if (tierStatus === "established") {
+  if (tierStatus === "established" && !isVerifiedSeller) {
     return {
       level: "proven_seller",
       label: `Established Seller · ${count} Sales`,
@@ -84,7 +84,7 @@ export function getSellerTier(
       perks: ["Established Seller badge", "Completed sale history shown to buyers"],
     };
   }
-  if (tierStatus === "new") {
+  if (tierStatus === "new" && !isVerifiedSeller) {
     return {
       level: "new_seller",
       label: "New Seller",

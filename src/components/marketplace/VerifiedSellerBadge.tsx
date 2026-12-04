@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useState } from "react";
-import { ShieldCheck, Shield, ShieldAlert, Crown, CheckCircle2, HelpCircle, Star, X } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { ShieldCheck, Shield, ShieldAlert, Crown, CheckCircle2, HelpCircle, Star, X, BadgeCheck } from "lucide-react";
 import { Profile } from "@/types/database";
 import { getSellerTier } from "@/lib/utils/sellerTier";
 
@@ -18,9 +18,21 @@ export function VerifiedSellerBadge({
 }: VerifiedSellerBadgeProps) {
   const [popoverOpen, setPopoverOpen] = useState(false);
 
+  useEffect(() => {
+    if (!popoverOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setPopoverOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [popoverOpen]);
+
   const salesCount = Number(seller?.completed_sales_count || 0);
   const rating = Number(seller?.seller_rating || 0);
   const isVerified = Boolean(seller?.is_verified_seller);
+  const isEfmTrustVerified = Boolean(seller?.is_efm_trust_verified);
   const confirmedRecalls = Number((seller as any)?.confirmed_recall_count || 0);
   const tier = getSellerTier(
     salesCount,
@@ -56,7 +68,15 @@ export function VerifiedSellerBadge({
   };
 
   return (
-    <div className="relative inline-flex items-center">
+    <div className="relative inline-flex items-center gap-1.5">
+      {isEfmTrustVerified && (
+        <span
+          title="EFM Trust-Checked seller: contact and live account-ownership checks were reviewed. Not a government-ID check or a guarantee of any listing."
+          className="inline-flex items-center gap-1 rounded-full border border-sx-green-border bg-sx-green-tint px-2 py-0.5 text-[9px] font-bold text-sx-green-text"
+        >
+          <BadgeCheck className="h-3 w-3 shrink-0" /> EFM Checked
+        </span>
+      )}
       <button
         type="button"
         onClick={(e) => {
@@ -66,6 +86,7 @@ export function VerifiedSellerBadge({
         }}
         onMouseEnter={() => showPopover && setPopoverOpen(true)}
         onMouseLeave={() => showPopover && setPopoverOpen(false)}
+        aria-expanded={showPopover ? popoverOpen : undefined}
         title={tier.description}
         className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border font-semibold transition-colors ${
           showPopover ? "cursor-pointer" : "cursor-default"
@@ -82,7 +103,7 @@ export function VerifiedSellerBadge({
             e.preventDefault();
             e.stopPropagation();
           }}
-          className="absolute bottom-full right-0 sm:left-0 sm:right-auto mb-2 z-50 w-72 p-3.5 rounded-xl bg-sx-canvas border border-sx-border-strong shadow-xl space-y-2.5 text-left pointer-events-auto"
+          className="absolute bottom-full left-0 mb-2 z-50 w-64 max-w-[calc(100vw-2.5rem)] p-3.5 rounded-xl bg-sx-canvas border border-sx-border-strong shadow-xl space-y-2.5 text-left pointer-events-auto"
         >
           <div className="flex items-start justify-between gap-2 border-b border-sx-border pb-2">
             <div>
@@ -92,7 +113,7 @@ export function VerifiedSellerBadge({
             <button
               type="button"
               onClick={() => setPopoverOpen(false)}
-              className="p-0.5 text-sx-muted hover:text-sx-ink sm:hidden"
+              className="p-0.5 text-sx-muted hover:text-sx-ink"
               aria-label="Close badge info"
             >
               <X className="w-3.5 h-3.5" />

@@ -1,5 +1,7 @@
 "use client";
 
+import { notificationActionPath } from "@/lib/notifications/center";
+
 export type BrowserNotifPermission =
   | "granted"
   | "denied"
@@ -27,9 +29,13 @@ export async function ensureNotificationServiceWorker(): Promise<ServiceWorkerRe
   }
 }
 
+// OS banners may appear on a lock screen or a shared device. Keep their
+// content fixed here, not only at call sites, so a future alert producer
+// cannot accidentally expose a support reply, payout, or chat preview.
+const NATIVE_ALERT_TITLE = "eFootballMarket notification";
+const NATIVE_ALERT_BODY = "Open your private Notifications Center to see the details.";
+
 export async function showNativeBrowserNotification(opts: {
-  title: string;
-  body: string;
   url?: string;
   tag?: string;
 }): Promise<boolean> {
@@ -37,16 +43,16 @@ export async function showNativeBrowserNotification(opts: {
     return false;
   }
 
-  const targetUrl = opts.url || "/notifications";
+  const targetUrl = notificationActionPath(opts.url) || "/notifications";
 
   // Prefer ServiceWorkerRegistration.showNotification (required on Android Chrome)
   try {
-    const reg =
-      (await ensureNotificationServiceWorker()) ||
-      (await navigator.serviceWorker?.ready);
+    // `serviceWorker.ready` can wait indefinitely if registration failed.
+    // Fall back to the desktop constructor instead of blocking the banner.
+    const reg = await ensureNotificationServiceWorker();
     if (reg && typeof reg.showNotification === "function") {
-      await reg.showNotification(opts.title, {
-        body: opts.body,
+      await reg.showNotification(NATIVE_ALERT_TITLE, {
+        body: NATIVE_ALERT_BODY,
         icon: "/icon-192.png",
         badge: "/icon-96.png",
         tag: opts.tag || `efm-${Date.now()}`,
@@ -59,8 +65,8 @@ export async function showNativeBrowserNotification(opts: {
   }
 
   try {
-    const n = new Notification(opts.title, {
-      body: opts.body,
+    const n = new Notification(NATIVE_ALERT_TITLE, {
+      body: NATIVE_ALERT_BODY,
       icon: "/icon-192.png",
       tag: opts.tag || `efm-${Date.now()}`,
     });
@@ -78,17 +84,14 @@ export async function showNativeBrowserNotification(opts: {
 export async function requestBrowserNotificationPermission(): Promise<BrowserNotifPermission> {
   if (!isBrowserNotificationSupported()) return "unsupported";
 
-  await ensureNotificationServiceWorker();
-
   try {
+    // Call the permission API before awaiting registration. Browsers may
+    // discard a tap's transient user activation during an async SW install.
     const result = await Notification.requestPermission();
     if (result === "granted") {
-      await showNativeBrowserNotification({
-        title: "eFootballMarket Alerts Active",
-        body: "We'll pop an alert as soon as a buyer pays, bargains, or replies to your order.",
-        url: "/notifications",
-        tag: "efm-welcome-optin",
-      });
+      await ensureNotificationServiceWorker();
+      // Permission is not an account update. Do not create a misleading OS
+      // alert merely because the user opted in.
       window.dispatchEvent(new CustomEvent("efm-notif-permission-changed"));
     }
     return result;

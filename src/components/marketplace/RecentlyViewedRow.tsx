@@ -9,7 +9,7 @@ import {
   formatSmartListingTitle,
   getShortPlatformLabel,
 } from "@/lib/utils";
-import { Clock, Trash2 } from "lucide-react";
+import { Clock, GitCompareArrows, Trash2 } from "lucide-react";
 
 const RECENTLY_VIEWED_KEY = "efm_recently_viewed_v1";
 const MAX_RECENT_SQUADS = 4;
@@ -55,9 +55,66 @@ export function recordRecentlyViewedSquad(listing: Listing) {
 export function RecentlyViewedTracker({ listing }: { listing: Listing }) {
   useEffect(() => {
     recordRecentlyViewedSquad(listing);
+
+    if (typeof window === "undefined" || !listing?.id || listing.status !== "published") {
+      return;
+    }
+
+    const sessionKey = `efm_viewed_listing_${listing.id}`;
+    try {
+      if (window.sessionStorage.getItem(sessionKey)) {
+        return;
+      }
+      window.sessionStorage.setItem(sessionKey, "1");
+    } catch {
+      // ignore storage errors
+    }
+
+    fetch(`/api/listings/${encodeURIComponent(listing.id)}/view`, {
+      method: "POST",
+    }).catch(() => {});
   }, [listing]);
 
   return null;
+}
+
+export function CompareWithLastViewedButton({
+  currentId,
+}: {
+  currentId: string;
+}) {
+  const [lastOther, setLastOther] = useState<RecentSquadSummary | null>(null);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(RECENTLY_VIEWED_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        const match = parsed.find(
+          (item) => item?.id && item.id !== currentId
+        ) as RecentSquadSummary | undefined;
+        if (match) setLastOther(match);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [currentId]);
+
+  if (!lastOther) return null;
+
+  return (
+    <Link
+      href={`/compare?ids=${encodeURIComponent(`${currentId},${lastOther.id}`)}`}
+      title={`Compare this squad against ${lastOther.title}`}
+      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-sx-green-tint hover:bg-sx-green hover:text-white border border-sx-green-border text-xs font-semibold text-sx-green-text transition-colors"
+    >
+      <GitCompareArrows className="w-3.5 h-3.5 shrink-0" />
+      <span>
+        vs Last Viewed ({lastOther.ovr ? `${lastOther.ovr} OVR` : formatCurrency(lastOther.price, lastOther.currency)})
+      </span>
+    </Link>
+  );
 }
 
 export function RecentlyViewedRow({
@@ -70,6 +127,7 @@ export function RecentlyViewedRow({
   title?: string;
 }) {
   const [items, setItems] = useState<RecentSquadSummary[]>([]);
+  const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     try {
@@ -104,21 +162,32 @@ export function RecentlyViewedRow({
       className="py-6 sm:py-7 border-t border-sx-border bg-sx-subtle/60"
     >
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-3.5">
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <Clock className="w-4 h-4 text-sx-green-text" />
             <h2 className="text-sm sm:text-base font-bold text-sx-ink font-display">
               {title}
             </h2>
           </div>
-          <button
-            type="button"
-            onClick={handleClear}
-            className="inline-flex items-center gap-1 text-xs text-sx-muted hover:text-sx-ink transition-colors cursor-pointer"
-          >
-            <Trash2 className="w-3 h-3" />
-            <span>Clear</span>
-          </button>
+          <div className="flex items-center gap-3">
+            {excludeId && items[0]?.id && (
+              <Link
+                href={`/compare?ids=${encodeURIComponent(`${excludeId},${items[0].id}`)}`}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-sx-green-tint hover:bg-sx-green hover:text-white border border-sx-green-border text-[11px] font-bold text-sx-green-text transition-colors"
+              >
+                <GitCompareArrows className="w-3 h-3" />
+                <span>Compare with Last Viewed ({items[0].ovr || "Squad"} OVR)</span>
+              </Link>
+            )}
+            <button
+              type="button"
+              onClick={handleClear}
+              className="inline-flex items-center gap-1 text-xs text-sx-muted hover:text-sx-ink transition-colors cursor-pointer"
+            >
+              <Trash2 className="w-3 h-3" />
+              <span>Clear</span>
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
@@ -136,13 +205,16 @@ export function RecentlyViewedRow({
                 className="group flex items-center gap-3 p-2.5 rounded-xl bg-sx-canvas border border-sx-border hover:border-sx-green-border transition-colors"
               >
                 <div className="relative w-16 h-12 rounded-lg bg-sx-stone border border-sx-border overflow-hidden shrink-0">
-                  {item.imageUrl ? (
+                  {item.imageUrl && !failedImages[item.id] ? (
                     <Image
                       src={item.imageUrl}
                       alt={item.title}
                       fill
                       sizes="64px"
                       unoptimized={!canOptimize}
+                      onError={() =>
+                        setFailedImages((prev) => ({ ...prev, [item.id]: true }))
+                      }
                       className="object-cover"
                     />
                   ) : (

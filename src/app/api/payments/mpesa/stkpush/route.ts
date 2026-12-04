@@ -34,7 +34,7 @@ export async function POST(req: NextRequest) {
   };
 
   try {
-    const supabase = createServerSupabaseClient();
+    const supabase = await createServerSupabaseClient();
     const {
       data: { user },
     } = await supabase.auth.getUser();
@@ -66,25 +66,54 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Idempotency key is too long." }, { status: 400 });
     }
 
+    if (process.env.NODE_ENV === "production" && !hasServiceRoleKey()) {
+      return NextResponse.json({ error: "Secure payment processing is temporarily unavailable." }, { status: 503 });
+    }
     const adminSupabase = createAdminClient();
     const primaryClient = hasServiceRoleKey() ? adminSupabase : supabase;
 
     // Verify caller owns the order before initiating STK Push
-    const { data: orderOwnerCheck } = await primaryClient
+    const { data: orderOwnerCheck, error: ownerError } = await primaryClient
       .from("orders")
-      .select("buyer_id")
+      .select("buyer_id, seller_id, listing_id, status, order_type, swap_buyer_listing_id")
       .eq("id", parsed.data.orderId)
       .maybeSingle();
-
+    if (ownerError) {
+      return NextResponse.json({ error: "Could not verify order ownership; no payment was started." }, { status: 503 });
+    }
     if (!orderOwnerCheck) {
       return NextResponse.json({ error: "Order not found" }, { status: 404 });
     }
-
     if (orderOwnerCheck.buyer_id !== user.id) {
       return NextResponse.json(
         { error: "Forbidden: Only the order buyer can initiate M-Pesa payment." },
         { status: 403 }
       );
+    }
+    if (orderOwnerCheck.order_type !== "purchase" || orderOwnerCheck.swap_buyer_listing_id) {
+      return NextResponse.json({ error: "Swap top-ups are paused until both listings and release terms can be locked atomically. No STK payment was started." }, { status: 409 });
+    }
+    if (orderOwnerCheck.status !== "payment_pending" || !orderOwnerCheck.listing_id) {
+      return NextResponse.json({ error: "This purchase is not awaiting a protected payment." }, { status: 409 });
+    }
+    if (!hasServiceRoleKey()) {
+      return NextResponse.json({ error: "A secure checkout reservation is unavailable; no STK payment was started." }, { status: 503 });
+    }
+    // The Order Room can retry a purchase long after the original hold. It
+    // must reacquire its own reservation before starting another provider
+    // request; the revised DB RPC refuses competing unsettled orders.
+    const { data: reserved, error: reservationError } = await adminSupabase.rpc(
+      "reserve_protected_purchase_checkout_v2", {
+        p_listing_id: orderOwnerCheck.listing_id,
+        p_order_id: parsed.data.orderId,
+        p_hold_minutes: 30,
+      }
+    );
+    if (reservationError || typeof reserved !== "boolean") {
+      return NextResponse.json({ error: "Checkout protection could not be verified; no STK payment was started." }, { status: 503 });
+    }
+    if (!reserved) {
+      return NextResponse.json({ error: "This squad has an unsettled checkout or is no longer available. Reconcile it with the Escrow Desk before paying." }, { status: 409 });
     }
 
     const idempotencyInput =
@@ -142,7 +171,7 @@ export async function POST(req: NextRequest) {
       {
         error: isConfigFault
           ? "M-Pesa payments are temporarily unavailable. Please contact support."
-          : "Could not initiate the M-Pesa payment. Please try again.",
+          : "Payment could not be confirmed. An earlier STK request may still settle; do not pay twice. Check your Order Room or contact the Escrow Desk.",
         code: isConfigFault ? "PROVIDER_NOT_CONFIGURED" : "STK_INITIATION_FAILED",
       },
       { status: isConfigFault ? 503 : 502 }

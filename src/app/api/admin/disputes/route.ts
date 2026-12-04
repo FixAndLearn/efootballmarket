@@ -1,41 +1,90 @@
-import { verifyAdminOrSecret } from "@/lib/security/guards";
-import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
-import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { requireAdminContext, writeAdminAuditLog } from "@/lib/security/adminApi";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 
 export const dynamic = "force-dynamic";
 
-export async function GET(req: NextRequest) {
+export async function GET() {
   try {
-    const auth = await verifyAdminOrSecret(req);
-    if (!auth.authorized) {
-      return NextResponse.json({ error: "Forbidden: Admin access required." }, { status: 403 });
-    }
-
-    const supabase = createServerSupabaseClient();
-    const adminSupabase = createAdminClient();
-    const serviceRoleConfigured = hasServiceRoleKey();
-    const client = serviceRoleConfigured ? adminSupabase : supabase;
+    const ctx = await requireAdminContext();
+    if ("error" in ctx) return ctx.error;
+    const { primaryClient: client } = ctx;
 
     const { data: disputes, error } = await client
       .from("disputes")
       .select(
-        "*, order:orders(id, order_number, total_amount, seller_net_amount, currency, status, created_at, listing:listings(id, title, platform, overall_team_strength), buyer:profiles!buyer_id(id, username, phone_number), seller:profiles!seller_id(id, username, phone_number, available_balance, escrow_balance))"
+        "*, order:orders(id, order_number, total_amount, seller_net_amount, currency, status, order_type, created_at, listing:listings(id, title, platform, overall_team_strength), buyer:profiles!buyer_id(id, username, phone_number), seller:profiles!seller_id(id, username, phone_number, available_balance, escrow_balance))"
       )
       .order("created_at", { ascending: false });
 
     if (error) throw error;
 
-    // Parse evidence list from resolution_notes for each dispute
+    const orderIds = Array.from(new Set((disputes || []).map((d: any) => d.order_id).filter(Boolean)));
+    const disputeIds = Array.from(new Set((disputes || []).map((d: any) => d.id).filter(Boolean)));
+
+    const [escrowRes, tableEvidenceRes] = await Promise.all([
+      orderIds.length > 0
+        ? client
+            .from("escrow_accounts")
+            .select("order_id, escrow_state, net_amount, held_amount, initial_release_amount, recall_deadline, released_at, completed_at")
+            .in("order_id", orderIds)
+        : Promise.resolve({ data: [] as any[] }),
+      disputeIds.length > 0
+        ? client
+            .from("dispute_evidence")
+            .select("*")
+            .in("dispute_id", disputeIds)
+            .order("created_at", { ascending: true })
+        : Promise.resolve({ data: [] as any[] }),
+    ]);
+
+    const escrowByOrder = new Map<string, any>();
+    for (const e of escrowRes.data || []) {
+      escrowByOrder.set(e.order_id, e);
+    }
+
+    const tableEvidenceByDispute = new Map<string, any[]>();
+    for (const row of tableEvidenceRes.data || []) {
+      const list = tableEvidenceByDispute.get(row.dispute_id) || [];
+      list.push({
+        url: row.file_url || row.url || "",
+        title: row.title || "Uploaded Evidence",
+        description: row.description || row.notes || "",
+        uploaderId: row.uploaded_by || row.uploader_id || null,
+        uploaderRole: row.uploader_role || row.role || "Party",
+        uploadedAt: row.created_at || null,
+      });
+      tableEvidenceByDispute.set(row.dispute_id, list);
+    }
+
     const enrichedDisputes = (disputes || []).map((d: any) => {
-      let evidenceList: any[] = [];
+      let jsonEvidence: any[] = [];
       try {
-        if (d.resolution_notes && d.resolution_notes.startsWith("[")) {
-          evidenceList = JSON.parse(d.resolution_notes);
+        if (d.resolution_notes && d.resolution_notes.trim().startsWith("[")) {
+          const parsed = JSON.parse(d.resolution_notes);
+          if (Array.isArray(parsed)) {
+            jsonEvidence = parsed.map((ev: any) => ({
+              url: ev.url || "",
+              title: ev.title || "Uploaded Screenshot",
+              description: ev.description || ev.note || "",
+              uploaderId: ev.uploaderId || ev.uploader_id || null,
+              uploaderRole: ev.uploaderRole || ev.role || "Party",
+              uploadedAt: ev.uploadedAt || ev.uploaded_at || null,
+            }));
+          }
         }
-      } catch (e) {
-        evidenceList = [];
+      } catch {
+        jsonEvidence = [];
+      }
+
+      const tableEv = tableEvidenceByDispute.get(d.id) || [];
+      const seenUrls = new Set(jsonEvidence.map((e) => e.url).filter(Boolean));
+      const mergedEvidence = [...jsonEvidence];
+      for (const ev of tableEv) {
+        if (!ev.url || !seenUrls.has(ev.url)) {
+          mergedEvidence.push(ev);
+          if (ev.url) seenUrls.add(ev.url);
+        }
       }
 
       const rawOrder = Array.isArray(d.order) ? d.order[0] : d.order;
@@ -51,11 +100,15 @@ export async function GET(req: NextRequest) {
       return {
         ...d,
         order,
-        evidenceList,
+        escrow: escrowByOrder.get(d.order_id) || null,
+        evidenceList: mergedEvidence,
       };
     });
 
-    return NextResponse.json({ disputes: enrichedDisputes });
+    return NextResponse.json(
+      { disputes: enrichedDisputes },
+      { headers: { "Cache-Control": "no-store" } }
+    );
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
@@ -70,35 +123,58 @@ const resolveDisputeSchema = z.object({
 
 export async function PATCH(req: NextRequest) {
   try {
-    const supabase = createServerSupabaseClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
-    const auth = await verifyAdminOrSecret(req);
-    if (!auth.authorized) {
-      return NextResponse.json({ error: "Forbidden: Admin access required." }, { status: 403 });
-    }
+    const ctx = await requireAdminContext({ requireServiceRole: true });
+    if ("error" in ctx) return ctx.error;
+    const { user, admin: adminSupabase } = ctx;
 
     const json = await req.json();
     const parsed = resolveDisputeSchema.safeParse(json);
     if (!parsed.success) {
-      return NextResponse.json({ error: "Invalid resolution payload", details: parsed.error.format() }, { status: 400 });
-    }
-
-    if (!hasServiceRoleKey()) {
       return NextResponse.json(
-        { error: "Atomic dispute resolution is unavailable without the server-only service role key." },
-        { status: 503 }
+        { error: "Invalid resolution payload", details: parsed.error.format() },
+        { status: 400 }
       );
     }
 
-    const adminSupabase = createAdminClient();
     const { disputeId, orderId, action, notes } = parsed.data;
+    // The old RPC credits 80% to the seller even for "dismiss" when no initial
+    // release exists. It may also reopen a disputed recall window without
+    // proving current delivery. Do not offer either seller-release shortcut
+    // until a new atomic, statement-backed ruling protocol is rehearsed.
+    if (action !== "refund_buyer") {
+      return NextResponse.json({
+        error: "Seller-release and dismissal rulings are paused. Leave the dispute open and the held balance frozen; contact finance for reconciliation.",
+      }, { status: 409 });
+    }
+
+    // A completed/post-release order may have no recoverable reserve. The old
+    // RPC can still label it refund_pending, although the manual-refund RPC
+    // then refuses a zero-held payout. Never promise a refund from absent
+    // escrow funds. The DB write guard repeats this check transactionally.
+    const [orderProof, escrowProof] = await Promise.all([
+      adminSupabase.from("orders").select("status, order_type").eq("id", orderId).maybeSingle(),
+      adminSupabase.from("escrow_accounts")
+        .select("escrow_state, net_amount, initial_release_amount, held_amount, released_at, completed_at")
+        .eq("order_id", orderId).maybeSingle(),
+    ]);
+    if (orderProof.error || escrowProof.error) {
+      return NextResponse.json({ error: "Could not verify the disputed order and its held reserve. No ruling was recorded." }, { status: 503 });
+    }
+    const order = orderProof.data;
+    const escrow = escrowProof.data;
+    const held = Number(escrow?.held_amount);
+    const initial = Number(escrow?.initial_release_amount);
+    const net = Number(escrow?.net_amount);
+    if (order?.order_type !== "purchase" || order.status !== "disputed" ||
+        escrow?.escrow_state !== "disputed" || escrow.completed_at ||
+        !Number.isFinite(net) || net <= 0 ||
+        !(Number.isFinite(held) && held > 0 && held <= net ||
+          Number.isFinite(initial) && initial === 0 && !escrow.released_at)) {
+      return NextResponse.json({
+        error: "This disputed purchase has no verified held reserve for an automated refund decision. Escalate to finance for manual review.",
+      }, { status: 409 });
+    }
+
     const { data: resolution, error: resolutionError } = await adminSupabase.rpc(
       "resolve_escrow_dispute",
       {
@@ -148,9 +224,21 @@ export async function PATCH(req: NextRequest) {
       );
     }
 
+    if (result.changed) {
+      await writeAdminAuditLog(adminSupabase, {
+        actorId: user.id,
+        actorEmail: user.email,
+        action: `DISPUTE_${action.toUpperCase()}`,
+        resourceType: "disputes",
+        resourceId: disputeId,
+        changes: { orderId, action, postRelease: result.post_release, notes },
+        req,
+      });
+    }
+
     const message =
       action === "refund_buyer"
-        ? "Refund decision recorded. This action does not send M-Pesa funds; staff must arrange any approved refund manually and confirm it with the buyer."
+        ? "Refund decision recorded (escrow set to refund_pending). Arrange the manual M-Pesa refund in Orders & Escrow and mark it completed once sent."
         : result.post_release
         ? "Post-release dispute closed. Seller balances were not automatically changed, and any M-Pesa transfer already sent was not reversed."
         : `Dispute resolved successfully (${action}).`;
