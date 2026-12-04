@@ -5,6 +5,27 @@
 
 ---
 
+## Status update — 2026-12-04 (end of day)
+
+- **Money-flow reopening shipped (PR #2, merged `fccb0cd`).** Seller withdrawals
+  and the final escrow remainder release are reopened behind precise DB guards
+  backed by the atomic RPCs; swaps, order cancellation, receipt rejection and
+  recall-claim payout stay paused. Production deployment
+  `dpl_Gkum8JjTcesHLYr4wf75ERcPtxu3` READY/PROMOTED; migration
+  `20261204120000_reopen_guarded_money_flows.sql` applied to production. Live
+  exposure zero (0 pending/processing withdrawals, 0 recall-window escrows, 0 held,
+  0 open claims). See `docs/reopen-money-flows-2026-12-04.md`.
+- **Build robustness:** fonts are now self-hosted (`@fontsource-variable`), removing
+  the build-time Google Fonts fetch that had started failing the Vercel build; a
+  mobile footer clearance fix keeps footer links tappable above the bottom nav.
+- **Item 3 (operator acceptance) prepared, not executed.** Controlled auth tests,
+  admin MFA enrollment + AAL2 gate, and Kenyan counsel legal review require
+  authorized humans and remain open P0/P1. Current technical state and an ordered
+  operator procedure are in `docs/operator-checklist-item3-2026-12-04.md`. Captcha
+  is still disabled and no admin AAL2 gate exists in code yet.
+
+---
+
 ## 1. What the project is
 
 Kenyan eFootball account marketplace at **www.efootballmarket.co.ke** — Next.js App Router + Supabase (auth/Postgres/storage) + Vercel, with M-Pesa escrow checkout (Till `1572931`), seller B2C withdrawals, and Resend email.
