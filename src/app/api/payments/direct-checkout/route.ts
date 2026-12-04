@@ -14,6 +14,11 @@ import { calculateEscrowCommission } from "@/lib/utils/commission";
 import { getPlatformSettings } from "@/lib/settings/platformSettings";
 import { canProvisionGoogleProfile } from "@/lib/auth/googleConsent";
 import { isValidUuid } from "@/lib/security/guards";
+import {
+  PaymentRetryableError,
+  PaymentReconciliationError,
+  isRetrySafePaymentError,
+} from "@/lib/mpesa/checkoutErrors";
 import { z } from "zod";
 
 export const dynamic = "force-dynamic";
@@ -29,6 +34,9 @@ const directCheckoutSchema = z.object({
 export async function POST(req: NextRequest) {
   let claimedKey: { key: string; ownerToken: string } | null = null;
   let providerRequestStarted = false;
+  // Hoisted so the catch can point the buyer at the right Order Room even when
+  // a late failure interrupts the flow.
+  let order: any = null;
 
   const releaseUnusedClaim = async () => {
     if (providerRequestStarted) return;
@@ -53,7 +61,7 @@ export async function POST(req: NextRequest) {
 
     if (!rateCheck.success) {
       return NextResponse.json(
-        { error: "Too many checkout attempts. Please wait a moment before trying again." },
+        { error: "Too many checkout attempts. Please wait a moment before trying again.", retrySafe: true },
         { status: 429 }
       );
     }
@@ -62,14 +70,14 @@ export async function POST(req: NextRequest) {
 
     if (!parsed.success) {
       return NextResponse.json(
-        { error: "Invalid checkout request", details: parsed.error.format() },
+        { error: "Invalid checkout request", details: parsed.error.format(), retrySafe: true },
         { status: 400 }
       );
     }
 
     const { listingId, phoneNumber, buyerName, offerId, paymentMode } = parsed.data;
     if (!hasServiceRoleKey()) {
-      return NextResponse.json({ error: "Protected checkout is unavailable without a service connection. No payment was started." }, { status: 503 });
+      return NextResponse.json({ error: "Protected checkout is unavailable without a service connection. No payment was started.", retrySafe: true }, { status: 503 });
     }
     const adminSupabase = createAdminClient();
 
@@ -82,15 +90,15 @@ export async function POST(req: NextRequest) {
       .single();
 
     if (listingError || !listing) {
-      return NextResponse.json({ error: "Listing not found or expired" }, { status: 404 });
+      return NextResponse.json({ error: "Listing not found or expired", retrySafe: true }, { status: 404 });
     }
 
     if (listing.status !== "published") {
-      return NextResponse.json({ error: "This listing is no longer available for purchase." }, { status: 400 });
+      return NextResponse.json({ error: "This listing is no longer available for purchase.", retrySafe: true }, { status: 400 });
     }
     const sellerProfile = Array.isArray(listing.seller) ? listing.seller[0] : listing.seller;
     if (!sellerProfile || sellerProfile.is_suspended) {
-      return NextResponse.json({ error: "This listing is temporarily unavailable." }, { status: 409 });
+      return NextResponse.json({ error: "This listing is temporarily unavailable.", retrySafe: true }, { status: 409 });
     }
 
     // 2. Resolve the buyer before validating any negotiated price.
@@ -101,7 +109,7 @@ export async function POST(req: NextRequest) {
 
     const normPhone = normalizePhoneNumber(phoneNumber);
     if (!normPhone.isValid || !/^254[17]\d{8}$/.test(normPhone.digits)) {
-      return NextResponse.json({ error: "Enter a valid Kenyan M-Pesa mobile number." }, { status: 400 });
+      return NextResponse.json({ error: "Enter a valid Kenyan M-Pesa mobile number.", retrySafe: true }, { status: 400 });
     }
     const internationalPhone = normPhone.international;
     const cleanDigits = normPhone.digits;
@@ -131,26 +139,26 @@ export async function POST(req: NextRequest) {
 
       if (offerError) {
         console.error("Offer verification failed:", offerError.message);
-        return NextResponse.json({ error: "Could not verify the accepted offer. Please retry." }, { status: 503 });
+        return NextResponse.json({ error: "Could not verify the accepted offer. Please retry.", retrySafe: true }, { status: 503 });
       }
       if (!offerData) {
-        return NextResponse.json({ error: "Accepted offer not found for this listing." }, { status: 404 });
+        return NextResponse.json({ error: "Accepted offer not found for this listing.", retrySafe: true }, { status: 404 });
       }
       const offerText = `${offerData.note || ""} ${offerData.message || ""}`.trim();
       if (offerText.startsWith("[SWAP PROPOSAL]")) {
-        return NextResponse.json({ error: "Swap proposals cannot be completed through purchase checkout." }, { status: 409 });
+        return NextResponse.json({ error: "Swap proposals cannot be completed through purchase checkout.", retrySafe: false }, { status: 409 });
       }
       if (offerData.buyer_id ? offerData.buyer_id !== buyerId :
           normalizePhoneNumber(String(offerData.buyer_phone || "")).digits !== cleanDigits) {
-        return NextResponse.json({ error: "This accepted offer belongs to a different buyer." }, { status: 403 });
+        return NextResponse.json({ error: "This accepted offer belongs to a different buyer.", retrySafe: true }, { status: 403 });
       }
       const expiresAt = offerData.expires_at ? Date.parse(offerData.expires_at) : NaN;
       if (offerData.status !== "accepted" || !Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
-        return NextResponse.json({ error: "This offer is not accepted or has expired." }, { status: 409 });
+        return NextResponse.json({ error: "This offer is not accepted or has expired.", retrySafe: true }, { status: 409 });
       }
       const agreedPrice = Number(offerData.offered_price ?? offerData.offer_amount);
       if (!Number.isFinite(agreedPrice) || agreedPrice < 100 || agreedPrice >= Number(listing.price)) {
-        return NextResponse.json({ error: "The accepted offer price is invalid for this listing." }, { status: 409 });
+        return NextResponse.json({ error: "The accepted offer price is invalid for this listing.", retrySafe: true }, { status: 409 });
       }
       finalPrice = agreedPrice;
     }
@@ -165,7 +173,7 @@ export async function POST(req: NextRequest) {
 
       if (!existingProfile) {
         if (!canProvisionGoogleProfile(user)) {
-          return NextResponse.json({ error: "Complete Google registration before checkout." }, { status: 403 });
+          return NextResponse.json({ error: "Complete Google registration before checkout.", retrySafe: true }, { status: 403 });
         }
         const cleanId = buyerId.replace(/-/g, "").slice(0, 6);
         const baseName = (
@@ -197,12 +205,12 @@ export async function POST(req: NextRequest) {
     }
 
     if (listing.seller_id === buyerId) {
-      return NextResponse.json({ error: "You cannot purchase your own account listing." }, { status: 400 });
+      return NextResponse.json({ error: "You cannot purchase your own account listing.", retrySafe: true }, { status: 400 });
     }
 
     const suppliedIdempotencyKey = req.headers.get("x-idempotency-key")?.trim() || "";
     if (suppliedIdempotencyKey.length > 255) {
-      return NextResponse.json({ error: "Idempotency key is too long." }, { status: 400 });
+      return NextResponse.json({ error: "Idempotency key is too long.", retrySafe: true }, { status: 400 });
     }
     const idempotencyInput =
       suppliedIdempotencyKey || `${listingId}:${cleanDigits}:${finalPrice}:${paymentMode}`;
@@ -216,13 +224,14 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({
           error: "Manual Till checkout was already prepared. Open your Order Room and submit your receipt; do not pay twice.",
           orderId: idempotencyClaim.response?.orderId || null,
+          retrySafe: false,
         }, { status: 409 });
       }
       return NextResponse.json({ ...idempotencyClaim.response, idempotent: true });
     }
     if (idempotencyClaim.status === "in_progress") {
       return NextResponse.json(
-        { error: "A checkout with this idempotency key is already processing. Retry shortly." },
+        { error: "A checkout with this idempotency key is already processing. Retry shortly.", retrySafe: true },
         { status: 409, headers: { "Retry-After": "2" } }
       );
     }
@@ -233,7 +242,7 @@ export async function POST(req: NextRequest) {
     if (platformSettings.source !== "database") {
       await releaseUnusedClaim();
       return NextResponse.json(
-        { error: "Checkout fees cannot be verified right now. No payment was started; please retry later." },
+        { error: "Checkout fees cannot be verified right now. No payment was started; please retry later.", retrySafe: true },
         { status: 503 }
       );
     }
@@ -246,7 +255,6 @@ export async function POST(req: NextRequest) {
     // reserve it. New orders/holds/escrow are created together in one RPC:
     // a losing checkout must not leave a cancelled order that forever blocks
     // the winning buyer's protected listing.
-    let order: any = null;
     let preparedNewOrderId: string | null = null;
     const { data: reusableOrder, error: reusableOrderError } = await adminSupabase
       .from("orders")
@@ -264,7 +272,7 @@ export async function POST(req: NextRequest) {
     if (reusableOrderError) {
       await releaseUnusedClaim();
       return NextResponse.json(
-        { error: "Could not prepare checkout. Please try again." },
+        { error: "Could not prepare checkout. Please try again.", retrySafe: true },
         { status: 500 }
       );
     }
@@ -279,12 +287,12 @@ export async function POST(req: NextRequest) {
       if (reserveError) {
         console.error("Could not reserve listing for checkout:", reserveError.message);
         await releaseUnusedClaim();
-        return NextResponse.json({ error: "Checkout protection is temporarily unavailable. Please try again shortly." }, { status: 503 });
+        return NextResponse.json({ error: "Checkout protection is temporarily unavailable. Please try again shortly.", retrySafe: true }, { status: 503 });
       }
       if (reserved !== true) {
         await releaseUnusedClaim();
         return NextResponse.json(
-          { error: "This squad has an unsettled checkout. No new payment was requested; contact the Escrow Desk if you already paid." },
+          { error: "This squad has an unsettled checkout. No new payment was requested; contact the Escrow Desk if you already paid.", retrySafe: false },
           { status: 409 }
         );
       }
@@ -315,12 +323,13 @@ export async function POST(req: NextRequest) {
       if (preparationError || (createdId !== null && !isValidUuid(createdId))) {
         console.error("Could not atomically prepare protected checkout:", preparationError?.message || "invalid order ID");
         await releaseUnusedClaim();
-        return NextResponse.json({ error: "Protected checkout could not be prepared. No payment was started." }, { status: 503 });
+        return NextResponse.json({ error: "Protected checkout could not be prepared. No payment was started.", retrySafe: true }, { status: 503 });
       }
       if (!createdId) {
         await releaseUnusedClaim();
         return NextResponse.json({
           error: "This squad has a prior or concurrent checkout that needs reconciliation. No new payment was requested; contact the Escrow Desk if you already paid.",
+          retrySafe: false,
         }, { status: 409 });
       }
       preparedNewOrderId = createdId;
@@ -338,7 +347,7 @@ export async function POST(req: NextRequest) {
           Number(createdOrder.total_amount) !== finalPrice ||
           Number(createdOrder.platform_fee) !== calculatedPlatformFee) {
         await releaseUnusedClaim();
-        return NextResponse.json({ error: "Protected order could not be verified. No payment was started; contact the Escrow Desk." }, { status: 503 });
+        return NextResponse.json({ error: "Protected order could not be verified. No payment was started; contact the Escrow Desk.", retrySafe: true }, { status: 503 });
       }
       order = createdOrder;
     }
@@ -352,7 +361,7 @@ export async function POST(req: NextRequest) {
       .maybeSingle();
     if (escrowLookupError) {
       await releaseUnusedClaim();
-      return NextResponse.json({ error: "Could not verify escrow setup. Please retry." }, { status: 503 });
+      return NextResponse.json({ error: "Could not verify escrow setup. Please retry.", retrySafe: true }, { status: 503 });
     }
 
     const expectedFee = Number(order.platform_fee ?? calculatedPlatformFee);
@@ -368,12 +377,12 @@ export async function POST(req: NextRequest) {
         existingEscrow.escrow_state !== "pending"
       ) {
         await releaseUnusedClaim();
-        return NextResponse.json({ error: "Existing escrow setup does not match this checkout." }, { status: 409 });
+        return NextResponse.json({ error: "Existing escrow setup does not match this checkout.", retrySafe: false }, { status: 409 });
       }
     } else {
       if (preparedNewOrderId) {
         await releaseUnusedClaim();
-        return NextResponse.json({ error: "Protected escrow ledger could not be verified. No payment was started." }, { status: 503 });
+        return NextResponse.json({ error: "Protected escrow ledger could not be verified. No payment was started.", retrySafe: true }, { status: 503 });
       }
       // Repair only a legacy pending order, not a newly prepared checkout.
       const { error: escrowInsertError } = await adminSupabase.from("escrow_accounts").insert({
@@ -389,16 +398,22 @@ export async function POST(req: NextRequest) {
       if (escrowInsertError) {
         console.error("Escrow ledger insert failed:", escrowInsertError.message);
         await releaseUnusedClaim();
-        return NextResponse.json({ error: "Could not secure escrow for this checkout. No payment was started." }, { status: 503 });
+        return NextResponse.json({ error: "Could not secure escrow for this checkout. No payment was started.", retrySafe: true }, { status: 503 });
       }
     }
 
     if (paymentMode === "manual") {
-      if (!preparedNewOrderId) {
+      // A legacy (pre-v2) order may have shown Till instructions without saving
+      // a payment row, so it stays blocked. An atomic v2 order only ever shows
+      // Till details AFTER a durable intent row exists, so a v2 order with zero
+      // attempts (checked below) provably never issued instructions and may
+      // safely prepare its first Manual Till attempt even when resumed.
+      if (!preparedNewOrderId && order.checkout_protocol_version !== 2) {
         await releaseUnusedClaim();
         return NextResponse.json({
           error: "An existing order may already have shown Till instructions. Do not pay twice; submit any receipt in your Order Room or ask the Escrow Desk to reconcile it.",
           orderId: order.id,
+          retrySafe: false,
         }, { status: 409 });
       }
       // The instructions and amount are only returned after a durable attempt
@@ -411,7 +426,7 @@ export async function POST(req: NextRequest) {
         .eq("order_id", order.id);
       if (attemptsError || !Array.isArray(attempts) || attemptCount !== attempts.length) {
         await releaseUnusedClaim();
-        return NextResponse.json({ error: "Could not check payment history. Till instructions were not issued; contact support if you already paid." }, { status: 503 });
+        return NextResponse.json({ error: "Could not check payment history. Till instructions were not issued; contact support if you already paid.", retrySafe: false }, { status: 503 });
       }
       // This order was just created in one DB transaction. ANY existing
       // attempt means a concurrent request might already have shown Till
@@ -419,7 +434,7 @@ export async function POST(req: NextRequest) {
       // even if that row looks like an old Manual Till intent.
       if (attempts.length > 0) {
         await releaseUnusedClaim();
-        return NextResponse.json({ error: "A payment attempt already exists. Do not pay twice; submit any receipt in your Order Room or ask the Escrow Desk to reconcile it." }, { status: 409 });
+        return NextResponse.json({ error: "A payment attempt already exists. Do not pay twice; submit any receipt in your Order Room or ask the Escrow Desk to reconcile it.", retrySafe: false }, { status: 409 });
       }
       const { data: intent, error: intentError } = await adminSupabase
         .from("payments")
@@ -439,7 +454,7 @@ export async function POST(req: NextRequest) {
         .maybeSingle();
       if (intentError || !intent) {
         await releaseUnusedClaim();
-        return NextResponse.json({ error: "Could not record a Manual Till payment attempt. Do not pay yet; contact support if you already transferred." }, { status: 503 });
+        return NextResponse.json({ error: "Could not record a Manual Till payment attempt. Do not pay yet; contact support if you already transferred.", retrySafe: true }, { status: 503 });
       }
 
       dispatchAdminWhatsAppAlert({
@@ -511,12 +526,47 @@ export async function POST(req: NextRequest) {
     claimedKey = null;
 
     return NextResponse.json(responsePayload);
-  } catch {
+  } catch (error) {
     await releaseUnusedClaim();
-    // Do not expose or log provider errors that may contain credential-bearing URLs.
-    console.error("Direct checkout failed.");
+    // Do not expose or log provider errors that may contain credential-bearing
+    // URLs. Classify the failure so the checkout form can tell a definitive
+    // no-payment failure (safe to retry) from an ambiguous one (keep locked).
+    if (error instanceof PaymentRetryableError) {
+      console.error("Direct checkout failed (retry-safe):", error.code);
+      return NextResponse.json(
+        { error: error.message, code: error.code, retrySafe: true, orderId: order?.id ?? null },
+        { status: 503 }
+      );
+    }
+    if (error instanceof PaymentReconciliationError) {
+      console.error("Direct checkout failed (reconciliation):", error.code);
+      return NextResponse.json(
+        { error: error.message, code: error.code, retrySafe: false, orderId: order?.id ?? null },
+        { status: 409 }
+      );
+    }
+    if (isRetrySafePaymentError(error)) {
+      // A tagged pre-provider fault: no request reached M-Pesa. Return a generic
+      // safe message rather than the raw provider detail.
+      console.error("Direct checkout failed (pre-provider, retry-safe).");
+      return NextResponse.json(
+        {
+          error: "M-Pesa could not be reached and no payment was started. Please try again in a moment.",
+          code: "PROVIDER_NOT_STARTED",
+          retrySafe: true,
+          orderId: order?.id ?? null,
+        },
+        { status: 503 }
+      );
+    }
+    console.error("Direct checkout failed (ambiguous).");
     return NextResponse.json(
-      { error: "Checkout could not be confirmed. A payment may already be in flight; do not transfer again. Check your Order Room or contact the Escrow Desk with your receipt." },
+      {
+        error: "Checkout could not be confirmed. A payment may already be in flight; do not transfer again. Check your Order Room or contact the Escrow Desk with your receipt.",
+        code: "CHECKOUT_AMBIGUOUS",
+        retrySafe: false,
+        orderId: order?.id ?? null,
+      },
       { status: 503 }
     );
   }

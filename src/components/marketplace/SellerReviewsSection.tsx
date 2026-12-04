@@ -39,7 +39,7 @@ export function SellerReviewsSection({
           </span>
         </div>
         <p className="text-xs text-sx-muted leading-relaxed">
-          @{sellerUsername} hasn&apos;t received written buyer reviews yet. Eligible orders have a {inspectionHours}-hour inspection period. Follow checkout instructions only when available; seller payouts are currently paused for reconciliation.
+          @{sellerUsername} hasn&apos;t received written buyer reviews yet. Eligible orders have a {inspectionHours}-hour inspection period. Follow the protected checkout instructions; seller payouts are released through the guarded escrow flow and reviewed manual M-Pesa withdrawals.
         </p>
       </section>
     );

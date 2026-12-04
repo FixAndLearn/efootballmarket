@@ -397,7 +397,7 @@ export default async function OrderDetailPage({ params }: OrderPageProps) {
           evidence:
             "Keep every email from Konami support plus screenshots of my.konami.net showing your registered email.",
           nextStep:
-            "80% of net proceeds have credited to the seller. The remaining 20% stays held through the 7-day recovery window; scheduled release is paused pending Escrow Desk reconciliation.",
+            "80% of net proceeds have credited to the seller. The remaining 20% stays held through the 7-day recovery window and is released once the Escrow Desk completes the release checks.",
         };
       case "disputed":
         return {

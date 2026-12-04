@@ -100,6 +100,43 @@ are unchanged. Residual risk (a late Manual Till transfer for an old cancelled
 order) is contained: settlement matches the specific order/payment, so it cannot
 hijack a new order and lands in the callback inbox for reconciliation.
 
+## Checkout-form pause blocks (follow-up, 2026-12-04)
+
+After the listing banner was cleared, the checkout form itself still locked
+buyers out: any failed attempt (even a definitive no-payment failure) permanently
+disabled the pay button ("Original Checkout: Reconcile Before Paying"), showed the
+amber "earlier checkout may still settle" warning, and the service refused STK on
+ANY reused pending order. A buyer whose first STK attempt failed could never retry.
+
+The fix makes retry evidence-based while keeping every money-safety block:
+- `src/lib/mpesa/checkoutErrors.ts` adds `PaymentRetryableError` (definitive
+  no-payment failure, safe to retry) and `PaymentReconciliationError` (a prior or
+  active attempt may settle, reconcile first). A pre-provider provider fault keeps
+  its original message for the operator-facing stkpush route but is tagged
+  retry-safe so the buyer-facing route returns a generic, credential-free response.
+- `paymentService.initiateOrderPayment` classifies every guard with those errors
+  and now admits a resumed **atomic v2** order whose complete history is clean
+  (zero attempts, or only proven pre-provider failures). Legacy (pre-v2) orders
+  stay blocked because the old checkout could show Till details without a row.
+  Active STK, Manual Till intents, receipted/ambiguous attempts, multi-attempt and
+  unreadable-history blocks are unchanged.
+- `api/payments/direct-checkout` returns a machine-readable `retrySafe` flag on
+  every outcome (and on its catch-all), so the form can tell a definitive
+  no-payment failure from an ambiguous one. Manual Till reuse is likewise admitted
+  only for a v2 order with zero attempts.
+- `DirectCheckoutForm` no longer locks on order existence; it locks only on genuine
+  uncertainty (`checkoutAttemptUncertain`), clears the lock on a `retrySafe`
+  response, and keeps it on a lost/ambiguous response. The pay page computes
+  `hasUnresolvedAttempt` from the complete history to seed the initial state.
+- The Order Room offers a "Complete Payment" link back to checkout for a purchase
+  that does not need reconciliation; `allowStkPayment={false}` is unchanged there.
+- Stale pause copy was corrected (reviews/browse/profile/escrow-guarantee payouts,
+  escrow STEP 04 and scheduled-release wording) to match the reopened guarded flows.
+
+Tests: `checkout-retry-safety.test.ts` (taxonomy + route classification), plus v2
+reuse cases in `payment-initiation-safety` and `manual-checkout-safety`; the
+site-copy assertions were updated. Suite 148/148, typecheck/lint/build clean.
+
 ## Accepted risk
 The Vercel `PAYWAVE_API_KEY` cannot be rotated by the owner and remains at its
 2026-11-27 value (owner decision 2026-12-04). Incoming Paywave settlement continues

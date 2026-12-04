@@ -12,6 +12,7 @@ import {
   computeSquadValueIndex,
 } from "@/lib/marketplace/fairValue";
 import type { ListingOffer } from "@/types/database";
+import { isProvenPreProviderFailure } from "@/lib/mpesa/orderPaymentSafety";
 import { notFound } from "next/navigation";
 import { Metadata } from "next";
 
@@ -125,6 +126,7 @@ export default async function DirectPayPage({ params }: DirectPayPageProps) {
     created_at: string;
     checkout_request_id?: string | null;
     hasPaymentAttempt?: boolean;
+    hasUnresolvedAttempt?: boolean;
   } | null = null;
   let autoDetectedOffer: ListingOffer | null = null;
 
@@ -160,13 +162,22 @@ export default async function DirectPayPage({ params }: DirectPayPageProps) {
       }
 
       if (pendingRow) {
-        const { data: latestPay } = await admin
+        // Inspect the COMPLETE history so a resumed order is only treated as
+        // unresolved when an attempt is not a proven pre-provider failure. A
+        // clean atomic v2 order (zero attempts, or only proven pre-provider
+        // failures) may be completed/retried; the server re-verifies on submit.
+        const { data: payRows, error: payRowsError, count: payCount } = await admin
           .from("payments")
-          .select("id, checkout_request_id")
+          .select("id, checkout_request_id, merchant_request_id, status, result_desc, raw_callback, created_at", { count: "exact" })
           .eq("order_id", pendingRow.id)
-          .order("created_at", { ascending: false })
-          .limit(1)
-          .maybeSingle();
+          .order("created_at", { ascending: false });
+
+        const historyVerified = !payRowsError && Array.isArray(payRows) && payCount === payRows.length;
+        const rows = historyVerified ? payRows : [];
+        const latestPay = historyVerified ? rows[0] : null;
+        // An unreadable history is never evidence that no attempt exists.
+        const hasUnresolvedAttempt = !historyVerified ||
+          rows.some((p) => !isProvenPreProviderFailure(p));
 
         activePendingOrder = {
           id: pendingRow.id,
@@ -178,7 +189,8 @@ export default async function DirectPayPage({ params }: DirectPayPageProps) {
             !String(latestPay.checkout_request_id).startsWith("MANUAL-")
               ? String(latestPay.checkout_request_id)
               : null,
-          hasPaymentAttempt: Boolean(latestPay),
+          hasPaymentAttempt: !historyVerified || rows.length > 0,
+          hasUnresolvedAttempt,
         };
       }
 

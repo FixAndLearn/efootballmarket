@@ -56,6 +56,7 @@ function fakeDb() {
     orderReadError: false,
     escrowMissing: false,
     isSwap: false,
+    protocolVersion: 1,
     rpc(name: string, args?: any) {
       this.rpcs.push({ name, args });
       if (name === "create_protected_purchase_order_v2") {
@@ -96,7 +97,8 @@ function fakeDb() {
           // readback is filtered by id, and the STK ownership read is also by id.
           const exists = filters.total_amount !== undefined ? database.reused :
             database.prepared || database.reused;
-          return { data: exists ? (database.isSwap ? { ...order, order_type: "swap" } : order) : null,
+          const baseOrder = { ...order, checkout_protocol_version: database.protocolVersion };
+          return { data: exists ? (database.isSwap ? { ...baseOrder, order_type: "swap" } : baseOrder) : null,
             error: null };
         }
         if (table === "escrow_accounts") return { data: database.escrowMissing ? null : escrow, error: null };
@@ -241,6 +243,33 @@ test("reused legacy order and cached manual response never reissue details", asy
     const cached = await noInstructions(await checkout.POST(manualRequest()), 409);
     assert.equal(cached.orderId, orderId);
     assert.deepEqual(db.rpcs, [], "A cached response must not contact the provider or reserve another listing");
+  });
+});
+
+test("a resumed atomic v2 order with zero attempts may prepare its first Manual Till attempt", async () => {
+  await withCheckout(async (db) => {
+    db.reused = true;
+    db.protocolVersion = 2;
+    db.attempts = [];
+    const response = await checkout.POST(manualRequest());
+    assert.equal(response.status, 200);
+    const data = await response.json();
+    assert.equal(data.manualMode, true);
+    assert.equal(data.tillNumber, "1572931");
+    assert.deepEqual(db.rpcs.map((call) => call.name), ["reserve_protected_purchase_checkout_v2"]);
+    const insert = db.calls.find((call) => call.table === "payments" && call.op === "insert");
+    assert.equal(insert?.payload?.raw_callback?.verification_state, "manual_till_instructions_issued");
+  });
+});
+
+test("a resumed atomic v2 order with an existing attempt never reissues Manual Till details", async () => {
+  await withCheckout(async (db) => {
+    db.reused = true;
+    db.protocolVersion = 2;
+    db.attempts = [{ id: "prior", status: "pending",
+      raw_callback: { verification_state: "manual_till_instructions_issued" } }];
+    await noInstructions(await checkout.POST(manualRequest()), 409);
+    assert.equal(db.calls.some((call) => call.table === "payments" && call.op === "insert"), false);
   });
 });
 
