@@ -35,7 +35,11 @@ export function Footer() {
       aria-label="Site Footer"
       className="w-full border-t border-sx-border bg-sx-canvas text-sx-muted text-xs mt-auto"
     >
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-24 md:py-7">
+      {/* Reserve clearance below the footer content for the fixed mobile bottom
+          nav (~62px) and the support launcher that floats above it, so footer
+          links and "Manage cookies" scroll above those overlays and stay tappable
+          on narrow screens instead of being intercepted by them. */}
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-44 md:py-7">
         <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2.5">
           <div className="inline-flex items-center gap-2 shrink-0">
             <Link

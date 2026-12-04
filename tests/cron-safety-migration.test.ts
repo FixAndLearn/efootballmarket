@@ -51,6 +51,8 @@ CREATE TABLE public.account_deliveries (
   delivered_at timestamptz DEFAULT now(), UNIQUE(order_id,delivery_side)
 );
 CREATE TABLE public.disputes (order_id uuid REFERENCES public.orders(id), status text NOT NULL);
+CREATE TABLE public.account_recall_claims (id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  order_id uuid REFERENCES public.orders(id), status text NOT NULL, claimed_amount numeric);
 CREATE TABLE public.payments (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(), order_id uuid REFERENCES public.orders(id),
   status text, payment_method text DEFAULT 'mpesa', amount numeric DEFAULT 2000,
@@ -69,7 +71,7 @@ CREATE TABLE public.profiles (
   updated_at timestamptz DEFAULT now()
 );
 CREATE TABLE public.seller_withdrawals (
-  id uuid PRIMARY KEY, seller_id uuid REFERENCES public.profiles(id), amount numeric NOT NULL,
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(), seller_id uuid REFERENCES public.profiles(id), amount numeric NOT NULL,
   phone_number text NOT NULL, payout_method text NOT NULL DEFAULT 'mpesa',
   status text NOT NULL DEFAULT 'pending', b2c_conversation_id text,
   b2c_originator_conversation_id text, b2c_transaction_id text,
@@ -319,7 +321,7 @@ test("real marketplace settlement SQL cooperates with v2 guards and rolls back o
   }
 });
 
-test("real payout RPCs cannot restore a possibly sent B2C reserve or mark a manual guess paid", async () => {
+test("reopened payout RPCs reserve, review and settle atomically while in-flight reserves stay protected", async () => {
   const reviewMigration = fs.readFileSync(path.join(process.cwd(),
     "supabase/migrations/20261114184512_secure_money_action_rpcs.sql"), "utf8");
   const requestMigration = fs.readFileSync(path.join(process.cwd(),
@@ -339,48 +341,57 @@ test("real payout RPCs cannot restore a possibly sent B2C reserve or mark a manu
   const finalize = (outcome: string, receipt: string | null = null, conversation = "CONV-1") =>
     `SELECT public.finalize_b2c_payout('${id(3001)}','${outcome}',
        '${conversation}','ORIGIN-1',${receipt ? `'${receipt}'` : "NULL"},'provider result') AS result`;
+  const balance = () => one(`SELECT available_balance FROM public.profiles WHERE id='${seller}'`, "available_balance").then(Number);
   try {
     await db.exec(schema);
-    // Both reservations predate the proposed migration. The processing row
-    // represents a provider call that may still complete after rollout.
+    // A processing row predates the migration: a B2C call that may still complete.
     await db.exec(`INSERT INTO public.profiles(id,available_balance) VALUES('${seller}',4000);
-      INSERT INTO public.seller_withdrawals(id,seller_id,amount,phone_number,status)
-      VALUES('${id(3000)}','${seller}',1000,'254712345678','pending'),
-            ('${id(3001)}','${seller}',1000,'254712345678','processing');`);
+      INSERT INTO public.seller_withdrawals(id,seller_id,amount,phone_number,status,b2c_conversation_id,b2c_originator_conversation_id)
+      VALUES('${id(3001)}','${seller}',1000,'254712345678','processing','CONV-1','ORIGIN-1');`);
     await db.exec(fs.readFileSync(path.join(process.cwd(),
       "supabase/migrations/20261202114315_safe_scheduled_decisions.sql"), "utf8"));
+    await db.exec(fs.readFileSync(path.join(process.cwd(),
+      "supabase/migrations/20261204120000_reopen_guarded_money_flows.sql"), "utf8"));
     await db.exec(extract(reviewMigration, "review_seller_withdrawal"));
     await db.exec(extract(callbackMigration, "finalize_b2c_payout"));
     await db.exec(extract(requestMigration, "request_seller_withdrawal"));
-    await assert.rejects(db.query(`SELECT public.request_seller_withdrawal(
-      '${seller}',1000,'254712345678','fresh-request')`), /New withdrawals are paused/);
-    assert.equal(await one("SELECT count(*)::int AS n FROM public.seller_withdrawals", "n"), 2);
-    assert.equal(Number(await one(`SELECT available_balance FROM public.profiles WHERE id='${seller}'`, "available_balance")), 4000,
-      "The old request RPC's available-balance debit rolls back when insertion is refused");
-    await assert.rejects(db.query(review("rejected", 3000)), /Payout failure or timeout is not proof/);
-    assert.equal(Number(await one(`SELECT available_balance FROM public.profiles WHERE id='${seller}'`, "available_balance")), 4000,
-      "The real review RPC credits before status: the trigger must roll the credit back");
-    await assert.rejects(db.query(review("completed", 3000)), /requires a processing B2C request/);
-    await assert.rejects(db.query(review("processing", 3000)), /New B2C payout dispatches are paused/);
-    assert.equal((await one(review("processing"), "result") as Record<string, any>).changed, false,
-      "An already processing pre-migration request cannot issue another provider call");
-    await assert.rejects(db.query(`UPDATE public.seller_withdrawals SET status='pending'
-      WHERE id='${id(3001)}'`), /Payout failure or timeout is not proof/);
-    await assert.rejects(db.query(review("rejected")), /Payout failure or timeout is not proof/);
-    await assert.rejects(db.query(finalize("failed")), /Payout failure or timeout is not proof/);
-    await assert.rejects(db.query(finalize("success")), /real M-Pesa transaction id is required/);
+    await db.query("SELECT set_config('request.jwt.claim.role','service_role',false)");
+
+    // A new request reserves the balance atomically; a raw insert cannot.
+    const req = await one(`SELECT public.request_seller_withdrawal('${seller}',1000,'254712345678','fresh-request') AS result`, "result") as Record<string, any>;
+    assert.equal(req.status, "pending");
+    assert.equal(await balance(), 3000, "The request RPC debits the available balance");
+    await assert.rejects(db.query(`INSERT INTO public.seller_withdrawals(seller_id,amount,phone_number,status,request_key)
+      VALUES('${seller}',50,'254712345678','pending','raw-insert')`), /atomically reserved/);
+    assert.equal(await balance(), 3000, "A refused raw insert never reserves funds");
+
+    // Rejecting a never-dispatched pending request restores the reserve.
+    const rej = await one(`SELECT public.review_seller_withdrawal('${req.id}','rejected','${id(901)}','changed mind') AS result`, "result") as Record<string, any>;
+    assert.equal(rej.balance_restored, true);
+    assert.equal(await balance(), 4000);
+
+    // Manual completion is atomic and requires a real M-Pesa reference.
+    const req2 = await one(`SELECT public.request_seller_withdrawal('${seller}',1500,'254712345678','manual-request') AS result`, "result") as Record<string, any>;
+    await assert.rejects(db.query(`SELECT public.complete_seller_withdrawal_manual('${req2.id}','${id(901)}','AB',NULL)`), /4-64 characters/);
+    const man = await one(`SELECT public.complete_seller_withdrawal_manual('${req2.id}','${id(901)}','tke7st0002',NULL) AS result`, "result") as Record<string, any>;
+    assert.equal(man.status, "completed");
+    assert.equal(await one(`SELECT b2c_transaction_id FROM public.seller_withdrawals WHERE id='${req2.id}'`, "b2c_transaction_id"), "TKE7ST0002");
+    assert.equal(await balance(), 2500, "Manual completion records proof without restoring the reserve");
+
+    // The in-flight processing row cannot be rejected, reverted, or restored on an
+    // ambiguous failure; only a correlated provider success settles it.
+    await assert.rejects(db.query(review("rejected")), /never-dispatched pending/);
+    await assert.rejects(db.query(`UPDATE public.seller_withdrawals SET status='pending' WHERE id='${id(3001)}'`), /Unsupported withdrawal status transition/);
+    await assert.rejects(db.query(finalize("failed")), /never-dispatched pending/);
+    await assert.rejects(db.query(finalize("success")), /real M-Pesa transaction id/);
     assert.equal(await one(`SELECT status FROM public.seller_withdrawals WHERE id='${id(3001)}'`, "status"), "processing");
-    assert.equal(Number(await one(`SELECT available_balance FROM public.profiles WHERE id='${seller}'`, "available_balance")), 4000,
-      "Neither the manual rejection nor the old timeout/failure callback restored reserved funds");
-    assert.equal(await one("SELECT count(*)::int AS n FROM public.audit_logs", "n"), 0,
-      "Aborted settlement must not leave a false paid/failed audit entry");
+    assert.equal(await balance(), 2500, "No ambiguous outcome restored reserved funds");
     const confirmed = await one(finalize("success", "TKE7ST0001"), "result") as Record<string, any>;
     assert.equal(confirmed.status, "completed");
     assert.equal((await one(finalize("success", "TKE7ST0001"), "result") as Record<string, any>).changed, false);
-    await assert.rejects(db.query(`UPDATE public.seller_withdrawals
-      SET b2c_conversation_id='DIFFERENT' WHERE id='${id(3001)}'`),
+    await assert.rejects(db.query(`UPDATE public.seller_withdrawals SET b2c_conversation_id='DIFFERENT' WHERE id='${id(3001)}'`),
       /provider identifiers cannot be replaced/);
-    assert.equal(Number(await one(`SELECT available_balance FROM public.profiles WHERE id='${seller}'`, "available_balance")), 4000);
+    assert.equal(await balance(), 2500);
   } finally {
     await db.close();
   }
@@ -492,6 +503,8 @@ test("escrow write-boundary rejects premature swap release and open-dispute rele
       WHERE order_id='${fullLegacySwapOrder}';`);
     await db.exec(fs.readFileSync(path.join(process.cwd(),
       "supabase/migrations/20261202114315_safe_scheduled_decisions.sql"), "utf8"));
+    await db.exec(fs.readFileSync(path.join(process.cwd(),
+      "supabase/migrations/20261204120000_reopen_guarded_money_flows.sql"), "utf8"));
     assert.equal(((await db.query("SELECT has_function_privilege('authenticated', 'public.guard_escrow_release_proof()', 'EXECUTE') AS allowed"))
       .rows[0] as Record<string, unknown>).allowed, false);
     await db.query("SELECT set_config('request.jwt.claim.role','service_role',false)");
@@ -521,7 +534,7 @@ test("escrow write-boundary rejects premature swap release and open-dispute rele
       "Legacy swap top-ups cannot be labelled as a protected purchase refund");
     await assert.rejects(setState(purchaseOrder, "recall_window"), /Current seller delivery is required/,
       "A purchase order flag without a current vault handover must not credit the seller");
-    await assert.rejects(setState(purchaseOrder, "completed"), /Direct or final seller payout is paused/,
+    await assert.rejects(setState(purchaseOrder, "completed"), /atomic recall-window release/,
       "The old full-release RPC must not bypass the 80/20 recall hold");
     await db.query(`INSERT INTO public.account_deliveries(order_id,delivery_side)
       VALUES('${purchaseOrder}','seller')`);
@@ -542,17 +555,17 @@ test("escrow write-boundary rejects premature swap release and open-dispute rele
     await db.query(`UPDATE public.orders SET status='recall_window' WHERE id='${purchaseOrder}'`);
     await db.query(`UPDATE public.escrow_accounts SET recall_deadline=now()+interval '7 days',
       held_amount=380, initial_release_amount=1520 WHERE order_id='${purchaseOrder}'`);
-    await assert.rejects(setState(purchaseOrder, "completed"), /Direct or final seller payout is paused/,
+    await assert.rejects(setState(purchaseOrder, "completed"), /atomic recall-window release/,
       "An old scheduled/administrator remainder RPC must not release before the recall deadline");
     await db.query(`UPDATE public.escrow_accounts SET recall_deadline=now()-interval '1 day'
       WHERE order_id='${purchaseOrder}'`);
-    await assert.rejects(setState(purchaseOrder, "completed"), /Direct or final seller payout is paused/,
+    await assert.rejects(setState(purchaseOrder, "completed"), /atomic recall-window release/,
       "Even an expired deadline alone does not prove a statement-checked final payout");
     await db.query(`UPDATE public.escrow_accounts SET escrow_state='disputed' WHERE order_id='${purchaseOrder}'`);
     await db.query(`UPDATE public.orders SET status='disputed' WHERE id='${purchaseOrder}'`);
     await assert.rejects(setState(purchaseOrder, "recall_window"), /Current seller delivery is required/,
       "A dispute dismissal cannot resume release by silently crediting the seller");
-    await assert.rejects(setState(purchaseOrder, "completed"), /Direct or final seller payout is paused/,
+    await assert.rejects(setState(purchaseOrder, "completed"), /atomic recall-window release/,
       "A rejected recall claim cannot pay the seller through the legacy RPC");
     await db.query(`UPDATE public.escrow_accounts SET held_amount=0, initial_release_amount=1900,
       released_at=now(), completed_at=now() WHERE order_id='${purchaseOrder}'`);
@@ -573,6 +586,21 @@ test("escrow write-boundary rejects premature swap release and open-dispute rele
     await assert.rejects(db.query(`UPDATE public.account_deliveries SET delivered_at=now()
       WHERE order_id='${fullLegacySwapOrder}' AND delivery_side='buyer'`), /vault replacement refused/,
       "A stale swap delivery must not change the vault after the order closes");
+
+    // Reopened 2026-12-04: the atomic recall-window release is admitted once the
+    // deadline has elapsed, the reserve is positive, no claim/dispute is open,
+    // and the RPC's internal-ledger marker is set. A direct write without the
+    // marker is still refused (asserted above).
+    await db.exec(`INSERT INTO public.listings(id,seller_id,status) VALUES('${id(50)}','${seller}','in_escrow');
+      INSERT INTO public.orders(id,order_number,listing_id,buyer_id,seller_id,status,order_type)
+        VALUES('${id(60)}','EFM-60','${id(50)}','${buyer}','${seller}','recall_window','purchase');
+      INSERT INTO public.escrow_accounts(order_id,buyer_id,seller_id,escrow_state,net_amount,held_amount,initial_release_amount,recall_deadline,delivered_at)
+        VALUES('${id(60)}','${buyer}','${seller}','recall_window',1900,380,1520,now()-interval '1 day',now()-interval '3 days');`);
+    await db.query("SELECT set_config('app.internal_ledger_op','true',false)");
+    await setState(id(60), "completed");
+    assert.equal(((await db.query(`SELECT escrow_state FROM public.escrow_accounts
+      WHERE order_id='${id(60)}'`)).rows[0] as Record<string, unknown>).escrow_state, "completed",
+      "The atomic remainder release completes a clean, expired recall window");
   } finally {
     await db.close();
   }

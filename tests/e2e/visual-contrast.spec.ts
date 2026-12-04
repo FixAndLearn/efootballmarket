@@ -855,9 +855,10 @@ test("Interactive upgrades — Notifications Center bell and visible-tab toast s
 });
 
 test("Interactive upgrades — pricing, escrow, legal, footer & safety routes behave accurately", async ({ page }) => {
-  if (process.env.PLAYWRIGHT_BASE_URL) {
-    test.slow();
-  }
+  // This flow visits eight routes (pricing, escrow, privacy, terms, policies,
+  // about, login, scammer-check) plus a 404; give it the same extended budget as
+  // the other multi-route interactive audits so it is not flaky at the 30s default.
+  test.slow();
   await applyThemeBeforeLoad(page, "light");
 
   // 1. Live Fee & Payout Calculator on /pricing

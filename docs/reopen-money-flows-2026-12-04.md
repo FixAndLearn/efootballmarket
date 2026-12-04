@@ -1,0 +1,78 @@
+# Reopening paused money flows — 2026-12-04
+
+Owner authorization: **"REOPEN PAUSED FLOWS NOW THEN HANDLE 3"** (2026-12-04).
+This records what was reopened, what stays paused, and how operators must handle
+payouts. It supersedes the 2026-12-02 blanket pause for the flows listed below.
+
+## What was reopened
+
+### 1. Seller M-Pesa withdrawals (board priority 1)
+- **Request** (`POST /api/withdrawals`): restored. Reserves the seller's available
+  balance atomically through `request_seller_withdrawal` (idempotent, rate-limited,
+  min/max enforced). No direct balance writes.
+- **Admin review** (`PATCH /api/admin/withdrawals`):
+  - **Reject & Restore** — only a *never-dispatched* `pending` request. Restores the
+    reserve atomically via `review_seller_withdrawal`.
+  - **Record Paid** — manual completion. The operator has already sent the M-Pesa
+    transfer externally and records its real receipt. Atomic via the new
+    `complete_seller_withdrawal_manual` RPC (status + reference move together;
+    reference is normalized to uppercase, 4–64 chars). Only `pending` requests.
+  - **Send Auto B2C** — only shown when Daraja B2C is configured. Production has no
+    B2C credentials, so the desk runs in **Manual Payout Mode**: send funds via
+    M-Pesa, then **Record Paid** with the receipt.
+- **UI**: seller `WithdrawModal` + `EarningsWithdrawSection` + earnings page and the
+  admin `AdminWithdrawalsTab` (Reject & Restore / Record Paid modals) restored.
+
+### 2. Final escrow remainder release (board priority 2)
+- `EscrowService.releaseRemainder` restored; admin order monitor
+  `release_expired_escrow` shortcut reopened **for `recall_window` orders only**.
+- The atomic `release_escrow_remainder` RPC + the `guard_escrow_release_proof`
+  trigger require: purchase order, `recall_window → completed`, **recall deadline
+  elapsed**, a positive held reserve, the RPC's internal-ledger marker, and **no
+  open recall claim or dispute**. Admins can no longer release before the deadline
+  or pay 100% early. The 80/20 recall hold is preserved.
+- The housekeeping cron still **defers** due remainders for operator review (it does
+  not auto-release); release is an explicit admin action after the window closes.
+
+## What stays paused (and why)
+- **Swaps** (credential delivery, top-up release, swap settlement, swap-confirm):
+  there is still no atomic dual-listing settlement protocol. The DB swap gate
+  (`guard_escrow_release_proof`) and the app branches remain fail-closed.
+- **Order cancellation** (`cancel_abandoned_order`, buyer `cancel_unpaid`): an
+  unclaimed Manual Till transfer may still have arrived; reconcile the statement
+  first.
+- **Receipt rejection** (`reject_manual_payment`): never mark an in-flight payment
+  failed or ask a buyer to pay again while a claim is in flight.
+- **Recall-claim seller payout** and **manual receipt approval**: unchanged.
+
+## Database migration
+`supabase/migrations/20261204120000_reopen_guarded_money_flows.sql` (applied to
+production `fdnflvbknoopethbihns` on 2026-12-04, transactional):
+- Replaces `guard_ambiguous_seller_payout` with precise rules: INSERT only via the
+  atomic request RPC (ledger marker); provider identifiers immutable; terminal
+  states final; `pending→processing/rejected/completed` admitted;
+  `processing→pending/rejected` blocked (a timeout is not proof no transfer occurred).
+- Adds `complete_seller_withdrawal_manual` (service-role only, atomic, audited).
+- Replaces the blanket "final seller payout is paused" branch of
+  `guard_escrow_release_proof` with the precise deadline-gated atomic release rule.
+  Swap gate, refund-reserve guard and current-delivery guard are unchanged.
+
+Rehearsal: `supabase/ops/20261204/verify-reopen-dry-run.mjs` (PGlite, **31/31 PASS**)
+exercises the real atomic RPCs against the new guards. The unit suite
+(`npm test`, **136/136 PASS**) covers the routes, migration guards and site copy.
+
+## Operator payout procedure (Manual Payout Mode)
+1. Seller requests a withdrawal from **Payouts & Earnings**; the reserve is held.
+2. Admin opens **Admin → Withdrawals**, reviews the pending request.
+3. Admin sends the KES amount to the seller's M-Pesa number externally.
+4. Admin clicks **Record Paid** and enters the real M-Pesa transaction reference.
+   The payout completes atomically with that reference and an audit entry.
+5. If the request should not be paid, **Reject & Restore** returns the reserve.
+6. Never re-send a payout or restore a reserve for an in-flight (`processing`)
+   request based on a timeout — reconcile the Safaricom statement first.
+
+## Accepted risk
+The Vercel `PAYWAVE_API_KEY` cannot be rotated by the owner and remains at its
+2026-11-27 value (owner decision 2026-12-04). Incoming Paywave settlement continues
+to use it; webhook signature verification (`PAYWAVE_WEBHOOK_SECRET`) remains the
+mitigation. Do not block work on rotation.

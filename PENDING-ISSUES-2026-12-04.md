@@ -1,0 +1,118 @@
+# eFootballMarket — full project review & pending issues
+
+**Date:** 2026-12-04 · **Reviewed branch:** `arena/f26eb35b-efootballmarket` (= `main` @ `35723c2`, 2026-11-25)
+**Method:** read-only. Repo inspection, `npm run typecheck` / `lint` / `audit`, live Supabase catalog + operational queries (production `fdnflvbknoopethbihns`, staging `dxaodfhpejskidjhqmhf`), Vercel deployment metadata, GitHub PR/CI state, live page fetch. **No writes to production, no payments, no code changes.**
+
+---
+
+## 1. What the project is
+
+Kenyan eFootball account marketplace at **www.efootballmarket.co.ke** — Next.js App Router + Supabase (auth/Postgres/storage) + Vercel, with M-Pesa escrow checkout (Till `1572931`), seller B2C withdrawals, and Resend email.
+
+Built and live (verified in code and DB): listings with offers/swaps, escrow with 24h inspection + **7-day recall window and partial release**, seller tiers with permanent recall flags, listing fingerprinting + image-reuse/screenshot verification, tournaments with paid seats, scammer registry, news/editorial guides, wanted requests, private support cases, invite/referral attribution, WhatsApp Channel post queue (manual), notifications center, and a full admin console. Incoming collections were switched to **Paywave** (`INCOMING_PAYMENT_PROVIDER=paywave`); UnifiedPay/Daraja code remains for history/rollback; withdrawals stay on M-Pesa B2C.
+
+**Verified current state**
+
+| Thing | State |
+|---|---|
+| Vercel production | `dpl_HYUup3jjZWaazc9CPdRyABAyB96v` READY/PROMOTED, built from **`aa720a3` (2026-12-02) on `arena/8bf10c84-efootballmarket`** — the draft-PR branch, **not `main`** |
+| Latest PR preview | `d3c7fae` (2026-12-03), CI green (tests, typecheck, lint, Playwright; live-URL audit skipped) |
+| GitHub | **PR #1 “Deploy trust, referrals, editorial and financial safeguards” — OPEN, DRAFT, MERGEABLE**, 100 files vs main (417-file cumulative diff incl. assets), merge-base = main HEAD |
+| Supabase production | ACTIVE_HEALTHY, Postgres 17.11, 41 migrations recorded, latest `20261202212019_unlinked_callback_inbox` |
+| Supabase staging | Created 2026-12-03, **only 1 migration** (`staging_unlinked_callback_inbox`) — not a production-schema copy |
+| Local `main` health | typecheck ✅ lint ✅ — but `npm audit --omit=dev`: **1 critical + 2 high** (Next 14.2.x incl. image-optimizer RCE advisories, nested PostCSS, Zod). Fixed only on the PR branch (Next 15.5.29, Zod 4.6.7, PostCSS override → audit clean) |
+| Live data | 28 published / 3 draft / 12 archived / 5 sold listings · 5 completed orders · 51 cancelled · 5 completed payments / 9 failed · 4 completed withdrawals / 1 rejected · 2 tournament payments · 1 approved Trust Check · **0** open disputes, recall claims, support cases, reports · callback inbox empty · all wallet balances 0.00 |
+| Auth config | site URL + redirect allowlist correct (www + apex + Vercel previews), Google enabled, Resend SMTP, 8-digit OTP, refresh-token rotation on. Captcha **disabled** |
+
+---
+
+## 2. THE structural issue: production code is not on `main` — ✅ RESOLVED 2026-12-04
+
+> **PR #1 merged** 2026-12-04 20:04 UTC with owner authorization (merge commit `588a707`). Vercel auto-deployed `main` to production: `dpl_C649qXKVEt1jyb2LpPFrEGNbhMw8` **READY/PROMOTED**, aliases www.efootballmarket.co.ke + apex attached, homepage smoke-checked (28 live squads SSR, catalog and trust badges intact). `main` and production are aligned; the paused money flows and v3 gates are unchanged by the merge. Original finding kept below for the record.
+
+Everything since Nov 25 — Paywave, auth/cookie fixes, Next 15 security upgrade, the 134-test suite + CI, admin console v2, support cases, callback inbox, reconciliation safeguards — exists **only on the draft PR #1 branch**. `main` (this checkout) is 417 files behind, and the production DB carries ~25 migrations that `main`'s `supabase/migrations/` doesn't contain.
+
+Consequences:
+- **Deploying `main` today would massively regress production** (old payment code against a newer schema, vulnerable deps, removed features).
+- Any new work branched from `main` (like this branch) starts from stale code and will conflict with what's live.
+- PR #1 stays draft because the financial rehearsal gates (§4) are incomplete — that's deliberate, but the repo/production split is a standing risk while it lasts.
+
+**Action:** either complete the PR gates and merge, or make an explicit, documented risk decision to merge with the money flows still paused (they are hard-paused in code, see §3). Do not deploy `main` as-is. Do not blindly replay `supabase/migrations/` anywhere.
+
+---
+
+## 3. P0 — money flows paused in production (deliberate, needs reconciliation to reopen)
+
+Verified in the deployed source:
+
+1. **New seller withdrawals paused** — `POST /api/withdrawals` returns “New withdrawal requests are paused while M-Pesa payout reconciliation is reviewed.” No sellers currently hold a balance (all 0.00), so nobody is stranded *today*, but this blocks the seller payout story until reopened.
+2. **Swap confirmation + swap top-up release paused** — pending atomic dual-vault + cash top-up settlement design (`/api/escrow/swap-confirm`, `escrowService`).
+3. **Held-remainder (final escrow) release paused** — “Held remainder release is paused pending Escrow Desk reconciliation.” Partial-release holdbacks cannot be paid out yet.
+4. **Listing-clearance v3 + tournament M-Pesa v3 not enabled** — flags default false; the three SQL drafts sit in `supabase/drafts/` unapplied. Rollout gates in `docs/financial-v3-rollout-blockers.md` (PR branch) are unmet: production-schema rehearsal, provider sandbox verification, operational reconciliation/refund/monitoring procedures, residual-risk sign-off. Historically blocked listing checkouts and tournament prompts have **not** been reopened.
+
+### Two concrete in-flight items — ✅ RESOLVED 2026-12-04 (owner confirmed both were unreal tests; scripts applied, verified, audited — see `docs/money-reconciliation-2026-12-04.md`)
+
+| Item | Detail | What to do |
+|---|---|---|
+| Stale pending payment | `751ec525-8f03-4820-8899-04e3e005ddbd` — **KES 1,400**, M-Pesa, created **2026-11-27 22:50 UTC**, no result code; its order `613f9deb…` is already **cancelled** (protocol v1) | Check Paywave/M-Pesa provider records + Till statement for that checkout/phone. If the buyer actually paid → arrange refund/settlement with verified receipt; then close the payment row. Never mark settled from app status alone. |
+| Stale checkout | Order `EFM-MX4WP1U1-299` (`00fb9005…`) — **KES 1,100**, `payment_pending` since **2026-12-01 16:23 UTC**, escrow row `pending`, **no payment row exists** | Confirm with provider that no charge/manual Till transfer happened, then cancel and free the listing. The nightly housekeeping cron deliberately **defers** these to an operator instead of auto-cancelling — it will keep flagging until handled. |
+
+---
+
+## 4. P0 — security items still open
+
+1. **Paywave API key exposure** — owner confirmed rotation at Paywave on 2026-12-04. ⚠️ **NEW REQUIRED ACTION:** Vercel's `PAYWAVE_API_KEY` env var still holds the pre-rotation value (last updated 2026-11-27, verified via Vercel API). If the old key was invalidated, **new Paywave collections will fail authentication**. Update `PAYWAVE_API_KEY` (Production + Preview) in the Vercel dashboard with the rotated key — never paste it into chat — then redeploy (Redeploy latest production deployment, or any new push to `main`). Verify with a small controlled collection afterwards.
+2. **Legacy encryption-key fallback** — `src/lib/encryption/crypto.ts` still contains a hard-coded historical key as a decryption fallback (both branches). Required: inventory which credential rows depend on it → re-encrypt under the managed key → verify backups → remove fallback → rotate. Removing it blind can make handover credentials unrecoverable.
+3. **Vulnerable dependencies on `main`** — 1 critical + 2 high (`next` 14.2.x image-optimizer RCE advisories + nested PostCSS, `zod` < 4.6.6). The PR branch already carries the clean upgrade (Next 15.5.29 / Zod 4.6.7 / PostCSS 8.5.34 override, audit = 0). Merging PR #1 resolves this; until then `main` is not a safe deploy base. Also consider narrowing `next.config.mjs` image remote pattern from `**.supabase.co` to the project's own host.
+4. **Admin hardening** — Supabase captcha is disabled; admin MFA enrollment + AAL2 gate is an open P1 in `docs/page10-release-and-operator-checklist.md` (enroll staff *before* enforcing, so the only admin isn't locked out). Review auth rate limits/anti-bot with real flows.
+
+---
+
+## 5. P1 — infrastructure & verification debt
+
+1. **Migration-ledger mismatch (unresolved)** — `MIGRATION_HISTORY_RECONCILIATION.md` (PR branch): live ledger versions/names don't match several local files (`20261110_*`, date-only `20261117_*` aliases); some live objects exist without ledger rows. Plan of record: schema-only export → classify every local file (applied/partial/superseded/not-applied) → rebuild on a known baseline → only then use supported repair/baseline tooling. **Never insert guessed ledger rows or replay the directory.**
+2. **Staging is not a production clone** — staging has only the callback-inbox migration. Needed before the v3 gates can pass: reviewed **schema-only** export of production (no customer/financial rows), restore into staging while planning around the two inbox objects already there, compare objects/constraints/policies/grants/triggers. Note: Supabase branching was rejected with `402 entitlement_required` (Pro plan) — either upgrade or continue with the manual staging project. Never test financial writes on production.
+3. **Google OAuth session persistence — fixed in code, not confirmed by the reporting user** — cookie host-scope (`.efootballmarket.co.ke`), www canonicalization, header/profile hydration fixes are deployed (live `/login` matches PR source). The acceptance bar from `WEBSITE_QA_READONLY.md` still stands: the same Android Chrome user must see an authenticated header and `/profile` loading after a fresh login. **Get that confirmation.**
+4. **Operator acceptance checklists never executed** (all on the PR branch, all explicitly "not yet performed"):
+   - `docs/page10-release-and-operator-checklist.md` — controlled Google/email signup + consent marker, OTP wrong/expired/resent flows, password recovery, logout under auth outage, SPF/DKIM/DMARC validation, support-case end-to-end with two accounts, staff queue ownership/SLA, **Kenyan counsel review of 18+ self-attestation, KDPA/privacy, consumer/payment and account-transfer wording** (P0).
+   - `docs/notifications-center-release-and-operator-checklist.md` — two-account ownership/privacy tests, toast/bell/inbox single-delivery, native push generic-content check; production delivery remains unverified until recorded.
+   - `docs/trust-safety-editorial-release-checklist.md` — incident lookup/moderation, Trust Check request→approve→revoke transitions, exact admin finance totals vs ledger, controlled payment/refund/recall acceptance.
+5. **Auth-dashboard item from `CORRECTION-LIST.md` ("5 clicks")** — current live auth config looks complete (site URL, allowlist, Google, SMTP, OTP templates). Likely done; confirm against whatever the five clicks were, then close the line item.
+
+---
+
+## 6. P2 — product, content & hygiene
+
+1. **Stale docs on `main`** — README still calls `20261114184511/12` migrations “unapplied local artifacts”; both are applied in production (ledger verified). `CORRECTION-LIST.md` item 5 (regression tests) is satisfied on the PR branch (134 tests + Playwright + CI) but not on `main`. Refresh both after the merge so the next person isn't misled.
+2. **KYC “Coming Soon”** — `/seller/verification` on `main` is a coming-soon page; the PR ships manual **Trust Check** verification instead. Full KYC remains a deliberate product/legal decision, not a bug.
+3. **Remaining competitor gaps** (from `COMPETITOR-RESEARCH.md`, re-checked against code): pre-sale negotiation chat is still absent (offers/swaps exist; chat is order-scoped — if built, reuse `chatFilter`). Price transparency is partially addressed by the PR's `/api/listings/comps` + honest stats-based estimate labeling; a public “what squads cost in Kenya” page is still open. **`.com` name collision** — trademark check (KIPI) and harder Kenya/M-Pesa/KES SEO positioning remain business actions.
+4. **Email-derived handle** — live storefront `/u/edisonkai365gmailcom` predates the OAuth handle fix; the owner should change it (new accounts get neutral `trader_<id>` handles).
+5. **Repo weight** — `main` carries a 16 MB `public/videos/konami-id-escrow-guide.mp4`; the PR replaces it with an animated WebP + CI media guard. Merge fixes the working tree (git history keeps the blob; a history rewrite is optional and disruptive — not recommended casually).
+6. **`BUG F`** — no surviving description anywhere; per the correction list, drop it unless you remember what it was.
+7. **Payment funnel health** — 51 cancelled orders vs 5 completed; 9 failed payments vs 5 completed. The Paywave switch addresses part of this, but watch the success rate after the paused flows reopen; consider a weekly funnel review.
+8. **WhatsApp inbound webhook** — `/api/whatsapp/webhook` exists but no inbound provider is wired (documented as optional in `.env.example`); outbound notices go via Resend. Decide whether to wire it or leave as-is.
+
+---
+
+## 7. Verified done — do not re-open
+
+- Soft-404 defect, robots duplication, archived-listing indexing (AUDIT-2026-11-17) — fixed and live-verified.
+- RLS/grant holes on reviews/profiles; PII read lockdown; service-only table lockdown — applied in production.
+- `/tournaments` SSR + sitemap on-demand revalidation — done.
+- Competitor-research §1–§4, §6 (recall window + partial release, fingerprinting, screenshot/image-reuse verification, seller tiers, checkout reservation) — implemented and in production via the PR branch.
+- Shared runtime state + secure money RPC migrations — **applied** (README on main is wrong).
+- Resend key rotation — closed, not needed (Nov 17).
+- WhatsApp queue tables — applied; UI shipped on PR branch.
+- The 9 `XXX` markers, `{userId}/` upload prefix, bare `catch {}` sweep — reviewed Nov 17, not bugs.
+- Supabase project status flag (`MIGRATIONS_FAILED` noted Dec 1) — project now reports ACTIVE_HEALTHY; the *ledger mismatch* is the part that remains (≠ the status flag).
+
+---
+
+## 8. Suggested order of attack
+
+1. **Reconcile the two in-flight money items** (§3) with provider records — small, concrete, unblocks the cron noise.
+2. **Rotate the Paywave key** if not already done (§4.1).
+3. **Decide PR #1's fate** (§2): complete the staging rehearsal + provider sandbox gates, or explicitly accept merging with money flows paused. Merge → main becomes deployable again, deps become clean, docs get refreshed.
+4. **Schema-only export → staging clone → rehearsal** (§5.1–5.2) — this is the key that unlocks v3, withdrawals, swap settlement and final release, in that monitored order.
+5. **Get the Android Chrome auth confirmation** + run the operator checklists (§5.3–5.4), including the legal review.
+6. Then the P2 product items (pre-sale chat, price transparency page, KYC decision, trademark check).

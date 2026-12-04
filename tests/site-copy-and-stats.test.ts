@@ -68,7 +68,7 @@ test("existing order rooms and lost checkout responses cannot advertise another 
   assert.match(modal, /Status could not be checked\. A transfer may still be in flight/);
 });
 
-test("seller balances are never advertised as immediately withdrawable while B2C reconciliation is paused", () => {
+test("seller balances are withdrawable through reviewed manual M-Pesa payouts, not advertised as instant", () => {
   const guide = source("src/app/seller/guidelines/page.tsx");
   const pricing = source("src/app/pricing/page.tsx");
   const terms = source("src/app/terms/page.tsx");
@@ -76,15 +76,18 @@ test("seller balances are never advertised as immediately withdrawable while B2C
   const dashboard = source("src/components/seller/SellerDashboardView.tsx");
   const staff = source("src/components/admin/AdminWithdrawalsTab.tsx");
   const create = source("src/app/seller/create-listing/page.tsx");
-  assert.match(guide, /M-Pesa withdrawals paused/);
-  assert.doesNotMatch(guide, /Submit a withdrawal request/);
-  assert.match(pricing, /Withdrawals are separate and currently paused/);
-  assert.match(terms, /New seller withdrawal requests, B2C payout dispatch, and automatic balance restoration are paused/);
-  assert.match(earnings, /New withdrawal requests and payouts are paused/);
-  assert.match(dashboard, /Withdrawal Pause Details/);
-  assert.doesNotMatch(dashboard, /Withdraw to M-Pesa|Released to M-Pesa wallet once buyer verifies/);
-  assert.match(staff, /no payout retry or balance restoration/);
-  assert.doesNotMatch(staff, /Send Auto B2C|Reject &amp; Restore|Record Paid/);
+  assert.match(guide, /Reviewed manual M-Pesa withdrawals/);
+  assert.doesNotMatch(guide, /M-Pesa withdrawals paused/);
+  assert.match(pricing, /Withdrawals are separate and processed manually/);
+  assert.match(terms, /reviewed and arranged manually/);
+  assert.doesNotMatch(terms, /withdrawal requests are currently paused/);
+  assert.match(earnings, /reviewed and arranged manually/);
+  assert.doesNotMatch(earnings, /New withdrawal requests and payouts are paused/);
+  assert.match(dashboard, /Withdraw to M-Pesa/);
+  assert.doesNotMatch(dashboard, /Withdrawal Pause Details|Released to M-Pesa wallet once buyer verifies/);
+  assert.match(staff, /Record Paid/);
+  assert.match(staff, /Reject &amp; Restore/);
+  assert.doesNotMatch(staff, /no payout retry or balance restoration/);
   assert.doesNotMatch(create, /Your Net M-Pesa Payout/);
 });
 

@@ -165,12 +165,12 @@ export default async function PriceTransparencyPage() {
         <div className="p-4 rounded-2xl bg-sx-amber-tint/60 border border-sx-amber-border flex items-start gap-2.5">
           <Clock className="w-4 h-4 text-sx-amber-text shrink-0 mt-0.5" />
           <p className="text-xs sm:text-[13px] text-sx-ink-soft">
-            <strong>Withdrawals are separate and currently paused.</strong> A seller
-            balance is not an M-Pesa payment. New withdrawal requests and payout
-            dispatch are paused for provider-statement reconciliation; the configured
-            minimum of <strong>{kes(settings.minWithdrawalAmount)}</strong> does not
-            mean a transfer can be requested now. Existing requests remain visible
-            in Seller Earnings; contact the Escrow Desk before any new payout decision.
+            <strong>Withdrawals are separate and processed manually.</strong> A seller
+            balance is not an M-Pesa payment. Request a withdrawal of at least{" "}
+            <strong>{kes(settings.minWithdrawalAmount)}</strong> from Seller Earnings;
+            the Escrow Desk reviews it, arranges the M-Pesa transfer (or B2C when
+            configured), and records the transaction reference. Existing requests
+            remain visible in Seller Earnings; contact the Escrow Desk before any new payout decision.
           </p>
         </div>
       </section>

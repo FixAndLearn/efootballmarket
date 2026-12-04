@@ -26,7 +26,7 @@ export default async function SellerGuidelinesPage() {
     <StandaloneDocLayout
       badge="Seller Handbook"
       title="Seller Standards & M-Pesa Payout Rules"
-      subtitle="How sellers prepare a Clean Konami ID, verify order funding, complete the 12-hour vault handover, and track balances while new M-Pesa withdrawals are paused for reconciliation."
+      subtitle="How sellers prepare a Clean Konami ID, verify order funding, complete the 12-hour vault handover, track balances, and request reviewed manual M-Pesa withdrawals."
       keyFacts={[
         { value: "KES 0", label: "Free Squad Listing" },
         {
@@ -119,7 +119,7 @@ export default async function SellerGuidelinesPage() {
           <li>
             <strong>Flat Capped Commission:</strong> Listing and relisting cost <strong>KES 0</strong>. When a sale completes, our{" "}
             <strong>{feeSchedule}</strong> seller fee is deducted from the agreed price{feeCap > 0 ? ` — capped at KES ${feeCap.toLocaleString()}` : ""}. Minimum M-Pesa withdrawal is{" "}
-            <strong>KES {settings.minWithdrawalAmount.toLocaleString()}</strong> when requests resume; new requests are paused now. Estimate net proceeds using our{" "}
+            <strong>KES {settings.minWithdrawalAmount.toLocaleString()}</strong>. Estimate net proceeds using our{" "}
             <Link href="/pricing#seller-pays" className="font-semibold text-sx-green-text underline">
               Fee &amp; Payout Calculator
             </Link>
@@ -129,7 +129,7 @@ export default async function SellerGuidelinesPage() {
             <strong>80% Immediate Credit + 20% 7-Day Hold:</strong> When the buyer confirms a verified handover without an open dispute, <strong>80%</strong> of your net payout moves to your available Seller Balance. The remaining <strong>20% stays held for 7 days</strong>. Neither the {settings.escrowInspectionHours}h inspection timer nor the 7-day deadline automatically releases money while scheduled decisions are paused; the Escrow Desk reviews the remainder.
           </li>
           <li>
-            <strong>M-Pesa withdrawals paused:</strong> New requests and payout dispatch are temporarily unavailable while the Escrow Desk reconciles provider transfers. An available balance is not an M-Pesa payment. Existing withdrawal IDs remain visible in <strong>Payouts &amp; Earnings</strong>; contact the Escrow Desk with the ID and receipt rather than requesting another transfer.
+            <strong>Reviewed manual M-Pesa withdrawals:</strong> Request a withdrawal of your available balance from <strong>Payouts &amp; Earnings</strong>. The Escrow Desk reviews each request and arranges the M-Pesa transfer manually (or via B2C when configured), then records the transaction reference. An available balance is not an M-Pesa payment until the transfer is confirmed. An in-flight payout is never reversed on a timeout; track existing withdrawal IDs in <strong>Payouts &amp; Earnings</strong> and contact the Escrow Desk with the ID and receipt rather than requesting another transfer.
           </li>
         </ul>
       </section>

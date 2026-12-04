@@ -404,6 +404,33 @@ function AdminControlCenterContent() {
     }
   };
 
+  const handleWithdrawalAction = async (
+    withdrawalId: string,
+    status: "processing" | "completed" | "rejected",
+    failureReason?: string,
+    manualReference?: string
+  ) => {
+    setActionLoading(true);
+    setFeedback(null);
+    try {
+      const res = await fetch("/api/admin/withdrawals", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ withdrawalId, status, failureReason, manualReference }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to update withdrawal status");
+
+      setFeedback({ type: "success", message: data.message || `Withdrawal updated.` });
+      await loadWithdrawals();
+      emitRefresh();
+    } catch (err: any) {
+      setFeedback({ type: "error", message: err.message });
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
   const handleCopyPhone = (phone: string) => {
     navigator.clipboard?.writeText(phone).catch(() => {});
     setCopiedPhone(phone);
@@ -636,6 +663,10 @@ function AdminControlCenterContent() {
             withdrawals={withdrawals}
             pendingWithdrawalsCount={pendingWithdrawalsCount}
             b2cConfigured={b2cConfigured}
+            actionLoading={actionLoading}
+            onWithdrawalAction={(id, status, reason, ref) =>
+              void handleWithdrawalAction(id, status, reason, ref)
+            }
             onReload={() => void loadWithdrawals()}
           />
         )

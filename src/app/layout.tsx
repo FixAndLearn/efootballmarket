@@ -1,5 +1,10 @@
 import type { Metadata, Viewport } from "next";
-import { Inter, Space_Grotesk, JetBrains_Mono } from "next/font/google";
+// Self-hosted variable fonts (Fontsource). These replace next/font/google so the
+// build never fetches fonts from fonts.googleapis.com at build time — that network
+// dependency made production builds fail whenever Google Fonts was unreachable.
+import "@fontsource-variable/inter";
+import "@fontsource-variable/space-grotesk";
+import "@fontsource-variable/jetbrains-mono";
 import "./globals.css";
 import { Header } from "@/components/layout/Header";
 import { Footer } from "@/components/layout/Footer";
@@ -12,27 +17,6 @@ import { SupportHubWidget } from "@/components/support/SupportHubWidget";
 import { LiveNotificationManager } from "@/components/notifications/LiveNotificationManager";
 import { SquadCompareTray } from "@/components/marketplace/SquadCompareTray";
 import { GoogleProfileReminder } from "@/components/auth/GoogleProfileReminder";
-
-const inter = Inter({
-  subsets: ["latin"],
-  variable: "--font-sans",
-  weight: ["400", "500", "600", "700", "800"],
-  display: "swap",
-});
-
-const spaceGrotesk = Space_Grotesk({
-  subsets: ["latin"],
-  variable: "--font-display",
-  weight: ["600", "700"],
-  display: "swap",
-});
-
-const jetbrainsMono = JetBrains_Mono({
-  subsets: ["latin"],
-  variable: "--font-mono",
-  weight: ["500", "600", "700"],
-  display: "swap",
-});
 
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL || "https://www.efootballmarket.co.ke";
 const DEFAULT_ADSENSE_CLIENT_ID = "ca-pub-5924764989915276";
@@ -158,7 +142,7 @@ export default function RootLayout({
     <html
       lang="en"
       suppressHydrationWarning
-      className={`${inter.variable} ${spaceGrotesk.variable} ${jetbrainsMono.variable}`}
+      className="efm-fonts"
     >
       <head>
         {supabaseOrigin && (
