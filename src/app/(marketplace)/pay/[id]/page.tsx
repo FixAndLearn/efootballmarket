@@ -105,9 +105,10 @@ export default async function DirectPayPage({ params }: DirectPayPageProps) {
           const checked = await admin.rpc("listing_checkout_allowed_v3", { p_listing_id: listing.id });
           if (!checked.error && typeof checked.data === "boolean") { historyVerified = true; priorCheckoutDetected = !checked.data; }
         } else {
-          const checked = await admin.from("orders").select("id", { count: "exact", head: true })
-            .or(`listing_id.eq.${listing.id},swap_buyer_listing_id.eq.${listing.id}`);
-          if (!checked.error && typeof checked.count === "number") { historyVerified = true; priorCheckoutDetected = checked.count > 0; }
+          // Precise clearance shared with the atomic checkout RPC: resolved
+          // cancelled history no longer blocks a fresh checkout.
+          const checked = await admin.rpc("listing_checkout_allowed_v2", { p_listing_id: listing.id });
+          if (!checked.error && typeof checked.data === "boolean") { historyVerified = true; priorCheckoutDetected = !checked.data; }
         }
       }
     } catch {
