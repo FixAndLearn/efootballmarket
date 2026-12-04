@@ -184,9 +184,12 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
         const { data, error } = await admin.rpc("listing_checkout_allowed_v3", { p_listing_id: listing.id });
         if (!error && typeof data === "boolean") { checkoutHistoryVerified = true; hasPriorCheckout = !data; }
       } else {
-        const { count, error } = await admin.from("orders").select("id", { count: "exact", head: true })
-          .or(`listing_id.eq.${listing.id},swap_buyer_listing_id.eq.${listing.id}`);
-        if (!error && typeof count === "number") { checkoutHistoryVerified = true; hasPriorCheckout = count > 0; }
+        // Precise clearance: only unresolved prior history blocks checkout. A
+        // cancelled purchase with a zero-money escrow and no live/receipted
+        // payment (or a claimed receipt reconciled as no_transfer_found) is
+        // buyable again. Shares the atomic RPC's predicate.
+        const { data, error } = await admin.rpc("listing_checkout_allowed_v2", { p_listing_id: listing.id });
+        if (!error && typeof data === "boolean") { checkoutHistoryVerified = true; hasPriorCheckout = !data; }
       }
     } catch {
       // An unavailable history check blocks the public CTA. Checkout's

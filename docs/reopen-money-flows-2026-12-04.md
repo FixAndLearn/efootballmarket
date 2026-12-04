@@ -71,6 +71,35 @@ exercises the real atomic RPCs against the new guards. The unit suite
 6. Never re-send a payout or restore a reserve for an in-flight (`processing`)
    request based on a timeout — reconcile the Safaricom statement first.
 
+## Listing checkout clearance (follow-up, 2026-12-04)
+
+The marketplace was still showing **"Prior Checkout Under Reconciliation"** on
+published listings whose only history was long-cancelled, zero-money checkouts.
+Both the listing/checkout pages and the atomic RPCs
+(`create_protected_purchase_order_v2`, `reserve_protected_purchase_checkout_v2`)
+refused ANY listing with even one prior order — a blunt pause-era rule.
+
+`supabase/migrations/20261204150000_reopen_resolved_listing_checkout.sql`
+(applied to production `fdnflvbknoopethbihns`) replaces that with a precise
+shared predicate `listing_history_blocks_checkout(listing, exclude_order)`. A
+prior order blocks re-checkout ONLY if it is still live or could carry money:
+- a non-cancelled order, any swap involvement, or a non-purchase order;
+- an escrow that holds money or shows any release/delivery/confirmation;
+- a payment that is non-terminal (pending/processing/completed), carries a real
+  M-Pesa receipt or a marketplace settlement receipt, or carries a buyer-claimed
+  receipt that has **not** been reconciled as `no_transfer_found`.
+
+A cancelled purchase with a cancelled/zero escrow and failed/cancelled payments
+(or a claimed receipt the Escrow Desk reconciled as no transfer) is buyable
+again. The display RPC `listing_checkout_allowed_v2` shares the predicate so the
+UI and the atomic RPC agree. Verified against production: all 12 affected
+published listings (including reconciled cases A `c4991de1` and B `ea667c18`)
+return allowed; a live order still blocks. The reservation lock, published gate,
+swap pause, provider-confirmed settlement and the opt-in v3 attested clearance
+are unchanged. Residual risk (a late Manual Till transfer for an old cancelled
+order) is contained: settlement matches the specific order/payment, so it cannot
+hijack a new order and lands in the callback inbox for reconciliation.
+
 ## Accepted risk
 The Vercel `PAYWAVE_API_KEY` cannot be rotated by the owner and remains at its
 2026-11-27 value (owner decision 2026-12-04). Incoming Paywave settlement continues
