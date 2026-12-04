@@ -137,6 +137,18 @@ Tests: `checkout-retry-safety.test.ts` (taxonomy + route classification), plus v
 reuse cases in `payment-initiation-safety` and `manual-checkout-safety`; the
 site-copy assertions were updated. Suite 148/148, typecheck/lint/build clean.
 
+### Listing-page resume for the viewer's own checkout (follow-up)
+
+The listing page still rendered the viewer's OWN `payment_pending` reservation as
+the hostile "Prior Checkout Under Reconciliation" banner with no resume path, so a
+buyer whose checkout created an order but did not finish paying was locked out of
+the very squad they were trying to buy. The listing page now detects the viewer's
+own pending purchase order and shows a green "Your Checkout Is In Progress" card
+with **Continue to Checkout** (`/pay/[id]`) and **Open My Order Room**; the sticky
+bar shows **Resume Checkout**. Other viewers and genuinely foreign/ambiguous
+history still see the block. The checkout server re-verifies safety on every
+attempt, so this only routes the owner back to the protected flow.
+
 ## Accepted risk
 The Vercel `PAYWAVE_API_KEY` cannot be rotated by the owner and remains at its
 2026-11-27 value (owner decision 2026-12-04). Incoming Paywave settlement continues
