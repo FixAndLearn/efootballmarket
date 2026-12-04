@@ -23,6 +23,18 @@
   authorized humans and remain open P0/P1. Current technical state and an ordered
   operator procedure are in `docs/operator-checklist-item3-2026-12-04.md`. Captcha
   is still disabled and no admin AAL2 gate exists in code yet.
+- **Listing checkout clearance shipped (PR #3, merged `fa0dd11`).** Published
+  listings whose only history is fully resolved cancelled zero-money checkouts are
+  buyable again via the shared predicate `listing_history_blocks_checkout` /
+  `listing_checkout_allowed_v2` (migration `20261204150000`, applied to production).
+  Production `dpl_7smMt2veyqRbzP6Bsz5SEicHP7qn` READY/PROMOTED; listing + checkout
+  pages live-verified. See `docs/reopen-money-flows-2026-12-04.md`.
+- **Checkout-form pause blocks removed (this branch).** The form no longer locks
+  permanently after a failed attempt; retry is evidence-based (`retrySafe`), the
+  service admits resumed atomic v2 orders with clean history, and the Order Room
+  offers a "Complete Payment" path. Active/receipted/ambiguous/manual-intent and
+  legacy-order blocks are preserved. Stale pause copy corrected. Suite 148/148,
+  typecheck/lint/build clean. See `docs/reopen-money-flows-2026-12-04.md`.
 
 ---
 

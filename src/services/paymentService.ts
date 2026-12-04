@@ -2,6 +2,11 @@ import { mpesaClient } from "@/lib/mpesa/client";
 import { AnyCallbackBody, VerifiedMpesaSettlement } from "@/lib/mpesa/types";
 import { isProvenPreProviderFailure } from "@/lib/mpesa/orderPaymentSafety";
 import {
+  PaymentRetryableError,
+  PaymentReconciliationError,
+  tagRetrySafeProviderError,
+} from "@/lib/mpesa/checkoutErrors";
+import {
   amountsMatch,
   isValidSettlementEvidence,
   normalizeMpesaReceiptNumber,
@@ -36,23 +41,32 @@ export class PaymentService {
       .single();
 
     if (orderError || !order) {
-      throw new Error("Order not found.");
+      throw new PaymentRetryableError("Order not found. Please refresh and try again.", "ORDER_NOT_FOUND");
     }
 
     if (order.status !== "payment_pending") {
-      throw new Error(`Order is not in payment_pending status (current: ${order.status})`);
+      throw new PaymentReconciliationError(
+        "This order is no longer awaiting payment. Open your Order Room to see its current status.",
+        "ORDER_NOT_PENDING"
+      );
     }
     if (order.order_type !== "purchase" || order.swap_buyer_listing_id) {
-      throw new Error("Swap top-ups cannot be initiated without atomic dual-listing settlement.");
+      throw new PaymentReconciliationError(
+        "Swap top-ups are paused until both listings and release terms can be locked atomically. No payment was started.",
+        "SWAP_PAUSED"
+      );
     }
 
     const normalizedPhone = mpesaClient.normalizePhoneNumber(rawPhoneNumber);
     if (!/^254[17]\d{8}$/.test(normalizedPhone)) {
-      throw new Error("A valid Kenyan M-Pesa phone number is required.");
+      throw new PaymentRetryableError("A valid Kenyan M-Pesa phone number is required.", "INVALID_PHONE");
     }
     const amount = normalizePositiveAmount(order.total_amount);
     if (amount === null) {
-      throw new Error("Order total is invalid; payment was not started.");
+      throw new PaymentReconciliationError(
+        "This order's total could not be verified. No payment was started; contact the Escrow Desk.",
+        "INVALID_AMOUNT"
+      );
     }
 
     // A distributed order-level claim serializes calls across both checkout
@@ -64,7 +78,10 @@ export class PaymentService {
     }>(paymentLockKey, 300000, 300000);
     if (paymentLock.status === "cached") return paymentLock.response;
     if (paymentLock.status === "in_progress") {
-      throw new Error("A payment request is already processing for this order.");
+      throw new PaymentRetryableError(
+        "A payment request is already processing for this order. Please wait a moment and try again.",
+        "PAYMENT_IN_PROGRESS"
+      );
     }
 
     let providerRequestStarted = false;
@@ -77,10 +94,16 @@ export class PaymentService {
         .eq("id", orderId)
         .maybeSingle();
       if (latestOrderError || !latestOrder) {
-        throw new Error("Could not re-check this order. Payment was not started.");
+        throw new PaymentRetryableError(
+          "Could not verify this order right now. No payment was started; please try again.",
+          "ORDER_RECHECK_FAILED"
+        );
       }
       if (latestOrder.status !== "payment_pending") {
-        throw new Error("This order is no longer awaiting payment.");
+        throw new PaymentReconciliationError(
+          "This order is no longer awaiting payment. Open your Order Room to see its current status.",
+          "ORDER_NOT_PENDING"
+        );
       }
 
       // A recent LIMIT 1 on pending payments can miss an earlier provider
@@ -92,7 +115,10 @@ export class PaymentService {
         .select("id, checkout_request_id, merchant_request_id, status, result_desc, raw_callback", { count: "exact" })
         .eq("order_id", orderId);
       if (historyError || !Array.isArray(paymentHistory) || historyCount !== paymentHistory.length) {
-        throw new Error("Could not verify the complete payment history. No new prompt was started.");
+        throw new PaymentReconciliationError(
+          "Could not verify the complete payment history. No new prompt was started; contact the Escrow Desk.",
+          "HISTORY_UNAVAILABLE"
+        );
       }
       const activePayments = paymentHistory.filter((p) =>
         p.status === "pending" || p.status === "processing"
@@ -100,14 +126,20 @@ export class PaymentService {
       if (activePayments.length > 1) {
         providerRequestStarted = true;
         onStkPushRequestStart?.();
-        throw new Error("Multiple payment attempts need Escrow Desk reconciliation before retrying.");
+        throw new PaymentReconciliationError(
+          "Multiple payment attempts need Escrow Desk reconciliation before retrying.",
+          "MULTIPLE_ACTIVE"
+        );
       }
       if (activePayments.length === 1) {
         if (paymentHistory.some((p) => p !== activePayments[0] &&
             !isProvenPreProviderFailure(p))) {
           providerRequestStarted = true;
           onStkPushRequestStart?.();
-          throw new Error("Another payment attempt may still settle. Reconcile every attempt with the Escrow Desk before responding to a prompt.");
+          throw new PaymentReconciliationError(
+            "Another payment attempt may still settle. Reconcile every attempt with the Escrow Desk before responding to a prompt.",
+            "AMBIGUOUS_HISTORY"
+          );
         }
         const existingCheckoutId = String(activePayments[0].checkout_request_id || "");
         if (existingCheckoutId && !String(existingCheckoutId).startsWith("MANUAL-")) {
@@ -122,22 +154,33 @@ export class PaymentService {
         // cannot be safely replaced with a fresh STK request.
         providerRequestStarted = true;
         onStkPushRequestStart?.();
-        throw new Error("A payment attempt is still being reconciled for this order. Contact support before retrying.");
+        throw new PaymentReconciliationError(
+          "A payment attempt is still being reconciled for this order. Contact support before retrying.",
+          "ACTIVE_ATTEMPT"
+        );
       }
       if (paymentHistory.some((p) => !isProvenPreProviderFailure(p))) {
         providerRequestStarted = true;
         onStkPushRequestStart?.();
-        throw new Error("An earlier payment might still settle. Reconcile it with the Escrow Desk before starting another prompt.");
+        throw new PaymentReconciliationError(
+          "An earlier payment might still settle. Reconcile it with the Escrow Desk before starting another prompt.",
+          "PRIOR_MAY_SETTLE"
+        );
       }
-      // An EXISTING payment_pending order could have displayed Manual Till
-      // details in the legacy checkout without ever saving a payment row.
-      // Neither zero attempts nor a pre-provider STK failure proves no Till
-      // transfer was sent. Only the just-created atomic v2 order may start its
-      // first provider request; a reused Order Room stays on the Desk queue.
-      if (!freshlyCreatedOrder) {
+      // A LEGACY (pre-v2) order could have displayed Manual Till details in the
+      // old checkout without ever saving a payment row, so it stays on the Desk
+      // queue. An atomic v2 order never does: its Manual Till flow always records
+      // a durable intent first, and the complete-history checks above already
+      // refuse any in-flight, ambiguous or receipted attempt. A v2 order whose
+      // history is clean (zero attempts or only proven pre-provider failures) may
+      // therefore start its first provider request even when it is resumed.
+      if (!freshlyCreatedOrder && order.checkout_protocol_version !== 2) {
         providerRequestStarted = true;
         onStkPushRequestStart?.();
-        throw new Error("This existing order may have shown Manual Till details. Reconcile it with the Escrow Desk before requesting an STK prompt.");
+        throw new PaymentReconciliationError(
+          "This legacy order may have shown Manual Till details. Reconcile it with the Escrow Desk before requesting an STK prompt.",
+          "LEGACY_ORDER"
+        );
       }
 
       // Create a durable ledger intent BEFORE contacting M-Pesa. A provider call
@@ -156,7 +199,10 @@ export class PaymentService {
         .single();
       if (intentError || !paymentIntent) {
         console.error("Could not create payment intent:", intentError?.message || "no row returned");
-        throw new Error("Could not create a secure payment record. Payment was not started.");
+        throw new PaymentRetryableError(
+          "Could not create a secure payment record. No payment was started; please try again.",
+          "INTENT_NOT_SAVED"
+        );
       }
 
       let response: Awaited<ReturnType<typeof mpesaClient.initiateStkPush>>;
@@ -183,6 +229,10 @@ export class PaymentService {
             .update({ status: "failed", result_desc: "Provider request was not started." })
             .eq("id", paymentIntent.id)
             .eq("status", "pending");
+          // No request reached the provider, so the intent is a proven
+          // pre-provider failure and a retry is safe. Keep the original message
+          // for the operator-facing stkpush route, but tag it retry-safe.
+          tagRetrySafeProviderError(providerError);
         }
         throw providerError;
       }
@@ -192,7 +242,10 @@ export class PaymentService {
         !response.CheckoutRequestID ||
         !response.MerchantRequestID
       ) {
-        throw new Error("Payment provider did not return valid transaction IDs. The pending intent was retained for reconciliation.");
+        throw new PaymentReconciliationError(
+          "Payment provider did not return valid transaction IDs. The pending intent was retained for reconciliation.",
+          "PROVIDER_RESPONSE_INVALID"
+        );
       }
 
       const { data: linkedPayment, error: linkError } = await this.supabase
@@ -208,7 +261,10 @@ export class PaymentService {
         .maybeSingle();
       if (linkError || !linkedPayment) {
         console.error("Provider transaction could not be linked to payment intent:", linkError?.message || "no row updated");
-        throw new Error("The payment prompt may have started, but its ledger link could not be confirmed. Contact support before retrying.");
+        throw new PaymentReconciliationError(
+          "The payment prompt may have started, but its ledger link could not be confirmed. Contact support before retrying.",
+          "PROVIDER_LINK_FAILED"
+        );
       }
 
       const paymentResponse = {

@@ -31,7 +31,7 @@ test("checkout and listing describe manual refund review and the 80\/20 hold wit
   assert.doesNotMatch(listing, /100% M-Pesa refund|instant cancellation|100% protected payout/);
   assert.doesNotMatch(checkout, /Release or 100% Refund|payment stays held safely inside Till/);
   assert.match(listing, /M-Pesa refund is arranged manually/);
-  assert.match(listing, /Final held release paused for review/);
+  assert.match(listing, /Final hold released after the 7-day recall check/);
   assert.doesNotMatch(listing, /80% net now|title: "Pay Till/);
   assert.match(checkout, /An upheld dispute may qualify for a manual refund/);
   assert.doesNotMatch(checkout, /No payment was taken|Release Hold|cancel_unpaid/);
@@ -48,13 +48,17 @@ test("checkout and listing describe manual refund review and the 80\/20 hold wit
   assert.match(source("src/app/terms/page.tsx"), /timer alone does not authorize release/);
 });
 
-test("existing order rooms and lost checkout responses cannot advertise another payment", () => {
+test("checkout retries are evidence-based and lost responses stay locked", () => {
   const checkout = source("src/components/marketplace/DirectCheckoutForm.tsx");
   const room = source("src/components/escrow/OrderEscrowController.tsx");
   const chat = source("src/components/chat/OrderChatBox.tsx");
   const modal = source("src/components/payments/MpesaPaymentModal.tsx");
-  assert.match(checkout, /if \(activeOrderState \|\| createdOrderId \|\| checkoutAttemptUncertain\)/);
-  assert.match(checkout, /setCheckoutAttemptUncertain\(true\)/);
+  // The form only locks on genuine uncertainty; a definitive no-payment server
+  // response (retrySafe) re-enables the pay button, while a lost/ambiguous
+  // response keeps it locked. The server re-verifies safety on every attempt.
+  assert.match(checkout, /if \(checkoutAttemptUncertain\)/);
+  assert.match(checkout, /retrySafe = data\?\.retrySafe === true/);
+  assert.match(checkout, /setCheckoutAttemptUncertain\(!retrySafe\)/);
   assert.match(checkout, /setActiveOrderState\(\{/);
   assert.doesNotMatch(checkout, /Existing unpaid hold|No payment was taken/);
   assert.match(checkout, /Original Checkout: Reconcile Before Paying/);
@@ -138,6 +142,6 @@ test("blocked listing actions and payment guidance agree with current safety pau
   assert.match(detail, /checkoutBlocked=\{!checkoutHistoryVerified \|\| hasPriorCheckout \|\| Boolean\(listing.reserved_until\)\}/);
   assert.match(sticky, /checkoutBlocked \? \(/);
   assert.match(sticky, /Contact Escrow Desk/);
-  assert.match(browse, /seller payouts are currently paused/);
+  assert.match(browse, /reviewed manual M-Pesa withdrawals/);
   assert.doesNotMatch(browse, /Pay into M-Pesa Till/);
 });

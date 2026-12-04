@@ -45,6 +45,14 @@ export interface ActivePendingCheckoutOrder {
   created_at: string;
   checkout_request_id?: string | null;
   hasPaymentAttempt?: boolean;
+  /**
+   * True when the order carries at least one attempt that is NOT a proven
+   * pre-provider failure (an active STK, a Manual Till intent, a receipted or
+   * ambiguous attempt). Such an order must be reconciled, not re-paid. A clean
+   * atomic v2 order (zero attempts, or only proven pre-provider failures) is
+   * false and may be completed/retried; the server re-verifies on every attempt.
+   */
+  hasUnresolvedAttempt?: boolean;
 }
 
 interface DirectCheckoutFormProps {
@@ -78,7 +86,12 @@ export function DirectCheckoutForm({
   const [phoneTouched, setPhoneTouched] = useState(false);
   const [loading, setLoading] = useState(false);
   const [manualReserving, setManualReserving] = useState(false);
-  const [checkoutAttemptUncertain, setCheckoutAttemptUncertain] = useState(false);
+  // Start locked only when the resumed order already carries an unresolved
+  // attempt. A clean order (or a fresh checkout) starts unlocked; the server
+  // re-verifies safety on every attempt and tells us if a retry is allowed.
+  const [checkoutAttemptUncertain, setCheckoutAttemptUncertain] = useState(
+    Boolean(activePendingOrder?.hasUnresolvedAttempt)
+  );
   const [error, setError] = useState("");
   const [copiedField, setCopiedField] = useState<"" | "link" | "till" | "amount">("");
 
@@ -87,6 +100,7 @@ export function DirectCheckoutForm({
   );
   useEffect(() => {
     setActiveOrderState(activePendingOrder);
+    setCheckoutAttemptUncertain(Boolean(activePendingOrder?.hasUnresolvedAttempt));
   }, [activePendingOrder]);
 
   const [activeOffer, setActiveOffer] = useState<ListingOffer | null>(() =>
@@ -441,16 +455,15 @@ export function DirectCheckoutForm({
       setError("Enter a valid Kenyan mobile number (e.g. 0712 345 678 or 0110 123 456).");
       return;
     }
-    if (activeOrderState || createdOrderId || checkoutAttemptUncertain) {
-      setError("An earlier checkout may have created an order or started a transfer. Even without a saved attempt, Manual Till details may have been shown. Check your Order Room or ask the Escrow Desk to reconcile; do not request another payment.");
+    if (checkoutAttemptUncertain) {
+      setError("An earlier checkout for this squad may still settle. Do not request another STK prompt; check your Order Room or ask the Escrow Desk to reconcile any transfer.");
       return;
     }
 
-    // A lost response does not prove the protected order or provider request
-    // was never created. Keep this tab closed to new transfers until the
-    // original attempt is checked in the Order Room.
-    setCheckoutAttemptUncertain(true);
     setLoading(true);
+    // The outcome starts unknown. Only a structured server response can prove it
+    // is safe to retry; a lost network response keeps this tab locked.
+    let retrySafe = false;
     try {
       const res = await fetch("/api/payments/direct-checkout", {
         method: "POST",
@@ -464,19 +477,26 @@ export function DirectCheckoutForm({
         }),
       });
 
-      const data = await res.json();
-      if (res.status === 401 || data.requiresAuth) {
+      let data: any = null;
+      try { data = await res.json(); } catch { data = null; }
+
+      if (res.status === 401 || data?.requiresAuth) {
+        retrySafe = true;
         router.push(loginHref);
         return;
       }
       if (!res.ok) {
-        if (data.orderId) setCreatedOrderId(data.orderId);
-        throw new Error(data.error || "Could not confirm the original M-Pesa STK request. Do not pay again.");
+        if (data?.orderId) setCreatedOrderId(data.orderId);
+        retrySafe = data?.retrySafe === true;
+        setError(data?.error || "Checkout could not be confirmed. A payment may already be in flight; do not transfer again. Check your Order Room or contact the Escrow Desk.");
+        return;
       }
-      if (!data.orderId || !data.checkoutRequestId) {
-        throw new Error("The checkout response is incomplete. A payment may be in flight; do not request another prompt.");
+      if (!data?.orderId || !data?.checkoutRequestId) {
+        setError("The checkout response is incomplete. A payment may be in flight; do not request another prompt. Check your Order Room.");
+        return;
       }
 
+      retrySafe = true;
       setCreatedOrderId(data.orderId);
       setCreatedOrderNumber(data.orderNumber || "");
       setCheckoutRequestId(data.checkoutRequestId);
@@ -487,13 +507,18 @@ export function DirectCheckoutForm({
         created_at: new Date().toISOString(),
         checkout_request_id: data.checkoutRequestId,
         hasPaymentAttempt: true,
+        hasUnresolvedAttempt: true,
       });
       setCountdown(60);
       setStkStatus("polling");
-    } catch (err: any) {
-      setError(err?.message || "Payment outcome is uncertain. Check your Order Room and M-Pesa SMS; do not start another payment until the Escrow Desk reconciles it.");
+    } catch {
+      // A lost response does not prove the protected order or provider request
+      // was never created. Keep this tab closed to new transfers until the
+      // original attempt is checked in the Order Room.
+      setError("We could not reach the checkout service, so the payment outcome is unknown. Do not transfer again; check your Order Room or contact the Escrow Desk.");
     } finally {
       setLoading(false);
+      setCheckoutAttemptUncertain(!retrySafe);
     }
   };
 
@@ -501,7 +526,7 @@ export function DirectCheckoutForm({
     setError("");
     persistDraft("manual");
 
-    if (activeOrderState || createdOrderId || checkoutAttemptUncertain) {
+    if (checkoutAttemptUncertain) {
       setError("An earlier checkout may already have shown Till instructions. Do not prepare another transfer; submit an existing receipt in its Order Room or contact the Escrow Desk.");
       return;
     }
@@ -517,8 +542,10 @@ export function DirectCheckoutForm({
       return;
     }
 
-    setCheckoutAttemptUncertain(true);
     setManualReserving(true);
+    // A Manual Till intent is unresolved once issued, so success keeps the lock
+    // (no second transfer). Only a definitive no-instruction failure re-enables.
+    let retrySafe = false;
     try {
       const res = await fetch("/api/payments/direct-checkout", {
         method: "POST",
@@ -531,19 +558,24 @@ export function DirectCheckoutForm({
           paymentMode: "manual",
         }),
       });
-      const data = await res.json();
-      if (res.status === 401 || data.requiresAuth) {
+      let data: any = null;
+      try { data = await res.json(); } catch { data = null; }
+      if (res.status === 401 || data?.requiresAuth) {
+        retrySafe = true;
         router.push(loginHref);
         return;
       }
       if (!res.ok) {
-        if (data.orderId) setCreatedOrderId(data.orderId);
-        throw new Error(data.error || "Could not prepare a Manual Till payment attempt.");
+        if (data?.orderId) setCreatedOrderId(data.orderId);
+        retrySafe = data?.retrySafe === true;
+        setError(data?.error || "Could not prepare a Manual Till payment attempt. Do not pay yet; contact the Escrow Desk if you already transferred.");
+        return;
       }
-      const confirmedAmount = Number(data.totalAmount);
-      if (!data.manualMode || !data.orderId || !Number.isFinite(confirmedAmount) ||
+      const confirmedAmount = Number(data?.totalAmount);
+      if (!data?.manualMode || !data?.orderId || !Number.isFinite(confirmedAmount) ||
           confirmedAmount <= 0) {
-        throw new Error("Manual payment attempt or exact order amount could not be confirmed. Do not pay yet.");
+        setError("Manual payment attempt or exact order amount could not be confirmed. Do not pay yet; check your Order Room.");
+        return;
       }
 
       setCreatedOrderId(data.orderId);
@@ -554,13 +586,15 @@ export function DirectCheckoutForm({
         total_amount: confirmedAmount,
         created_at: new Date().toISOString(),
         hasPaymentAttempt: true,
+        hasUnresolvedAttempt: true,
       });
       setManualReadyAmount(confirmedAmount);
       setManualOrderReadyId(data.orderId);
-    } catch (err: any) {
-      setError(err?.message || "Could not prepare a protected order. Do not pay yet; contact the Escrow Desk if you already transferred.");
+    } catch {
+      setError("We could not reach the checkout service, so the order outcome is unknown. Do not pay yet; check your Order Room or contact the Escrow Desk.");
     } finally {
       setManualReserving(false);
+      setCheckoutAttemptUncertain(!retrySafe);
     }
   };
 
@@ -581,7 +615,7 @@ export function DirectCheckoutForm({
         handlePaymentConfirmed(createdOrderId);
       } else if (data.status === "failed") {
         setStkStatus("failed");
-        setError(`${data.resultDesc || "The original STK prompt was not confirmed."} This does not prove no other Till transfer occurred. Do not pay again; contact the Escrow Desk if you transferred.`);
+        setError(`${data.resultDesc || "The original STK prompt was not confirmed."} If you did not enter your PIN you can try again; if you already transferred, do not pay again — submit your receipt or contact the Escrow Desk.`);
       } else {
         setError(
           "Provider still shows pending confirmation. If you just entered your M-Pesa PIN, wait 5 seconds and tap Check Status again—or enter your M-Pesa code below."
@@ -804,9 +838,9 @@ export function DirectCheckoutForm({
                       payablePrice,
                       listing.currency
                     )}. This price change does not make another transfer safe. Contact the Escrow Desk to reconcile the original order.`
-                  : activeOrderState.hasPaymentAttempt
-                  ? "A payment attempt is recorded, but its outcome may still be pending. Check the original Order Room; do not pay twice."
-                  : "No attempt is shown here, but earlier Till instructions may have been displayed. Check the original Order Room or contact the Escrow Desk; do not pay again."}
+                  : checkoutAttemptUncertain
+                  ? "A payment attempt is recorded or its outcome is still unknown. Check the original Order Room; do not pay twice."
+                  : "This order is reserved for you. Complete your payment below to lock escrow, or open the Order Room to check an existing attempt."}
               </span>
             </div>
           </div>
@@ -958,9 +992,9 @@ export function DirectCheckoutForm({
 
               {paymentMethod === "stk" ? (
                 <form onSubmit={handleTriggerPayment} className="p-5 sm:p-6 space-y-4">
-                  {(activeOrderState || createdOrderId || checkoutAttemptUncertain) && (
+                  {checkoutAttemptUncertain && (
                     <div role="alert" className="p-3 rounded-lg bg-sx-amber-tint border border-sx-amber-border text-xs text-sx-amber-text leading-relaxed">
-                      An earlier checkout for this squad may still settle, even if no payment attempt was saved. Do not request a second STK prompt. Check your{" "}
+                      An earlier checkout for this squad may still settle. Do not request a second STK prompt. Check your{" "}
                       {(createdOrderId || activeOrderState?.id) ? (
                         <Link href={`/orders/${createdOrderId || activeOrderState?.id}`} className="font-bold underline">original Order Room</Link>
                       ) : (
@@ -1046,13 +1080,13 @@ export function DirectCheckoutForm({
                     variant="primary"
                     size="lg"
                     className="w-full h-12 text-sm sm:text-base font-bold rounded-lg"
-                    disabled={loading || Boolean(activeOrderState || createdOrderId || checkoutAttemptUncertain) ||
+                    disabled={loading || checkoutAttemptUncertain ||
                       (Boolean(offerId) && !offerLoadComplete)}
                     isLoading={loading}
                   >
                     <Smartphone className="w-4 h-4" />
                     <span>
-                      {activeOrderState || createdOrderId || checkoutAttemptUncertain
+                      {checkoutAttemptUncertain
                         ? "Original Checkout: Reconcile Before Paying"
                         : currentUserId
                         ? `Pay ${formatCurrency(payablePrice, listing.currency)} via M-Pesa`
@@ -1134,7 +1168,7 @@ export function DirectCheckoutForm({
                     />
                   </div>
 
-                  {(activeOrderState || createdOrderId || checkoutAttemptUncertain) && !manualInstructionsReady ? (
+                  {checkoutAttemptUncertain && !manualInstructionsReady ? (
                     <div role="alert" className="p-3 rounded-lg bg-sx-amber-tint border border-sx-amber-border text-sx-amber-text">
                       The original checkout may have started a transfer even if its response was lost. We will not issue another Till instruction. Find the original order in your buyer dashboard to submit any receipt, or ask the Escrow Desk to reconcile it. Do not pay again.
                     </div>

@@ -27,7 +27,7 @@ const FAQ_ITEMS = [
   },
   {
     q: "Can a seller pull back the account after I pay?",
-    a: "Check Link Data, rebind your Konami ID and enable 2FA before confirming. Eligible confirmations may credit 80% to seller balance; final release of the remaining hold is paused for reconciliation. If the account is recovered, file an account-recovery claim in your Order Room immediately.",
+    a: "Check Link Data, rebind your Konami ID and enable 2FA before confirming. Eligible confirmations may credit 80% to seller balance; the remaining hold is released after the 7-day recall window once the release checks pass. If the account is recovered, file an account-recovery claim in your Order Room immediately.",
   },
 ];
 
@@ -66,7 +66,7 @@ export function ListingEscrowTimeline({
       num: "04",
       icon: CheckCircle2,
       title: "Confirm or Dispute",
-      detail: "Final held release paused for review",
+      detail: "Final hold released after the 7-day recall check",
       tone: "text-sx-green-text bg-sx-green-tint border-sx-green-border",
     },
   ];

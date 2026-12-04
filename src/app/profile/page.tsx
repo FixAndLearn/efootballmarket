@@ -464,7 +464,7 @@ function ProfileContent() {
           <div className="border-b border-sx-border pb-3">
             <h2 className="text-base font-bold text-sx-ink font-display">Personal &amp; Payout Details</h2>
             <p className="text-xs text-sx-muted mt-0.5">
-              Your username helps identify your public catalog. Email-like usernames use an email-free storefront link; this phone is used for M-Pesa checkout and, when resumed, seller payouts. New withdrawals are currently paused.
+              Your username helps identify your public catalog. Email-like usernames use an email-free storefront link; this phone is used for M-Pesa checkout and seller payouts. Withdrawals are reviewed and arranged manually.
             </p>
           </div>
 
@@ -532,7 +532,7 @@ function ProfileContent() {
               value={phoneNumber}
               onChange={(e) => setPhoneNumber(e.target.value)}
               leftIcon={<Phone className="w-4 h-4 text-sx-green-text" />}
-              helperText={profileSetupMode ? "Required to finish account setup; used for checkout and future seller payouts (withdrawals paused)" : "Used for STK Push prompts; new seller withdrawals are paused"}
+              helperText={profileSetupMode ? "Required to finish account setup; used for checkout and seller payouts (reviewed manual withdrawals)" : "Used for STK Push prompts and reviewed manual seller withdrawals"}
               required={Boolean(profileSetupMode)}
             />
 

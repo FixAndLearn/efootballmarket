@@ -52,7 +52,7 @@ export default async function EscrowGuaranteePage() {
             <strong>Safaricom PLC vs eFootballMarket Kenya:</strong> Safaricom is the licensed payment processor transferring your KES payment to Till 1572931; Safaricom does not manage orders or arbitrate disputes. eFootballMarket holds received funds in its platform settlement account while your order is open.
           </li>
           <li>
-            <strong>Automated vs Manual Desk Actions:</strong> Verified receipt matching, squad locking, the 12h delivery timer, and the {escrowInspectionHours}h inspection clock are separate from a payout. New seller withdrawal requests and B2C dispatch are paused for reconciliation; an existing request or timeout does not confirm a transfer. Approved buyer refunds under our{" "}
+            <strong>Automated vs Manual Desk Actions:</strong> Verified receipt matching, squad locking, the 12h delivery timer, and the {escrowInspectionHours}h inspection clock are separate from a payout. Seller withdrawal requests are reviewed and arranged manually in Manual Payout Mode (B2C dispatch stays gated on provider configuration); an existing request or timeout does not confirm a transfer. Approved buyer refunds under our{" "}
             <Link href="/dispute-policy" className="font-semibold text-sx-green-text underline">
               Refund &amp; Dispute Policy
             </Link>{" "}

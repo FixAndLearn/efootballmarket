@@ -261,7 +261,7 @@ export default async function BrowsePage({ searchParams }: BrowsePageProps) {
           <p className="text-xs sm:text-sm text-sx-muted flex items-center gap-1.5">
             <ShieldCheck className="w-3.5 h-3.5 text-sx-green-text shrink-0" />
             <span>
-              Follow the protected checkout instructions only when available. Some prior checkouts need reconciliation; seller payouts are currently paused.
+              Follow the protected checkout instructions. Completed purchases release seller payouts through the guarded escrow flow and reviewed manual M-Pesa withdrawals.
             </span>
           </p>
         </div>

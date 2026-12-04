@@ -23,6 +23,7 @@ function fakeDb() {
     countOffset: 0,
     historyError: false,
     isSwap: false,
+    protocolVersion: 1,
     calls: [] as Array<{ table: string; op: string; payload?: any }>,
     from(table: string) {
       const database = this;
@@ -45,6 +46,7 @@ function fakeDb() {
           id: orderId, status: "payment_pending", total_amount: 2000, currency: "KES",
           order_number: "EFM-TEST", order_type: database.isSwap ? "swap" : "purchase",
           swap_buyer_listing_id: database.isSwap ? "66666666-6666-4666-8666-666666666666" : null,
+          checkout_protocol_version: database.protocolVersion,
           listing: { title: "Protected squad" },
         }, error: null };
         if (table === "payments" && op === "select") {
@@ -98,7 +100,7 @@ test("STK never starts without a complete payment history; swaps are blocked bef
     await assert.rejects(pay(db), /complete payment history/);
     db.countOffset = 0;
     db.isSwap = true;
-    await assert.rejects(pay(db), /Swap top-ups cannot be initiated/);
+    await assert.rejects(pay(db), /Swap top-ups are paused/);
     assert.deepEqual(providerCalls, []);
     assert.equal(db.calls.some((call) => call.table === "payments" && call.op === "insert"), false);
   });
@@ -123,12 +125,44 @@ test("Manual Till or old failed provider requests must be reconciled before anot
   }
 });
 
-test("an existing payment-pending order cannot start STK from an empty or pre-provider-only history", async () => {
+test("a legacy payment-pending order cannot start STK from an empty or pre-provider-only history", async () => {
   await withPayment(async (db, providerCalls) => {
-    await assert.rejects(pay(db, false), /existing order may have shown Manual Till details/);
+    db.protocolVersion = 1;
+    await assert.rejects(pay(db, false), /legacy order may have shown Manual Till details/);
     db.history = [{ status: "failed", checkout_request_id: null, merchant_request_id: null,
       raw_callback: null, result_desc: "Provider request was not started." }];
-    await assert.rejects(pay(db, false), /existing order may have shown Manual Till details/);
+    await assert.rejects(pay(db, false), /legacy order may have shown Manual Till details/);
+    assert.deepEqual(providerCalls, []);
+    assert.equal(db.calls.some((call) => call.table === "payments" && call.op === "insert"), false);
+  });
+});
+
+test("a resumed atomic v2 order with a clean history may start its first STK prompt", async () => {
+  await withPayment(async (db, providerCalls) => {
+    db.protocolVersion = 2;
+    // Zero attempts: a v2 order never showed Till details without a durable row.
+    const fresh = await pay(db, false);
+    assert.equal(fresh.checkoutRequestId, "CHK-TEST");
+    assert.deepEqual(providerCalls, ["provider"]);
+    assert.equal(db.calls.filter((call) => call.table === "payments" && call.op === "insert").length, 1);
+  });
+  await withPayment(async (db, providerCalls) => {
+    db.protocolVersion = 2;
+    // Only a proven pre-provider failure: safe to retry even when resumed.
+    db.history = [{ status: "failed", checkout_request_id: null, merchant_request_id: null,
+      raw_callback: null, result_desc: "Provider request was not started." }];
+    const retried = await pay(db, false);
+    assert.equal(retried.checkoutRequestId, "CHK-TEST");
+    assert.deepEqual(providerCalls, ["provider"]);
+  });
+});
+
+test("a resumed atomic v2 order with an unresolved attempt is still blocked", async () => {
+  await withPayment(async (db, providerCalls) => {
+    db.protocolVersion = 2;
+    db.history = [{ status: "pending", checkout_request_id: null,
+      raw_callback: { verification_state: "manual_till_instructions_issued" } }];
+    await assert.rejects(pay(db, false), /reconcil/i);
     assert.deepEqual(providerCalls, []);
     assert.equal(db.calls.some((call) => call.table === "payments" && call.op === "insert"), false);
   });

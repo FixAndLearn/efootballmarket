@@ -98,6 +98,15 @@ export function OrderEscrowController({
   const isSeller = currentUserId === order.seller_id;
   const isParty = isBuyer || isSeller;
   const isSwapOrder = order.order_type === "swap";
+  // A purchase order may still be completed from its checkout page unless its
+  // history needs Desk reconciliation or a receipt claim is already recorded.
+  // The checkout server re-verifies payment safety on every attempt, so this
+  // link only resumes the ORIGINAL order; it never starts a competing payment.
+  const paymentNeedsReconciliation =
+    paymentMeta?.status === "reconciliation_required" ||
+    paymentMeta?.status === "history_unavailable" ||
+    Boolean(paymentMeta?.submittedReceipt);
+  const canCompletePayment = isBuyer && !isSwapOrder && !paymentNeedsReconciliation;
   const sellerDelivered = Boolean(
     order.escrow?.delivered_at || deliveryMeta?.deliveredAt
   );
@@ -467,7 +476,11 @@ export function OrderEscrowController({
               <div>
                 <div className="flex items-center gap-2 flex-wrap">
                   <h3 className="text-base font-bold text-sx-ink font-display">
-                    {isSwapOrder ? "Swap Top-Up Paused" : "Payment Awaiting Reconciliation"}
+                    {isSwapOrder
+                      ? "Swap Top-Up Paused"
+                      : canCompletePayment
+                      ? "Complete Your Payment"
+                      : "Payment Awaiting Reconciliation"}
                   </h3>
                   <span className="text-[10px] font-bold text-sx-amber-text bg-sx-amber-tint px-2 py-0.5 rounded-full border border-sx-amber-border">
                     {isSwapOrder ? "Do Not Send Payment" : "Safaricom Till 1572931"}
@@ -476,14 +489,20 @@ export function OrderEscrowController({
                 <p className="text-xs text-sx-ink-soft mt-0.5">
                   {isSwapOrder
                     ? "Swap top-ups are paused pending dual-listing settlement review. Do not send a new payment; contact the Escrow Desk if you already paid."
-                    : "Do not send another payment from this existing Order Room. A prior Till or STK transfer may still settle without a submitted receipt; check its status or contact the Escrow Desk."}
+                    : canCompletePayment
+                    ? "You have not paid yet. Complete this order from its checkout page to lock escrow. If you already sent a Till or STK transfer, do not pay again — check its status or submit the original receipt below."
+                    : "Do not send another payment for this order. A prior Till or STK transfer may still settle without a submitted receipt; check its status or contact the Escrow Desk."}
                 </p>
               </div>
             </div>
 
             <div className="text-left sm:text-right">
               <span className="text-[11px] text-sx-muted block font-medium">
-                {isSwapOrder ? "Quoted Top-Up (Not Payable Now)" : "Original Order Total · Do Not Resend"}
+                {isSwapOrder
+                  ? "Quoted Top-Up (Not Payable Now)"
+                  : canCompletePayment
+                  ? "Order Total"
+                  : "Original Order Total · Do Not Resend"}
               </span>
               <span className="text-2xl font-black text-sx-green-text font-mono tracking-tight">
                 {formatCurrency(order.total_amount, order.currency)}
@@ -550,7 +569,9 @@ export function OrderEscrowController({
                     1
                   </span>
                   <span className="text-sx-ink-soft text-[11px] leading-tight">
-                    Check the original payment attempt; do not start another STK or Till transfer
+                    {canCompletePayment
+                      ? "Complete this order from its checkout page; do not send a second Till or STK transfer"
+                      : "Check the original payment attempt; do not start another STK or Till transfer"}
                   </span>
                 </div>
                 <div className="p-3 rounded-xl bg-sx-subtle border border-sx-border flex items-start gap-2">
@@ -572,6 +593,18 @@ export function OrderEscrowController({
               </div>}
 
               <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                {canCompletePayment && (
+                  <Link href={`/pay/${order.listing_id}`} className="w-full sm:w-auto">
+                    <Button
+                      variant="primary"
+                      size="md"
+                      className="w-full sm:w-auto font-bold cursor-pointer"
+                    >
+                      <Smartphone className="w-4 h-4 mr-2" />
+                      Complete Payment
+                    </Button>
+                  </Link>
+                )}
                 {!isSwapOrder && (
                   <Button
                     variant="gold"
@@ -986,7 +1019,7 @@ export function OrderEscrowController({
                   <strong>6-digit OTP codes</strong> when prompted.
                 </p>
                 <p className="text-[11px] text-sx-muted">
-                  Once the buyer confirms and the vault and dispute checks pass, 80% of your net payout credits to your Seller Balance. The remaining 20% stays held through the 7-day recall window; scheduled release is paused for reconciliation.
+                  Once the buyer confirms and the vault and dispute checks pass, 80% of your net payout credits to your Seller Balance. The remaining 20% stays held through the 7-day recall window and is released once the Escrow Desk completes the release checks.
                 </p>
               </div>
 
@@ -1161,7 +1194,7 @@ export function OrderEscrowController({
                 <strong className="text-sx-ink">
                   {formatCurrency(heldRecallAmount, order.currency)}
                 </strong>
-                ) stays protected for 7 days. Scheduled release is paused pending Escrow Desk reconciliation.
+                ) stays protected for 7 days and is released once the Escrow Desk completes the release checks.
               </div>
               <div className="flex flex-wrap gap-2.5">
                 <Link href="/dashboard/seller">
