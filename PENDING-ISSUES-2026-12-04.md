@@ -26,7 +26,9 @@ Built and live (verified in code and DB): listings with offers/swaps, escrow wit
 
 ---
 
-## 2. THE structural issue: production code is not on `main`
+## 2. THE structural issue: production code is not on `main` — ✅ RESOLVED 2026-12-04
+
+> **PR #1 merged** 2026-12-04 20:04 UTC with owner authorization (merge commit `588a707`). Vercel auto-deployed `main` to production: `dpl_C649qXKVEt1jyb2LpPFrEGNbhMw8` **READY/PROMOTED**, aliases www.efootballmarket.co.ke + apex attached, homepage smoke-checked (28 live squads SSR, catalog and trust badges intact). `main` and production are aligned; the paused money flows and v3 gates are unchanged by the merge. Original finding kept below for the record.
 
 Everything since Nov 25 — Paywave, auth/cookie fixes, Next 15 security upgrade, the 134-test suite + CI, admin console v2, support cases, callback inbox, reconciliation safeguards — exists **only on the draft PR #1 branch**. `main` (this checkout) is 417 files behind, and the production DB carries ~25 migrations that `main`'s `supabase/migrations/` doesn't contain.
 
@@ -59,7 +61,7 @@ Verified in the deployed source:
 
 ## 4. P0 — security items still open
 
-1. **Paywave API key exposure** — `PAYWAVE_DEPLOY_STEPS.md` records that a screenshot exposed the key; rotation/invalidation via Paywave support is **not confirmed done**. Treat as compromised until rotated.
+1. **Paywave API key exposure** — owner confirmed rotation at Paywave on 2026-12-04. ⚠️ **NEW REQUIRED ACTION:** Vercel's `PAYWAVE_API_KEY` env var still holds the pre-rotation value (last updated 2026-11-27, verified via Vercel API). If the old key was invalidated, **new Paywave collections will fail authentication**. Update `PAYWAVE_API_KEY` (Production + Preview) in the Vercel dashboard with the rotated key — never paste it into chat — then redeploy (Redeploy latest production deployment, or any new push to `main`). Verify with a small controlled collection afterwards.
 2. **Legacy encryption-key fallback** — `src/lib/encryption/crypto.ts` still contains a hard-coded historical key as a decryption fallback (both branches). Required: inventory which credential rows depend on it → re-encrypt under the managed key → verify backups → remove fallback → rotate. Removing it blind can make handover credentials unrecoverable.
 3. **Vulnerable dependencies on `main`** — 1 critical + 2 high (`next` 14.2.x image-optimizer RCE advisories + nested PostCSS, `zod` < 4.6.6). The PR branch already carries the clean upgrade (Next 15.5.29 / Zod 4.6.7 / PostCSS 8.5.34 override, audit = 0). Merging PR #1 resolves this; until then `main` is not a safe deploy base. Also consider narrowing `next.config.mjs` image remote pattern from `**.supabase.co` to the project's own host.
 4. **Admin hardening** — Supabase captcha is disabled; admin MFA enrollment + AAL2 gate is an open P1 in `docs/page10-release-and-operator-checklist.md` (enroll staff *before* enforcing, so the only admin isn't locked out). Review auth rate limits/anti-bot with real flows.
