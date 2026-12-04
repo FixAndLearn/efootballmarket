@@ -107,20 +107,12 @@ export function extractStrengthFromText(text: string): number | null {
 }
 
 /**
- * Optional OCR. `tesseract.js` is not in package.json; if it is absent we fall
- * back to manual review instead of failing the import and breaking the build.
+ * Optional OCR hook. Server verification relies on deterministic SHA-256 +
+ * perceptual hash duplicate blocking and queues unverified screenshots for
+ * admin review rather than spawning heavy WASM workers.
  */
-async function tryOcr(buffer: Buffer): Promise<string | null> {
-  try {
-    const dynamicRequire = eval("require") as NodeRequire;
-    const tesseract = dynamicRequire("tesseract.js");
-    const {
-      data: { text },
-    } = await tesseract.recognize(buffer, "eng");
-    return typeof text === "string" ? text : null;
-  } catch {
-    return null;
-  }
+async function tryOcr(_buffer: Buffer): Promise<string | null> {
+  return null;
 }
 
 /**

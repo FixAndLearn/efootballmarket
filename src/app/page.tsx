@@ -5,26 +5,33 @@ import {
   WhatsAppIcon,
   WhatsAppChannelBanner,
 } from "@/components/support/WhatsAppSupport";
-import Image from "next/image";
-import { createServerSupabaseClient } from "@/lib/supabase/server";
-import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
-import { ListingService } from "@/services/listingService";
-import { TournamentService } from "@/services/tournamentService";
-import { NewsService } from "@/services/newsService";
+import {
+  getCachedCommunitySnapshot,
+  getCachedHomeListings,
+  getCachedPlatformMetrics,
+  getCachedPublishedGuides,
+  getCachedRecentActivity,
+  PlatformMetricsSnapshot,
+} from "@/lib/cache/publicHomepageCache";
+import {
+  computeHomeHeroStats,
+  formatRelativePulseTime,
+  PublicActivityEvent,
+  selectSpotlightSquads,
+} from "@/lib/home/homepageInsights";
+import { countMatchingListingsForWanted } from "@/lib/marketplace/listingFilters";
 import { Listing, NewsArticle, Tournament, WantedRequest } from "@/types/database";
+import { HeroSpotlightDeck } from "@/components/home/HeroSpotlightDeck";
 import { HomeSquadCatalog } from "@/components/home/HomeSquadCatalog";
+import { EscrowInteractivePreview } from "@/components/home/EscrowInteractivePreview";
+import { LiveActivityPulse } from "@/components/home/LiveActivityPulse";
 import { SmartSearchBar } from "@/components/marketplace/SmartSearchBar";
 import { RecentlyViewedRow } from "@/components/marketplace/RecentlyViewedRow";
 import { QuietAlertOptIn } from "@/components/common/QuietAlertOptIn";
 import { getCategoryLabel } from "@/lib/data/editorialGuides";
-import { Button } from "@/components/ui/Button";
+import { getButtonClasses } from "@/components/ui/Button";
 import { DetailTabLink } from "@/components/ui/DetailTabLink";
-import {
-  formatCurrency,
-  formatSmartListingTitle,
-  getPlatformLabel,
-  getShortPlatformLabel,
-} from "@/lib/utils";
+import { formatCurrency, getPlatformLabel } from "@/lib/utils";
 import {
   ArrowLeftRight,
   ArrowRight,
@@ -32,14 +39,14 @@ import {
   BookOpen,
   Clock,
   Lock,
+  Scale,
   ShieldAlert,
   ShieldCheck,
-  Store,
   Target,
   Trophy,
 } from "lucide-react";
 
-export const revalidate = 0;
+export const revalidate = 30;
 
 export const metadata: Metadata = {
   alternates: {
@@ -48,41 +55,21 @@ export const metadata: Metadata = {
 };
 
 /**
- * Streamed async RSC: Live Tournaments & Buyer Squad Requests.
- * Isolated inside <Suspense> so slower secondary queries never delay the
- * above-the-fold Hero or Available Squads LCP!
+ * Streamed async RSC: Live Tournaments, Buyer Squad Requests & Marketplace Tools.
  */
 async function CommunityActivitySection() {
-  const supabase = createServerSupabaseClient();
-  const adminOrUser = hasServiceRoleKey() ? createAdminClient() : supabase;
-
   let tournaments: Tournament[] = [];
   let wantedRequests: WantedRequest[] = [];
+  let homeListings: Listing[] = [];
 
   try {
-    const sbUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
-    const isRealDb = sbUrl && !sbUrl.includes("placeholder-project");
-
-    if (isRealDb) {
-      const [tourneysResult, wantedResult] = await Promise.all([
-        TournamentService.getAllTournaments().catch(() => []),
-        Promise.resolve(
-          adminOrUser
-            .from("wanted_requests")
-            .select("*")
-            .eq("status", "active")
-            .order("created_at", { ascending: false })
-            .limit(3)
-        )
-          .then((r) => (r.data as WantedRequest[]) || [])
-          .catch(() => [] as WantedRequest[]),
-      ]);
-
-      tournaments = (tourneysResult || [])
-        .filter((t) => t.status !== "completed")
-        .slice(0, 3);
-      wantedRequests = wantedResult || [];
-    }
+    const [snapshot, homeFeed] = await Promise.all([
+      getCachedCommunitySnapshot(),
+      getCachedHomeListings(),
+    ]);
+    tournaments = snapshot.tournaments || [];
+    wantedRequests = snapshot.wantedRequests || [];
+    homeListings = homeFeed.listings || [];
   } catch {
     // graceful fallback
   }
@@ -92,15 +79,15 @@ async function CommunityActivitySection() {
 
   return (
     <section className="py-8 sm:py-10 border-t border-sx-border">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
         {hasActiveTournaments || hasActiveWanted ? (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8">
             {/* Active Tournaments Column */}
-            <div className="lg:col-span-6 space-y-4">
+            <div className="lg:col-span-6 space-y-3.5">
               <div className="flex items-center justify-between">
                 <h2 className="text-base sm:text-lg font-bold text-sx-ink font-display flex items-center gap-2">
                   <Trophy className="w-4 h-4 text-sx-green-text" />
-                  <span>Open 1v1 Tournaments</span>
+                  <span>Open 1v1 &amp; Knockout Cups</span>
                 </h2>
                 <Link
                   href="/tournaments"
@@ -111,12 +98,12 @@ async function CommunityActivitySection() {
               </div>
 
               {hasActiveTournaments ? (
-                <div className="space-y-3">
+                <div className="space-y-2.5">
                   {tournaments.map((t) => (
                     <Link
                       key={t.id}
                       href="/tournaments"
-                      className="block rounded-xl bg-sx-subtle border border-sx-border hover:border-sx-green-border p-4 transition-colors"
+                      className="block rounded-xl bg-sx-subtle border border-sx-border hover:border-sx-green-border p-3.5 sm:p-4 transition-colors"
                     >
                       <div className="flex items-center justify-between gap-2 text-xs mb-1">
                         <span className="font-bold text-sx-ink truncate">{t.title}</span>
@@ -139,7 +126,7 @@ async function CommunityActivitySection() {
               ) : (
                 <div className="rounded-xl bg-sx-subtle border border-sx-border p-4 space-y-2.5">
                   <p className="text-xs text-sx-muted">
-                    No open tournament brackets right now. Get notified when the next cup opens:
+                    No open tournament brackets right now. Get alerted when the next cup opens:
                   </p>
                   <QuietAlertOptIn topic="tournament" compact />
                 </div>
@@ -147,7 +134,7 @@ async function CommunityActivitySection() {
             </div>
 
             {/* Active Buyer Requests Column */}
-            <div className="lg:col-span-6 space-y-4">
+            <div className="lg:col-span-6 space-y-3.5">
               <div className="flex items-center justify-between">
                 <h2 className="text-base sm:text-lg font-bold text-sx-ink font-display flex items-center gap-2">
                   <Target className="w-4 h-4 text-sx-amber-text" />
@@ -162,40 +149,64 @@ async function CommunityActivitySection() {
               </div>
 
               {hasActiveWanted ? (
-                <div className="space-y-3">
-                  {wantedRequests.map((req) => (
-                    <Link
-                      key={req.id}
-                      href="/wanted"
-                      className="block rounded-xl bg-sx-subtle border border-sx-border hover:border-sx-amber-border p-4 transition-colors"
-                    >
-                      <div className="flex items-center justify-between gap-2 text-xs mb-1">
-                        <span className="font-bold text-sx-ink line-clamp-1">
-                          {req.title}
-                        </span>
-                        <span className="font-mono font-bold text-sx-amber-text shrink-0">
-                          Budget: {formatCurrency(req.budget_kes, "KES")}
-                        </span>
+                <div className="space-y-2.5">
+                  {wantedRequests.map((req) => {
+                    const match = countMatchingListingsForWanted(homeListings, req);
+                    return (
+                      <div
+                        key={req.id}
+                        className="rounded-xl bg-sx-subtle border border-sx-border hover:border-sx-amber-border p-3.5 sm:p-4 transition-colors space-y-2"
+                      >
+                        <Link href="/wanted" className="block space-y-1">
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <span className="font-bold text-sx-ink line-clamp-1">
+                              {req.title}
+                            </span>
+                            <span className="font-mono font-bold text-sx-amber-text shrink-0">
+                              Budget: {formatCurrency(req.budget_kes, "KES")}
+                            </span>
+                          </div>
+                        </Link>
+                        <div className="flex items-center justify-between gap-2 text-[11px] text-sx-muted">
+                          <span>
+                            {getPlatformLabel(req.preferred_platform)} &middot;{" "}
+                            {req.min_overall_rating}+ OVR
+                          </span>
+                          <div className="flex items-center gap-3 shrink-0">
+                            {match.count > 0 && (
+                              <Link
+                                href={match.browseHref}
+                                className="font-bold text-sx-green-text hover:underline"
+                              >
+                                {match.count} live match{match.count === 1 ? "" : "es"} &rarr;
+                              </Link>
+                            )}
+                            <Link
+                              href="/wanted"
+                              className="font-semibold text-sx-ink hover:text-sx-green-text"
+                            >
+                              Pitch Squad &rarr;
+                            </Link>
+                          </div>
+                        </div>
                       </div>
-                      <div className="flex items-center justify-between text-[11px] text-sx-muted">
-                        <span>
-                          {getPlatformLabel(req.preferred_platform)} &middot;{" "}
-                          {req.min_overall_rating}+ OVR
-                        </span>
-                        <span>Pitch Squad &rarr;</span>
-                      </div>
-                    </Link>
-                  ))}
+                    );
+                  })}
                 </div>
               ) : (
                 <div className="rounded-xl bg-sx-subtle border border-sx-border p-4 flex items-center justify-between gap-3">
                   <p className="text-xs text-sx-muted">
-                    Looking for a specific OVR or Epic card? Post what you want and let sellers come to you.
+                    Looking for a specific OVR or Epic card? Post what you want and let sellers match you.
                   </p>
-                  <Link href="/wanted" className="shrink-0">
-                    <Button variant="outline" size="sm">
-                      Post Request
-                    </Button>
+                  <Link
+                    href="/wanted?post=1"
+                    className={getButtonClasses({
+                      variant: "outline",
+                      size: "sm",
+                      className: "shrink-0",
+                    })}
+                  >
+                    Post Request
                   </Link>
                 </div>
               )}
@@ -222,14 +233,71 @@ async function CommunityActivitySection() {
                   Post your target OVR, players, and KES budget for sellers to match.
                 </span>
               </div>
-              <Link href="/wanted" className="shrink-0">
-                <Button variant="outline" size="sm">
-                  Request a Squad
-                </Button>
+              <Link
+                href="/wanted?post=1"
+                className={getButtonClasses({
+                  variant: "outline",
+                  size: "sm",
+                  className: "shrink-0",
+                })}
+              >
+                Request a Squad
               </Link>
             </div>
           </div>
         )}
+
+        {/* Concise 4-Tile Interactive Utility Bar */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 pt-1">
+          {[
+            {
+              icon: ShieldAlert,
+              title: "Trader Phone Check",
+              desc: "Look up 07.../01... numbers for verified fraud reports before paying.",
+              href: "/scammer-check",
+            },
+            {
+              icon: Target,
+              title: "Post Squad Request",
+              desc: "Set your OVR, players, and KES budget so sellers come to you.",
+              href: "/wanted?post=1",
+            },
+            {
+              icon: Scale,
+              title: "Compare Up to 4 Squads",
+              desc: "See Cost per Epic/BT, Coins, OVR & Konami ID status side by side.",
+              href: "/compare",
+            },
+            {
+              icon: ArrowLeftRight,
+              title: "Swap Preferences (Paused)",
+              desc: "Browse historical trade-in preferences only; new proposals and top-ups are paused.",
+              href: "/browse?swap=1",
+            },
+          ].map((tool) => {
+            const Icon = tool.icon;
+            return (
+              <Link
+                key={tool.title}
+                href={tool.href}
+                className="group p-3.5 sm:p-4 rounded-xl bg-sx-subtle hover:bg-sx-stone border border-sx-border hover:border-sx-green-border transition-colors flex flex-col justify-between gap-2"
+              >
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <Icon className="w-4 h-4 text-sx-green-text shrink-0" />
+                    <ArrowRight className="w-3.5 h-3.5 text-sx-muted group-hover:text-sx-green-text transition-transform group-hover:translate-x-0.5" />
+                  </div>
+                  <h3 className="text-xs sm:text-sm font-bold text-sx-ink font-display group-hover:text-sx-green-text transition-colors">
+                    {tool.title}
+                  </h3>
+                  <p className="text-[11px] text-sx-muted leading-snug">
+                    {tool.desc}
+                  </p>
+                </div>
+              </Link>
+            );
+          })}
+        </div>
       </div>
     </section>
   );
@@ -239,13 +307,9 @@ async function CommunityActivitySection() {
  * Streamed async RSC: Editorial Guides & Platform Updates.
  */
 async function GuidesSection() {
-  const supabase = createServerSupabaseClient();
-  const newsService = new NewsService(supabase);
-
   let articles: NewsArticle[] = [];
   try {
-    const result = await newsService.getPublishedArticles();
-    articles = (result || []).slice(0, 3);
+    articles = await getCachedPublishedGuides();
   } catch {
     articles = [];
   }
@@ -253,7 +317,7 @@ async function GuidesSection() {
   if (articles.length === 0) return null;
 
   return (
-    <section className="py-9 sm:py-10 border-t border-sx-border">
+    <section className="py-8 sm:py-10 border-t border-sx-border">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
           <div>
@@ -262,7 +326,7 @@ async function GuidesSection() {
               <span>eFootball 2027 Blog &amp; Meta Guides</span>
             </h2>
             <p className="text-xs text-sx-muted mt-0.5">
-              Fluid Formation, v6.1 Select Tokens, Dual Link-Up managers, and marketplace checkout safety.
+              Fluid Formation, v6.1 Select Tokens, Dual Link-Up managers, and clean Konami ID handovers.
             </p>
           </div>
           <Link
@@ -274,7 +338,7 @@ async function GuidesSection() {
           </Link>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-5">
           {articles.map((article) => {
             const badge = getCategoryLabel(article.category);
             const readMin = Math.max(
@@ -285,7 +349,7 @@ async function GuidesSection() {
               <Link
                 key={article.id}
                 href={`/news/${article.slug}`}
-                className="group flex flex-col justify-between rounded-xl border border-sx-border hover:border-sx-green-border bg-sx-subtle p-5 transition-colors space-y-3"
+                className="group flex flex-col justify-between rounded-xl border border-sx-border hover:border-sx-green-border bg-sx-subtle p-4 sm:p-5 transition-colors space-y-3"
               >
                 <div className="space-y-2">
                   <div className="flex items-center justify-between text-[11px]">
@@ -319,63 +383,43 @@ async function GuidesSection() {
 }
 
 export default async function HomePage() {
-  const supabase = createServerSupabaseClient();
-  const listingService = new ListingService(supabase);
-
   let listings: Listing[] = [];
   let totalSquads = 0;
+  let listingsLoadError = false;
+  let platformMetrics: PlatformMetricsSnapshot | null = null;
+  let recentActivity: PublicActivityEvent[] = [];
 
-  try {
-    const listingsResult = await listingService
-      .getListings({ limit: 16, sortBy: "newest" })
-      .catch(() => ({ listings: [], totalCount: 0 }));
+  const nowMs = Date.now();
 
-    listings = listingsResult.listings || [];
-    totalSquads = listingsResult.totalCount || listings.length;
-  } catch (err) {
-    console.error("HomePage listings query error:", err);
+  const [listingsOutcome, metricsOutcome, activityOutcome] = await Promise.allSettled([
+    getCachedHomeListings(),
+    getCachedPlatformMetrics(),
+    getCachedRecentActivity(),
+  ]);
+
+  if (listingsOutcome.status === "fulfilled") {
+    listings = listingsOutcome.value.listings || [];
+    totalSquads = listingsOutcome.value.totalCount || listings.length;
+  } else {
+    listingsLoadError = true;
+    console.error("HomePage listings query error:", listingsOutcome.reason);
   }
 
-  // Real platform metrics — no hardcoded numbers. If the RPC is unavailable we
-  // render nothing rather than invent a statistic.
-  let platformMetrics: {
-    published_listings: number;
-    completed_trades: number;
-    registered_traders: number;
-    active_tournaments: number;
-  } | null = null;
-  try {
-    const metricsClient = hasServiceRoleKey() ? createAdminClient() : supabase;
-    const { data, error } = await metricsClient.rpc("get_public_platform_metrics");
-    if (!error && data && typeof data === "object") {
-      const raw = data as Record<string, unknown>;
-      platformMetrics = {
-        published_listings: Number(raw.published_listings ?? 0),
-        completed_trades: Number(raw.completed_trades ?? 0),
-        registered_traders: Number(raw.registered_traders ?? 0),
-        active_tournaments: Number(raw.active_tournaments ?? 0),
-      };
-    }
-  } catch (metricsErr) {
-    console.error("HomePage platform metrics error:", metricsErr);
+  if (metricsOutcome.status === "fulfilled") {
+    platformMetrics = metricsOutcome.value;
+  } else {
+    console.error("HomePage platform metrics error:", metricsOutcome.reason);
   }
 
-  const lowestPrice =
-    listings.length > 0
-      ? Math.min(...listings.map((l) => Number(l.price || 0)).filter((p) => p > 0))
-      : null;
-  const peakOvr =
-    listings.length > 0
-      ? Math.max(...listings.map((l) => Number(l.overall_team_strength || 0)))
-      : null;
+  if (activityOutcome.status === "fulfilled" && Array.isArray(activityOutcome.value)) {
+    recentActivity = activityOutcome.value.map((ev) => ({
+      ...ev,
+      timeLabel: formatRelativePulseTime(ev.occurred_at, nowMs),
+    }));
+  }
 
-  // Top squad with a screenshot for the contextual hero preview card
-  const heroSpotlightSquad =
-    listings.find(
-      (l) =>
-        (l.images?.length || 0) > 0 &&
-        Number(l.overall_team_strength || 0) >= 3100
-    ) || listings[0];
+  const spotlightSquads = selectSpotlightSquads(listings, 4);
+  const heroStats = computeHomeHeroStats(listings, totalSquads);
 
   const homeJsonLd = {
     "@context": "https://schema.org",
@@ -417,150 +461,133 @@ export default async function HomePage() {
         }}
       />
 
-      {/* 1. SQUAD-FIRST HERO SCREEN */}
-      <section className="pt-3 pb-6 sm:pt-8 sm:pb-10">
+      {/* 1. STOCKX-STYLE HERO COMMAND DECK */}
+      <section className="pt-3 pb-5 sm:pt-6 sm:pb-8">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="rounded-3xl bg-sx-subtle border border-sx-border shadow-raised grid grid-cols-1 lg:grid-cols-12 items-stretch overflow-hidden">
-            <div className="lg:col-span-7 min-w-0 p-4 sm:p-9 lg:p-11 flex flex-col justify-between space-y-4 sm:space-y-6">
-              <div className="space-y-3 sm:space-y-4">
-                {totalSquads > 0 && (
-                  <div className="inline-flex flex-wrap items-center gap-2 px-3 py-1 rounded-full bg-sx-canvas border border-sx-border text-[11px] font-medium text-sx-muted">
-                    <span className="w-2 h-2 rounded-full bg-sx-green" />
+            <div className="lg:col-span-7 min-w-0 p-4 sm:p-7 lg:p-9 flex flex-col justify-between space-y-3.5 sm:space-y-4">
+              <div className="space-y-2.5 sm:space-y-3.5">
+                {heroStats.liveCount > 0 && (
+                  <div className="inline-flex flex-wrap items-center gap-x-2 gap-y-1 px-3 py-1 rounded-full bg-sx-canvas border border-sx-border text-[11px] font-medium text-sx-muted">
+                    <span className="w-2 h-2 rounded-full bg-sx-green" aria-hidden="true" />
                     <span className="font-bold text-sx-ink">
-                      {totalSquads} Live Squads
+                      {heroStats.liveCount.toLocaleString("en-KE")} live squads
                     </span>
-                    {lowestPrice ? (
+                    {heroStats.unlinkedCount > 0 && (
                       <>
-                        <span>&middot;</span>
-                        <span>From {formatCurrency(lowestPrice, "KES")}</span>
-                      </>
-                    ) : null}
-                    {peakOvr && peakOvr > 3000 ? (
-                      <>
-                        <span>&middot;</span>
-                        <span className="font-mono font-semibold text-sx-green-text">
-                          Up to {peakOvr} OVR
+                        <span aria-hidden="true">&middot;</span>
+                        <span className="font-semibold text-sx-green-text">
+                          {heroStats.unlinkedCount} unlinked IDs
                         </span>
                       </>
-                    ) : null}
+                    )}
+                    {heroStats.floorPriceKes > 0 && (
+                      <>
+                        <span aria-hidden="true">&middot;</span>
+                        <span className="font-mono">
+                          From KES {heroStats.floorPriceKes.toLocaleString("en-KE")}
+                        </span>
+                      </>
+                    )}
+                    {heroStats.medianPriceKes > 0 && (
+                      <>
+                        <span className="hidden sm:inline" aria-hidden="true">&middot;</span>
+                        <span className="hidden sm:inline font-mono">
+                          Median KES {heroStats.medianPriceKes.toLocaleString("en-KE")}
+                        </span>
+                      </>
+                    )}
                   </div>
                 )}
 
-                <h1 className="text-[27px] sm:text-[40px] lg:text-[46px] font-extrabold font-display tracking-[-0.035em] text-sx-ink leading-[1.08] sm:leading-[1.06] text-balance">
+                <h1 className="text-[26px] sm:text-[36px] lg:text-[42px] font-extrabold font-display tracking-[-0.035em] text-sx-ink leading-[1.08] sm:leading-[1.06] text-balance">
                   Find Your Next eFootball Squad in Kenya.
                 </h1>
 
-                {/* Predictive Squad & Service Search Bar */}
+                {/* Predictive Multi-Token Squad & Phone Check Bar */}
                 <SmartSearchBar variant="hero" />
+                <p className="text-[11px] sm:text-xs text-sx-muted leading-relaxed">
+                  Seller-listed accounts · KES 0 extra buyer fee · Eligible checkout orders include a 24-hour in-game inspection window.
+                </p>
 
-                {/* Quick Filter Pills */}
-                <div className="flex items-center gap-1.5 flex-wrap text-[11px] sm:text-xs">
-                  <span className="text-sx-muted font-medium mr-0.5">Popular:</span>
+                {/* High-Intent Shortcut Pills */}
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar sm:flex-wrap sm:overflow-visible text-[11px] sm:text-xs pb-0.5 sm:pb-0">
+                  <span className="text-sx-muted font-medium mr-0.5 shrink-0">Popular:</span>
                   {[
+                    { label: "Unlinked ID", href: "/browse?konami=unlinked" },
                     { label: "Under KES 1,000", href: "/browse?maxPrice=1000" },
                     { label: "3200+ OVR", href: "/browse?minStrength=3200" },
                     { label: "Android", href: "/browse?platform=android" },
                     { label: "iOS", href: "/browse?platform=ios" },
-                    { label: "Lowest Price", href: "/browse?sortBy=price_asc" },
-                    { label: "Swap Open", href: "/browse?swap=1" },
+                    { label: "Swaps Paused", href: "/browse?swap=1" },
+                    { label: "Scammer Check", href: "/scammer-check" },
                   ].map((pill) => (
                     <Link
                       key={pill.label}
                       href={pill.href}
-                      className="min-h-[32px] inline-flex items-center px-3 py-1 rounded-full bg-sx-stone/80 hover:bg-sx-elevated border border-sx-border-strong/70 hover:border-sx-green-text text-sx-ink font-semibold transition-colors"
+                      className="min-h-[32px] shrink-0 whitespace-nowrap inline-flex items-center px-3 py-1 rounded-full bg-sx-stone/80 hover:bg-sx-elevated border border-sx-border-strong/70 hover:border-sx-green-text text-sx-ink font-semibold transition-colors"
                     >
                       {pill.label}
                     </Link>
                   ))}
                 </div>
+
+                {/* Compact Interactive Spotlight Strip on Mobile */}
+                <HeroSpotlightDeck squads={spotlightSquads} variant="mobile" />
               </div>
 
-              {/* Primary CTAs: Browse Squads beside Sell Your Squad */}
-              <div className="space-y-3 sm:space-y-4 pt-0.5 sm:pt-1">
-                <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2.5 sm:gap-3">
-                  <Link href="/browse" className="w-full sm:w-auto">
-                    <Button
-                      variant="primary"
-                      size="lg"
-                      className="w-full sm:w-auto min-h-[46px] whitespace-nowrap"
-                    >
-                      <span>Browse Squads{totalSquads > 0 ? ` (${totalSquads})` : ""}</span>
-                      <ArrowRight className="w-4 h-4 shrink-0" />
-                    </Button>
+              {/* Primary CTAs + Concise Escrow Strip */}
+              <div className="space-y-2.5 pt-0.5">
+                <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 sm:gap-3">
+                  <Link
+                    href="/browse"
+                    className={getButtonClasses({
+                      variant: "primary",
+                      size: "lg",
+                      className:
+                        "w-full sm:w-auto min-h-[44px] sm:min-h-[46px] px-3 sm:px-6 text-xs sm:text-sm whitespace-nowrap",
+                    })}
+                  >
+                    <span>Browse Squads{totalSquads > 0 ? ` (${totalSquads})` : ""}</span>
+                    <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
                   </Link>
-                  <Link href="/seller/create-listing" className="w-full sm:w-auto">
-                    <Button
-                      variant="outline"
-                      size="lg"
-                      className="w-full sm:w-auto min-h-[46px] whitespace-nowrap"
-                    >
-                      <span>Sell Your Squad</span>
-                    </Button>
+                  <Link
+                    href="/seller/create-listing"
+                    className={getButtonClasses({
+                      variant: "outline",
+                      size: "lg",
+                      className:
+                        "w-full sm:w-auto min-h-[44px] sm:min-h-[46px] px-3 sm:px-6 text-xs sm:text-sm whitespace-nowrap",
+                    })}
+                  >
+                    <span>Sell Your Squad</span>
                   </Link>
                 </div>
 
-                {/* Crisp 1-Line Escrow Trust Bar + New-Tab Detail Link */}
-                <div className="px-3.5 py-2.5 rounded-xl bg-sx-canvas border border-sx-border flex flex-wrap items-center justify-between gap-2 text-xs text-sx-ink-soft">
+                <div className="px-3 py-2 rounded-xl bg-sx-canvas border border-sx-border flex flex-wrap items-center justify-between gap-2 text-xs text-sx-ink-soft">
                   <span className="inline-flex items-center gap-2">
                     <Lock className="w-3.5 h-3.5 text-sx-green-text shrink-0" />
                     <span>
-                      <strong className="text-sx-ink">Marketplace Checkout Hold</strong> · KES 0 Buyer Fee · 24h Login Check
+                      <strong className="text-sx-ink">Till 1572931 Checkout Hold</strong> · KES 0 Buyer Fee · 24h Login Check
                     </span>
                   </span>
                   <DetailTabLink href="/escrow-guarantee">
-                    Detailed Escrow Info
+                    Escrow Info
                   </DetailTabLink>
                 </div>
               </div>
             </div>
 
-            {/* Contextual Hero Media Panel */}
-            <div className="hidden lg:block lg:col-span-5 relative min-h-[360px] bg-sx-elevated border-l border-sx-border rounded-r-2xl overflow-hidden">
-              <Image
-                src="/images/sx-hero-banner.jpg"
-                alt="eFootball Mobile and PlayStation squads in Kenya"
-                fill
-                priority
-                sizes="42vw"
-                className="object-cover object-center"
-              />
-              <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/15 to-transparent pointer-events-none" />
-
-              {heroSpotlightSquad && (
-                <Link
-                  href={`/listings/${heroSpotlightSquad.id}`}
-                  className="group absolute bottom-4 left-4 right-4 p-3.5 rounded-xl bg-black/80 backdrop-blur-md border border-white/15 hover:border-emerald-400/60 transition-colors flex items-center justify-between gap-3"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-wider text-emerald-300 font-bold">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                      <span>
-                        In Stock &middot; {getShortPlatformLabel(heroSpotlightSquad.platform)} &middot;{" "}
-                        {heroSpotlightSquad.overall_team_strength} OVR
-                      </span>
-                    </div>
-                    <p className="text-sm font-bold text-white truncate mt-0.5 font-display">
-                      {formatSmartListingTitle(heroSpotlightSquad)}
-                    </p>
-                  </div>
-                  <div className="text-right shrink-0">
-                    <span className="block text-sm font-extrabold font-mono text-white">
-                      {formatCurrency(heroSpotlightSquad.price, heroSpotlightSquad.currency)}
-                    </span>
-                    <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-emerald-300 group-hover:underline">
-                      <span>Inspect</span>
-                      <ArrowRight className="w-3 h-3" />
-                    </span>
-                  </div>
-                </Link>
-              )}
+            {/* Interactive Desktop Squad Spotlight Deck */}
+            <div className="hidden lg:block lg:col-span-5">
+              <HeroSpotlightDeck squads={spotlightSquads} variant="desktop" />
             </div>
           </div>
         </div>
       </section>
 
-      {/* 2. AVAILABLE SQUADS GRID (With Instant Zero-Reload Category Tabs) */}
-      <section className="py-8 sm:py-10 border-t border-sx-border">
+      {/* 2. AVAILABLE SQUADS GRID (Live Tiers, Hot Players & Instant Sort) */}
+      <section className="py-7 sm:py-9 border-t border-sx-border">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-5">
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
             <div>
@@ -571,19 +598,62 @@ export default async function HomePage() {
                 Compare OVR, Epics, Coins, and KES prices · Buyer pays KES 0 extra fee
               </p>
             </div>
-            <Link
-              href="/browse"
-              className="inline-flex items-center gap-1 text-xs sm:text-sm font-semibold text-sx-green-text hover:underline shrink-0"
-            >
-              <span>Compare All Squads</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </Link>
+            <div className="flex items-center gap-4 shrink-0">
+              <Link
+                href="/browse?matchmaker=1"
+                className="inline-flex items-center gap-1 text-xs sm:text-sm font-semibold text-sx-ink hover:text-sx-green-text hover:underline"
+              >
+                <span>3-Tap Matchmaker</span>
+              </Link>
+              <Link
+                href="/browse"
+                className="inline-flex items-center gap-1 text-xs sm:text-sm font-semibold text-sx-green-text hover:underline"
+              >
+                <span>Full Catalogue</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </Link>
+            </div>
           </div>
 
-          <WhatsAppChannelBanner variant="compact" />
-
           {listings.length > 0 ? (
-            <HomeSquadCatalog listings={listings} totalSquads={totalSquads} />
+            <HomeSquadCatalog
+              listings={listings}
+              totalSquads={totalSquads}
+              nowMs={nowMs}
+            />
+          ) : listingsLoadError ? (
+            <div className="rounded-xl bg-sx-subtle border border-sx-border p-6 flex flex-col md:flex-row items-start md:items-center justify-between gap-5">
+              <div className="space-y-1.5 max-w-lg">
+                <h3 className="text-base font-bold text-sx-ink font-display">
+                  Could not load open squads right now
+                </h3>
+                <p className="text-xs sm:text-sm text-sx-muted leading-relaxed">
+                  We had a temporary connection hiccup fetching live squads. Please refresh or open the full browse catalogue.
+                </p>
+              </div>
+              <div className="w-full md:w-auto flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                <Link
+                  href="/browse"
+                  className={getButtonClasses({
+                    variant: "primary",
+                    size: "md",
+                    className: "w-full sm:w-auto h-10",
+                  })}
+                >
+                  Browse Catalogue
+                </Link>
+                <Link
+                  href="/seller/create-listing"
+                  className={getButtonClasses({
+                    variant: "outline",
+                    size: "md",
+                    className: "w-full sm:w-auto h-10",
+                  })}
+                >
+                  Sell Your Squad
+                </Link>
+              </div>
+            </div>
           ) : (
             <div className="rounded-xl bg-sx-subtle border border-sx-border p-6 flex flex-col md:flex-row items-start md:items-center justify-between gap-5">
               <div className="space-y-1.5 max-w-lg">
@@ -596,107 +666,28 @@ export default async function HomePage() {
               </div>
               <div className="w-full md:w-auto flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
                 <QuietAlertOptIn topic="new_squads" compact />
-                <Link href="/seller/create-listing">
-                  <Button variant="outline" size="md" className="w-full sm:w-auto h-10">
-                    Sell Your Squad
-                  </Button>
+                <Link
+                  href="/seller/create-listing"
+                  className={getButtonClasses({
+                    variant: "outline",
+                    size: "md",
+                    className: "w-full sm:w-auto h-10",
+                  })}
+                >
+                  Sell Your Squad
                 </Link>
               </div>
             </div>
           )}
+
+          <WhatsAppChannelBanner variant="compact" />
         </div>
       </section>
 
-      {/* 2B. RECENTLY INSPECTED SQUADS (Aligned Full-Width Section) */}
+      {/* 3. RECENTLY INSPECTED SQUADS (Returning visitors only) */}
       <RecentlyViewedRow title="Continue Inspecting" minItems={1} />
 
-      {/* 3. OUR MARKETPLACE, ESCROW & CONCIERGE SERVICES */}
-      <section className="py-9 sm:py-11 border-t border-sx-border">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-            <div>
-              <span className="text-[11px] font-bold uppercase tracking-wider text-sx-green-text block mb-1">
-                eFootballMarket Kenya Services
-              </span>
-              <h2 className="text-xl sm:text-2xl font-bold text-sx-ink font-display tracking-tight">
-                Marketplace Tools &amp; Community Services
-              </h2>
-            </div>
-            <Link
-              href="/contact"
-              className="inline-flex items-center gap-1 text-xs font-semibold text-sx-green-text hover:underline"
-            >
-              <span>Book 1-on-1 Concierge Help</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </Link>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {[
-              {
-                icon: Store,
-                title: "Buy & Sell eFootball Squads",
-                desc: "Browse seller-listed Android, iOS, PS5 & PC accounts. Squad stats and player names are seller-provided, not pre-audited; eligible checkout orders include a 24-hour buyer inspection and escrow hold.",
-                cta: "List or Browse Squads",
-                href: "/seller/create-listing",
-              },
-              {
-                icon: Target,
-                title: "Custom Squad Sourcing",
-                desc: "Looking for 3150+ OVR or specific Epics like Gullit, Vieira, or Blitz Curler Son? Post your KES budget and let our desk and participating sellers respond.",
-                cta: "Request Your Dream Squad",
-                href: "/wanted",
-              },
-              {
-                icon: ArrowLeftRight,
-                title: "Marketplace Swap Offers",
-                desc: "Browse squads marked open to swaps and send a proposal from the listing page. A proposal is not an order; only marketplace checkout has buyer protection.",
-                cta: "Browse Swap-Open Squads",
-                href: "/browse?swap=1",
-              },
-              {
-                icon: Trophy,
-                title: "1v1 Matches & Paid Cup Hosting",
-                desc: "Enter competitive 1v1 fixtures or host 4–16 player knockout tournaments for your clan with automated brackets and M-Pesa prize pool custody.",
-                cta: "Explore or Host Cups",
-                href: "/tournaments",
-              },
-              {
-                icon: ShieldAlert,
-                title: "Free Phone Check & Handover Help",
-                desc: "Check any 07.../01... phone number for verified fraud reports before trading, or chat with Brian Okibo's Nairobi desk for Konami ID rebinding support.",
-                cta: "Run Trader Phone Check",
-                href: "/scammer-check",
-              },
-            ].map((srv) => {
-              const Icon = srv.icon;
-              return (
-                <Link
-                  key={srv.title}
-                  href={srv.href}
-                  className="group p-5 rounded-2xl bg-sx-subtle hover:bg-sx-stone border border-sx-border hover:border-sx-green-border transition flex flex-col justify-between space-y-4"
-                >
-                  <div className="space-y-2.5">
-                    <div className="w-9 h-9 rounded-xl bg-sx-canvas border border-sx-border flex items-center justify-center text-sx-green-text group-hover:border-sx-green-border transition-colors">
-                      <Icon className="w-4 h-4" />
-                    </div>
-                    <h3 className="text-sm sm:text-[15px] font-bold text-sx-ink font-display group-hover:text-sx-green-text transition-colors">
-                      {srv.title}
-                    </h3>
-                    <p className="text-xs text-sx-muted leading-relaxed">{srv.desc}</p>
-                  </div>
-                  <span className="inline-flex items-center gap-1 text-xs font-bold text-sx-green-text">
-                    <span>{srv.cta}</span>
-                    <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
-                  </span>
-                </Link>
-              );
-            })}
-          </div>
-        </div>
-      </section>
-
-      {/* 4. COMPACT 4-STEP ESCROW STRIP */}
+      {/* 4. LIVE LEDGER, KPI SNAPSHOT & INTERACTIVE ESCROW SIMULATOR */}
       <section className="py-8 sm:py-9 border-t border-sx-border bg-sx-subtle">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -704,6 +695,9 @@ export default async function HomePage() {
               <h2 className="text-lg sm:text-xl font-bold text-sx-ink font-display">
                 How Buying &amp; Selling Works
               </h2>
+              <p className="text-xs text-sx-muted mt-0.5">
+                Inspect every Order Room stage and test M-Pesa Till 1572931 payout holds before you trade.
+              </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <DetailTabLink href="/escrow-guarantee" variant="pill">
@@ -723,16 +717,16 @@ export default async function HomePage() {
                   value: platformMetrics.published_listings,
                 },
                 {
-                  label: "Completed trades",
+                  label: "Unlinked clean IDs",
+                  value: heroStats.unlinkedCount,
+                },
+                {
+                  label: "Completed escrow trades",
                   value: platformMetrics.completed_trades,
                 },
                 {
                   label: "Registered traders",
                   value: platformMetrics.registered_traders,
-                },
-                {
-                  label: "Active tournaments",
-                  value: platformMetrics.active_tournaments,
                 },
               ].map((stat) => (
                 <div
@@ -750,83 +744,13 @@ export default async function HomePage() {
             </div>
           )}
 
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            {[
-              {
-                num: "01",
-                step: "Pay Till 1572931",
-                desc: "KES 0 extra buyer fee. Funds lock on the platform.",
-              },
-              {
-                num: "02",
-                step: "12h Seller Delivery",
-                desc: "Logins & OTP delivered inside encrypted Order Room.",
-              },
-              {
-                num: "03",
-                step: "24h Login Check",
-                desc: "Verify squad & Link Data = Not Linked, then rebind email.",
-              },
-              {
-                num: "04",
-                step: "Release or Refund",
-                desc: "Confirm to pay seller, or tap Open Dispute for review.",
-              },
-            ].map((item) => (
-              <div
-                key={item.step}
-                className="p-4 rounded-xl bg-sx-canvas border border-sx-border space-y-1"
-              >
-                <span className="text-[10px] font-mono font-bold text-sx-green-text">
-                  STEP {item.num}
-                </span>
-                <h3 className="text-sm font-bold text-sx-ink font-display">{item.step}</h3>
-                <p className="text-xs text-sx-muted leading-relaxed">{item.desc}</p>
-              </div>
-            ))}
-          </div>
+          <LiveActivityPulse events={recentActivity} />
+
+          <EscrowInteractivePreview />
         </div>
       </section>
 
-      {/* 4B. TWO-SIDED PROTECTION: what the buyer gets vs what the seller gets */}
-      <section className="py-8 sm:py-9 border-t border-sx-border">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-4">
-          <h2 className="text-lg sm:text-xl font-bold text-sx-ink font-display">
-            Protected On Both Sides
-          </h2>
-          <div className="grid md:grid-cols-2 gap-3">
-            <div className="p-4 rounded-xl bg-sx-canvas border border-sx-border space-y-2">
-              <h3 className="text-sm font-bold text-sx-ink font-display">
-                If you are buying
-              </h3>
-              <ul className="space-y-1.5 text-xs text-sx-muted leading-relaxed">
-                <li>&bull; Your money is held by eFootballMarket until you confirm the account works.</li>
-                <li>&bull; 24 hours to inspect the squad, check Link Data and rebind the email.</li>
-                <li>&bull; Not as described? Open a dispute before the window closes and funds stay frozen.</li>
-                <li>&bull; KES 0 extra buyer fee on escrow checkout.</li>
-              </ul>
-            </div>
-            <div className="p-4 rounded-xl bg-sx-canvas border border-sx-border space-y-2">
-              <h3 className="text-sm font-bold text-sx-ink font-display">
-                If you are selling
-              </h3>
-              <ul className="space-y-1.5 text-xs text-sx-muted leading-relaxed">
-                <li>&bull; You deliver only after the buyer&apos;s payment is verified on our side.</li>
-                <li>&bull; Logins and OTPs go through the encrypted Order Room, never public pages.</li>
-                <li>&bull; Funds land in your balance once the buyer confirms, and never before.</li>
-                <li>&bull; Payouts go to your verified M-Pesa number; every request has a visible status.</li>
-              </ul>
-            </div>
-          </div>
-          <p className="text-[11px] text-sx-muted">
-            eFootballMarket is an independent marketplace. We are not affiliated with,
-            endorsed by, or sponsored by KONAMI. Squad details are seller-provided and not
-            pre-audited. Funds are held by eFootballMarket until delivery is confirmed.
-          </p>
-        </div>
-      </section>
-
-      {/* 5. STREAMED TOURNAMENTS & BUYER SQUAD REQUESTS */}
+      {/* 5. STREAMED CUPS, BUYER REQUESTS & QUICK TOOLS */}
       <Suspense
         fallback={
           <section className="py-8 sm:py-10 border-t border-sx-border">
@@ -842,7 +766,7 @@ export default async function HomePage() {
       {/* 6. STREAMED GUIDES & PLATFORM UPDATES */}
       <Suspense
         fallback={
-          <section className="py-9 sm:py-10 border-t border-sx-border">
+          <section className="py-8 sm:py-10 border-t border-sx-border">
             <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-1 md:grid-cols-3 gap-5">
               {[0, 1, 2].map((i) => (
                 <div
@@ -857,20 +781,17 @@ export default async function HomePage() {
         <GuidesSection />
       </Suspense>
 
-      {/* 7. CLEAN QUICK-REFERENCE & SUPPORT STRIP (Opens Detailed Info in New Tab) */}
-      <section className="py-8 sm:py-10 border-t border-sx-border bg-sx-subtle">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="rounded-2xl bg-sx-canvas border border-sx-border p-5 sm:p-7 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-            <div className="space-y-1.5 max-w-xl">
+      {/* 7. CONCISE SUPPORT DESK & NON-AFFILIATION BAR */}
+      <section className="py-7 sm:py-8 border-t border-sx-border bg-sx-subtle">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-4">
+          <div className="rounded-2xl bg-sx-canvas border border-sx-border p-4 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="space-y-1 max-w-xl">
               <div className="flex items-center gap-2 text-xs font-bold text-sx-green-text uppercase tracking-wider">
                 <ShieldCheck className="w-4 h-4" />
-                <span>Detailed Guides, Fees &amp; Human Support</span>
+                <span>Nairobi Concierge &amp; Handover Help</span>
               </div>
-              <h2 className="text-lg sm:text-xl font-bold text-sx-ink font-display">
-                Need detailed rules or live handover help?
-              </h2>
-              <p className="text-xs sm:text-sm text-sx-muted">
-                Every guide and policy opens in a separate reference tab so you never lose your place. Nairobi desk:{" "}
+              <p className="text-xs sm:text-sm text-sx-muted leading-relaxed">
+                Need help verifying Link Data or rebinding a Konami ID? Reach our desk via{" "}
                 <a
                   href="https://wa.me/254105472373"
                   target="_blank"
@@ -880,17 +801,11 @@ export default async function HomePage() {
                   <WhatsAppIcon className="w-3.5 h-3.5 inline" />
                   <span>WhatsApp</span>
                 </a>{" "}
-                (8 AM – 10 PM EAT).
+                (8 AM – 10 PM EAT). Reference guides open in a separate tab.
               </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <DetailTabLink href="/escrow-guarantee" variant="pill">
-                Escrow &amp; Fee Table
-              </DetailTabLink>
-              <DetailTabLink href="/dispute-policy" variant="pill">
-                Refund &amp; Dispute Rules
-              </DetailTabLink>
               <DetailTabLink
                 href="/news/how-to-verify-clean-konami-id-before-releasing-escrow"
                 variant="pill"
@@ -900,14 +815,18 @@ export default async function HomePage() {
               <DetailTabLink href="/seller/guidelines" variant="pill">
                 Seller Payout Rules
               </DetailTabLink>
-              <DetailTabLink href="/terms" variant="pill">
-                Terms of Service
-              </DetailTabLink>
-              <DetailTabLink href="/privacy" variant="pill">
-                Privacy Policy
+              <DetailTabLink href="/contact" variant="pill">
+                Concierge Help
               </DetailTabLink>
             </div>
           </div>
+
+          <p className="text-[11px] text-sx-muted">
+            eFootballMarket is an independent Kenyan marketplace and is not affiliated with,
+            endorsed by, or sponsored by KONAMI. Squad descriptions are seller-provided and
+            not pre-audited. Funds paid at checkout are held by eFootballMarket until delivery
+            is confirmed.
+          </p>
         </div>
       </section>
     </div>

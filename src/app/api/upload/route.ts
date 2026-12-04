@@ -3,10 +3,16 @@ import { writeFile, mkdir } from "fs/promises";
 import { existsSync } from "fs";
 import path from "path";
 import crypto from "crypto";
-import { createAdminClient } from "@/lib/supabase/admin";
+import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { checkRateLimit } from "@/lib/security/rateLimiter";
 import { getClientIp, verifyImageMagicBytes } from "@/lib/security/guards";
+import {
+  exactHash,
+  hashDistance,
+  NEAR_DUPLICATE_DISTANCE,
+  perceptualHash,
+} from "@/lib/security/listingVerification";
 
 export const dynamic = "force-dynamic";
 
@@ -22,7 +28,7 @@ const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10MB limit
 export async function POST(req: NextRequest) {
   try {
     const ip = getClientIp(req);
-    const userSupabase = createServerSupabaseClient();
+    const userSupabase = await createServerSupabaseClient();
     const {
       data: { user },
     } = await userSupabase.auth.getUser();
@@ -90,12 +96,83 @@ export async function POST(req: NextRequest) {
     const ext = magic.detectedExt;
     const verifiedMime = magic.detectedMime;
 
+    const dhashBitsRaw = formData.get("dhashBits");
+    const dhashBits =
+      typeof dhashBitsRaw === "string" && /^[01]{64}$/.test(dhashBitsRaw)
+        ? dhashBitsRaw
+        : null;
+    const widthVal = Number(formData.get("width")) || null;
+    const heightVal = Number(formData.get("height")) || null;
+    const ocrOvrVal = Number(formData.get("ocrOvr")) || null;
+
+    // =========================================================================
+    // STOLEN / DUPLICATE SCREENSHOT GUARD (SHA-256 + 64-bit Perceptual Hash)
+    // =========================================================================
+    const sha256Hash = exactHash(buffer);
+    let serverPhash: string | null = null;
+    try {
+      serverPhash = await perceptualHash(buffer);
+    } catch {
+      serverPhash = null;
+    }
+
+    const adminAvailable = hasServiceRoleKey();
+    if (adminAvailable) {
+      try {
+        const adminDb = createAdminClient();
+
+        // Check unified listing_image_fingerprints (includes backfilled legacy squad hashes)
+        const { data: recentPrints } = await adminDb
+          .from("listing_image_fingerprints")
+          .select(
+            "id, seller_id, listing_id, sha256_hash, phash_bits, dhash_bits, listing:listings(status)"
+          )
+          .order("created_at", { ascending: false })
+          .limit(500);
+
+        for (const row of recentPrints || []) {
+          const listingRel = Array.isArray((row as any).listing)
+            ? (row as any).listing[0]
+            : (row as any).listing;
+          const isSold = listingRel?.status === "sold";
+          const isOtherSeller = row.seller_id !== user.id;
+
+          if (!isOtherSeller && !isSold) continue;
+
+          const exactMatch = row.sha256_hash === sha256Hash;
+          const serverNear =
+            serverPhash &&
+            row.phash_bits &&
+            hashDistance(serverPhash, row.phash_bits) <= NEAR_DUPLICATE_DISTANCE;
+          const clientNear =
+            dhashBits &&
+            row.dhash_bits &&
+            hashDistance(dhashBits, row.dhash_bits) <= 5;
+
+          if (exactMatch || serverNear || clientNear) {
+            return NextResponse.json(
+              {
+                error: isSold
+                  ? "Stolen or Recycled Screenshot Blocked: This screenshot matches a squad that has already been sold on eFootballMarket."
+                  : "Duplicate Screenshot Blocked: Another seller already uploaded this exact or near-identical squad screenshot. Upload fresh in-game screenshots of your own squad.",
+                code: "DUPLICATE_SCREENSHOT",
+              },
+              { status: 409 }
+            );
+          }
+        }
+      } catch (guardErr) {
+        console.warn("Upload fingerprint guard check note:", guardErr);
+      }
+    }
+
     const uniqueId = crypto.randomBytes(8).toString("hex");
     const sanitizedOriginalName = file.name
       .replace(/\.[^/.]+$/, "")
       .replace(/[^a-zA-Z0-9_-]/g, "_")
       .slice(0, 24);
     const fileName = `squad_${Date.now()}_${uniqueId}_${sanitizedOriginalName}.${ext}`;
+    const storagePath = `${user.id}/${fileName}`;
 
     // =========================================================================
     // TIER 1: Supabase Cloud Storage (Primary for Production / Vercel)
@@ -107,6 +184,30 @@ export async function POST(req: NextRequest) {
       !supabaseUrl.includes("mock-efootball-market") &&
       serviceKey &&
       !serviceKey.includes("placeholder");
+
+    const recordUploadFingerprint = async (publicUrl: string) => {
+      if (!adminAvailable) return null;
+      try {
+        const adminDb = createAdminClient();
+        const { data: fp } = await adminDb
+          .from("listing_image_fingerprints")
+          .insert({
+            seller_id: user.id,
+            image_url: publicUrl,
+            sha256_hash: sha256Hash,
+            phash_bits: serverPhash,
+            dhash_bits: dhashBits,
+            width: widthVal,
+            height: heightVal,
+            ocr_detected_ovr: ocrOvrVal,
+          })
+          .select("id")
+          .single();
+        return fp?.id || null;
+      } catch {
+        return null;
+      }
+    };
 
     if (isConfiguredSupabase) {
       try {
@@ -131,7 +232,7 @@ export async function POST(req: NextRequest) {
 
         const { data: uploadData, error: uploadError } = await supabase.storage
           .from(bucketName)
-          .upload(fileName, buffer, {
+          .upload(storagePath, buffer, {
             contentType: verifiedMime,
             upsert: false,
           });
@@ -139,16 +240,20 @@ export async function POST(req: NextRequest) {
         if (!uploadError && uploadData) {
           const { data: publicUrlData } = supabase.storage
             .from(bucketName)
-            .getPublicUrl(fileName);
+            .getPublicUrl(storagePath);
+
+          const fingerprintId = await recordUploadFingerprint(publicUrlData.publicUrl);
 
           return NextResponse.json(
             {
               success: true,
               url: publicUrlData.publicUrl,
-              fileName,
+              fileName: storagePath,
               size: file.size,
               mimeType: file.type,
               storageType: "supabase_storage",
+              fingerprintVerified: true,
+              fingerprintId,
             },
             { status: 201 }
           );
@@ -178,6 +283,7 @@ export async function POST(req: NextRequest) {
 
         const filePath = path.join(uploadsDir, fileName);
         await writeFile(filePath, buffer);
+        const fingerprintId = await recordUploadFingerprint(`/uploads/${fileName}`);
 
         return NextResponse.json(
           {
@@ -187,6 +293,8 @@ export async function POST(req: NextRequest) {
             size: file.size,
             mimeType: file.type,
             storageType: "local_disk",
+            fingerprintVerified: true,
+            fingerprintId,
           },
           { status: 201 }
         );
@@ -196,26 +304,13 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // =========================================================================
-    // TIER 3: Universal Serverless Data URI (Zero EROFS, Zero Configuration)
-    // =========================================================================
-    // In serverless environments like Vercel or AWS Lambda with read-only filesystems (/var/task),
-    // and where an external S3/Supabase bucket is not yet provisioned,
-    // converting the real uploaded image into a high-fidelity authenticated Base64 Data URI
-    // guarantees immediate persistence, instant preview, and 100% upload reliability without EROFS errors.
-    const base64Data = buffer.toString("base64");
-    const dataUri = `data:${file.type};base64,${base64Data}`;
-
+    // A serverless data URI is not durable object storage: it inflates database
+    // rows and bypasses normal CDN/cache controls. Fail closed instead of
+    // reporting an upload as saved when neither object storage nor local disk
+    // could persist it.
     return NextResponse.json(
-      {
-        success: true,
-        url: dataUri,
-        fileName,
-        size: file.size,
-        mimeType: file.type,
-        storageType: "serverless_data_uri",
-      },
-      { status: 201 }
+      { error: "Image storage is temporarily unavailable. Please try again shortly." },
+      { status: 503 }
     );
   } catch (err: any) {
     console.error("Image upload processing error:", err);

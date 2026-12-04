@@ -4,60 +4,282 @@ import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import { Listing } from "@/types/database";
 import { ListingCard } from "@/components/marketplace/ListingCard";
-import { Button } from "@/components/ui/Button";
-import { ArrowRight } from "lucide-react";
+import { QuickInspectDrawer } from "@/components/marketplace/QuickInspectDrawer";
+import { SaveSearchAlertButton } from "@/components/marketplace/SaveSearchAlertButton";
+import { HomeMarketTiersStrip } from "@/components/home/HomeMarketTiersStrip";
+import { useFavoriteStatuses } from "@/hooks/useFavoriteStatuses";
+import { useCompareSquads } from "@/lib/compare/compareStore";
+import {
+  computeHomeMarketTiers,
+  extractHomeHotTags,
+  HomeHotTag,
+  MarketTierTabId,
+} from "@/lib/home/homepageInsights";
+import {
+  countHiddenDuplicatesByPrimary,
+  groupDuplicateReposts,
+  matchesListingFacet,
+} from "@/lib/marketplace/listingFilters";
+import { Button, getButtonClasses } from "@/components/ui/Button";
+import {
+  ArrowDownUp,
+  ArrowRight,
+  ChevronDown,
+  Flame,
+  Scale,
+  SlidersHorizontal,
+  X,
+} from "lucide-react";
 
-type HomeTabId = "all" | "meta" | "android" | "ios" | "budget" | "swap";
+type HomeTabId =
+  | "all"
+  | "unlinked"
+  | "popular"
+  | "budget1500"
+  | "budget"
+  | "meta3200"
+  | "meta"
+  | "trusted"
+  | "epics"
+  | "android"
+  | "ios"
+  | "swap";
+
+type HomeSortId =
+  | "newest"
+  | "views_desc"
+  | "price_asc"
+  | "ovr_desc"
+  | "epics_desc"
+  | "coins_desc";
 
 interface HomeSquadCatalogProps {
   listings: Listing[];
   totalSquads: number;
+  nowMs?: number;
 }
 
-export function HomeSquadCatalog({ listings, totalSquads }: HomeSquadCatalogProps) {
+const SORT_LABELS: Record<HomeSortId, string> = {
+  newest: "Newest",
+  views_desc: "Most Viewed",
+  price_asc: "Lowest KES",
+  ovr_desc: "Highest OVR",
+  epics_desc: "Most Epics",
+  coins_desc: "Most Coins",
+};
+
+function mapTierToTab(tierId: MarketTierTabId): HomeTabId {
+  if (tierId === "budget") return "budget1500";
+  if (tierId === "meta") return "meta3200";
+  if (tierId === "trusted") return "trusted";
+  if (tierId === "epics") return "epics";
+  if (tierId === "unlinked") return "unlinked";
+  return "swap";
+}
+
+export function HomeSquadCatalog({
+  listings,
+  totalSquads,
+  nowMs,
+}: HomeSquadCatalogProps) {
   const [activeTab, setActiveTab] = useState<HomeTabId>("all");
+  const [activeTag, setActiveTag] = useState<HomeHotTag | null>(null);
+  const [sortBy, setSortBy] = useState<HomeSortId>("newest");
+  const [visibleLimit, setVisibleLimit] = useState(8);
+  const [showDuplicates, setShowDuplicates] = useState(false);
+  const [quickInspectListing, setQuickInspectListing] = useState<Listing | null>(null);
 
-  const tabs = useMemo(() => {
-    const counts = {
-      all: listings.length,
-      meta: listings.filter((l) => (l.overall_team_strength || 0) >= 3150).length,
-      android: listings.filter((l) => l.platform === "android").length,
-      ios: listings.filter((l) => l.platform === "ios").length,
-      budget: listings.filter((l) => Number(l.price || 0) > 0 && Number(l.price) <= 3500).length,
-      swap: listings.filter((l) => Boolean(l.allows_swap)).length,
-    };
+  const { statuses: favoriteStatuses, loading: favoriteStatusesLoading } =
+    useFavoriteStatuses(listings);
+  const { count: compareCount } = useCompareSquads();
 
-    const rawTabs: { id: HomeTabId; label: string; count: number; browseHref: string }[] = [
-      { id: "all", label: "Latest Squads", count: counts.all, browseHref: "/browse" },
-      { id: "meta", label: "3150+ OVR", count: counts.meta, browseHref: "/browse?minStrength=3150" },
-      { id: "android", label: "Android", count: counts.android, browseHref: "/browse?platform=android" },
-      { id: "ios", label: "iOS", count: counts.ios, browseHref: "/browse?platform=ios" },
-      { id: "budget", label: "Under KES 3.5K", count: counts.budget, browseHref: "/browse?maxPrice=3500" },
-      { id: "swap", label: "Swap Open", count: counts.swap, browseHref: "/browse?swap=1" },
-    ];
+  const marketTiers = useMemo(
+    () => computeHomeMarketTiers(listings),
+    [listings]
+  );
 
-    return rawTabs.filter((t) => t.id === "all" || t.count > 0);
-  }, [listings]);
+  const hotTags = useMemo(
+    () => extractHomeHotTags(listings, 8),
+    [listings]
+  );
 
-  const filtered = useMemo(() => {
+  const tabs: { id: HomeTabId; label: string; browseHref: string }[] = [
+    { id: "all", label: "Latest Squads", browseHref: "/browse" },
+    { id: "unlinked", label: "Unlinked ID", browseHref: "/browse?konami=unlinked" },
+    { id: "popular", label: "Most Viewed", browseHref: "/browse?sortBy=views" },
+    { id: "budget1500", label: "Under KES 1.5K", browseHref: "/browse?maxPrice=1500" },
+    { id: "meta3200", label: "3200+ OVR", browseHref: "/browse?minStrength=3200" },
+    { id: "epics", label: "15+ Epics", browseHref: "/browse?minEpics=15" },
+    { id: "android", label: "Android", browseHref: "/browse?platform=android" },
+    { id: "ios", label: "iOS", browseHref: "/browse?platform=ios" },
+    { id: "swap", label: "Swaps Paused", browseHref: "/browse?swap=1" },
+  ];
+
+  const getEpicsCount = (l: Listing) =>
+    Number(l.epic_players_count || 0) + Number(l.big_time_players_count || 0);
+
+  const effectiveSort: HomeSortId =
+    activeTab === "popular" && sortBy === "newest" ? "views_desc" : sortBy;
+
+  const filteredRaw = useMemo(() => {
     const subset = listings.filter((l) => {
-      if (activeTab === "meta") return (l.overall_team_strength || 0) >= 3150;
-      if (activeTab === "android") return l.platform === "android";
-      if (activeTab === "ios") return l.platform === "ios";
-      if (activeTab === "budget") return Number(l.price || 0) > 0 && Number(l.price) <= 3500;
-      if (activeTab === "swap") return Boolean(l.allows_swap);
+      const price = Number(l.price || 0);
+      const ovr = Number(l.overall_team_strength || 0);
+      if (activeTab === "unlinked" && l.konami_id_status !== "unlinked") return false;
+      if (activeTab === "budget1500" && !(price > 0 && price <= 1500)) return false;
+      if (activeTab === "budget" && !(price > 0 && price <= 3500)) return false;
+      if (activeTab === "meta3200" && ovr < 3200) return false;
+      if (activeTab === "meta" && ovr < 3150) return false;
+      if (
+        activeTab === "trusted" &&
+        !(
+          Number(l.seller?.completed_sales_count || 0) >= 1 ||
+          Boolean(l.seller?.is_verified_seller)
+        )
+      ) {
+        return false;
+      }
+      if (activeTab === "epics" && getEpicsCount(l) < 15) return false;
+      if (activeTab === "android" && l.platform !== "android") return false;
+      if (activeTab === "ios" && l.platform !== "ios") return false;
+      if (activeTab === "swap" && !l.allows_swap) return false;
+
+      if (activeTag) {
+        const matched = matchesListingFacet(
+          {
+            title: l.title || "",
+            description: l.description || "",
+            price: Number(l.price || 0),
+            platform: l.platform,
+            primary_playstyle: l.primary_playstyle,
+            overall_team_strength: Number(l.overall_team_strength || 0),
+            coin_balance: Number(l.coin_balance || 0),
+            epic_players_count: Number(l.epic_players_count || 0),
+            allows_swap: Boolean(l.allows_swap),
+            konami_id_status: l.konami_id_status || "unlinked",
+            manager_name: l.manager_name || null,
+            dream_team_name: l.dream_team_name || null,
+            key_players_list: Array.isArray(l.key_players_list)
+              ? l.key_players_list
+              : [],
+          },
+          activeTag.kind === "manager"
+            ? { manager: activeTag.value }
+            : { search: activeTag.value }
+        );
+        if (!matched) return false;
+      }
+
       return true;
     });
-    return subset.slice(0, 8);
-  }, [listings, activeTab]);
 
-  const activeTabMeta = tabs.find((t) => t.id === activeTab) || tabs[0];
+    const sorted = [...subset];
+    if (effectiveSort === "views_desc") {
+      sorted.sort(
+        (a, b) => Number(b.views_count || 0) - Number(a.views_count || 0)
+      );
+    } else if (effectiveSort === "price_asc") {
+      sorted.sort((a, b) => Number(a.price || 0) - Number(b.price || 0));
+    } else if (effectiveSort === "ovr_desc") {
+      sorted.sort(
+        (a, b) =>
+          Number(b.overall_team_strength || 0) -
+          Number(a.overall_team_strength || 0)
+      );
+    } else if (effectiveSort === "epics_desc") {
+      sorted.sort((a, b) => getEpicsCount(b) - getEpicsCount(a));
+    } else if (effectiveSort === "coins_desc") {
+      sorted.sort(
+        (a, b) => Number(b.coin_balance || 0) - Number(a.coin_balance || 0)
+      );
+    }
+
+    return sorted;
+  }, [listings, activeTab, activeTag, effectiveSort]);
+
+  const duplicateGroup = useMemo(
+    () => groupDuplicateReposts(filteredRaw),
+    [filteredRaw]
+  );
+
+  const duplicateCountByPrimaryId = useMemo(
+    () =>
+      countHiddenDuplicatesByPrimary(
+        duplicateGroup.primary,
+        duplicateGroup.hiddenDuplicates
+      ),
+    [duplicateGroup]
+  );
+
+  const filteredAll = showDuplicates ? filteredRaw : duplicateGroup.primary;
+
+  const filtered = useMemo(
+    () => filteredAll.slice(0, visibleLimit),
+    [filteredAll, visibleLimit]
+  );
+
+  const activeAlertFilters = useMemo(() => {
+    const base: Record<string, string | number | boolean | undefined> = {};
+    if (activeTab === "unlinked") base.konamiStatus = "unlinked";
+    else if (activeTab === "budget1500") base.maxPrice = 1500;
+    else if (activeTab === "budget") base.maxPrice = 3500;
+    else if (activeTab === "meta3200") base.minStrength = 3200;
+    else if (activeTab === "meta") base.minStrength = 3150;
+    else if (activeTab === "epics") base.minEpics = 15;
+    else if (activeTab === "android") base.platform = "android";
+    else if (activeTab === "ios") base.platform = "ios";
+    else if (activeTab === "swap") base.allowsSwap = true;
+
+    if (activeTag) {
+      if (activeTag.kind === "manager") base.manager = activeTag.value;
+      else base.search = activeTag.value;
+    }
+    return base;
+  }, [activeTab, activeTag]);
+
+  const activeTabMeta =
+    tabs.find((t) => t.id === activeTab) ||
+    (activeTab === "trusted"
+      ? {
+          id: "trusted",
+          label: "Proven Sellers",
+          browseHref: "/browse?sortBy=strength_desc",
+        }
+      : tabs[0]);
+
+  const browseDestination = activeTag ? activeTag.browseHref : activeTabMeta.browseHref;
+
+  const handleSelectTab = (nextTab: HomeTabId) => {
+    setActiveTab(nextTab);
+    setVisibleLimit(8);
+    if (nextTab === "popular") {
+      setSortBy("views_desc");
+    } else if (activeTab === "popular" && sortBy === "views_desc") {
+      setSortBy("newest");
+    }
+  };
+
+  const handleToggleTag = (tag: HomeHotTag) => {
+    setActiveTag((prev) =>
+      prev && prev.value === tag.value && prev.kind === tag.kind ? null : tag
+    );
+    setVisibleLimit(8);
+  };
 
   return (
-    <div className="space-y-5 min-w-0 max-w-full">
-      {tabs.length > 1 && (
+    <div className="space-y-4 sm:space-y-5 min-w-0 max-w-full">
+      <HomeMarketTiersStrip
+        tiers={marketTiers}
+        activeTab={activeTab}
+        mapTierToTab={mapTierToTab}
+        onSelectTab={handleSelectTab}
+        allTabId="all"
+      />
+
+      {/* Filter Pills + Zero-Latency Client Sort */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
         <div
-          role="tablist"
+          role="group"
           aria-label="Filter available squads"
           className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5"
         >
@@ -67,80 +289,254 @@ export function HomeSquadCatalog({ listings, totalSquads }: HomeSquadCatalogProp
               <button
                 key={tab.id}
                 type="button"
-                role="tab"
-                aria-selected={isSelected}
-                onClick={() => setActiveTab(tab.id)}
-                className={`min-h-[34px] px-3.5 py-1.5 rounded-full border text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                aria-pressed={isSelected}
+                onClick={() => handleSelectTab(tab.id)}
+                className={`min-h-10 px-3.5 py-2 rounded-full border text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
                   isSelected
                     ? "bg-sx-green border-sx-green text-white"
                     : "bg-sx-subtle border-sx-border text-sx-ink hover:border-sx-border-strong"
                 }`}
               >
                 <span>{tab.label}</span>
-                {tab.id !== "all" && (
-                  <span
-                    className={`ml-1.5 font-mono text-[11px] ${
-                      isSelected ? "text-white/90" : "text-sx-muted"
-                    }`}
-                  >
-                    ({tab.count})
-                  </span>
-                )}
               </button>
             );
           })}
         </div>
+
+        <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
+          <span className="text-[11.5px] text-sx-muted font-medium tabular-nums">
+            Showing {filtered.length} of {filteredAll.length}
+          </span>
+          <label className="relative inline-flex items-center">
+            <span className="sr-only">Sort squads</span>
+            <ArrowDownUp
+              className="w-3.5 h-3.5 text-sx-muted absolute left-3 pointer-events-none"
+              aria-hidden="true"
+            />
+            <select
+              aria-label="Sort squads"
+              value={effectiveSort}
+              onChange={(e) => setSortBy(e.target.value as HomeSortId)}
+              className="h-9 pl-8 pr-7 rounded-lg bg-sx-subtle border border-sx-border hover:border-sx-border-strong text-xs font-semibold text-sx-ink focus:outline-none focus:border-sx-green cursor-pointer appearance-none"
+            >
+              {(Object.keys(SORT_LABELS) as HomeSortId[]).map((id) => (
+                <option key={id} value={id}>
+                  Sort: {SORT_LABELS[id]}
+                </option>
+              ))}
+            </select>
+            <ChevronDown
+              className="w-3.5 h-3.5 text-sx-muted absolute right-2 pointer-events-none"
+              aria-hidden="true"
+            />
+          </label>
+        </div>
+      </div>
+
+      {/* Live Meta Players & Managers Quick-Tag Rail */}
+      {hotTags.length > 0 && (
+        <div
+          role="group"
+          aria-label="Filter by live meta players and managers"
+          className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 text-[11px]"
+        >
+          <span className="inline-flex items-center gap-1 text-sx-muted font-semibold shrink-0 mr-0.5">
+            <Flame className="w-3.5 h-3.5 text-sx-amber-text" />
+            <span>In Stock Now:</span>
+          </span>
+          {hotTags.map((tag) => {
+            const isSelected =
+              activeTag?.value === tag.value && activeTag?.kind === tag.kind;
+            return (
+              <button
+                key={`${tag.kind}:${tag.value}`}
+                type="button"
+                aria-pressed={isSelected}
+                onClick={() => handleToggleTag(tag)}
+                className={`min-h-[30px] shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border font-semibold transition-colors cursor-pointer ${
+                  isSelected
+                    ? "bg-sx-amber-tint border-sx-amber-border text-sx-amber-text"
+                    : "bg-sx-canvas hover:bg-sx-stone border-sx-border text-sx-ink"
+                }`}
+              >
+                <span>{tag.label}</span>
+                <span className="font-mono text-[10px] opacity-75">
+                  {tag.count}
+                </span>
+              </button>
+            );
+          })}
+          {activeTag && (
+            <button
+              type="button"
+              onClick={() => setActiveTag(null)}
+              className="min-h-[30px] shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-sx-stone border border-sx-border text-[11px] font-semibold text-sx-ink hover:text-sx-red-text cursor-pointer"
+            >
+              <X className="w-3 h-3" />
+              <span>Clear {activeTag.label}</span>
+            </button>
+          )}
+        </div>
       )}
+
+      {/* Utility Strip: Matchmaker + Compare + Duplicates + Drop Alert */}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href="/browse?matchmaker=1"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-sx-subtle border border-sx-border hover:border-sx-green-border text-xs font-bold text-sx-ink transition-colors"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5 text-sx-green-text" />
+            <span>3-Tap Matchmaker</span>
+          </Link>
+
+          {compareCount > 0 && (
+            <Link
+              href="/compare"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-sx-green-tint border border-sx-green-border text-xs font-bold text-sx-green-text transition-colors"
+            >
+              <Scale className="w-3.5 h-3.5" />
+              <span>Compare ({compareCount}/4)</span>
+            </Link>
+          )}
+
+          {duplicateGroup.hiddenDuplicates.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowDuplicates((prev) => !prev)}
+              className="px-2.5 py-1.5 rounded-full bg-sx-subtle border border-sx-border hover:border-sx-border-strong text-[11px] font-semibold text-sx-muted hover:text-sx-ink cursor-pointer"
+            >
+              {showDuplicates
+                ? `Fold ${duplicateGroup.hiddenDuplicates.length} duplicate`
+                : `+${duplicateGroup.hiddenDuplicates.length} duplicate collapsed`}
+            </button>
+          )}
+        </div>
+
+        <SaveSearchAlertButton
+          filters={activeAlertFilters}
+          currentBrowseHref={browseDestination}
+          variant="inline"
+          buttonLabel={
+            activeTag
+              ? `Alert on ${activeTag.label}`
+              : activeTab === "all" || activeTab === "popular"
+                ? "Alert on New Squads"
+                : `Alert on ${activeTabMeta.label}`
+          }
+        />
+      </div>
+
+      <p role="status" aria-live="polite" className="sr-only">
+        Showing {filtered.length} of {filteredAll.length} squad
+        {filteredAll.length === 1 ? "" : "s"} for{" "}
+        {activeTag ? activeTag.label : activeTabMeta.label}, sorted by{" "}
+        {SORT_LABELS[effectiveSort]}.
+      </p>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
         {filtered.map((listing, idx) => (
           <ListingCard
             key={listing.id}
             listing={listing}
-            priority={activeTab === "all" && idx < 2}
+            priority={idx < 2}
+            nowMs={nowMs}
+            duplicateCount={
+              showDuplicates ? 0 : duplicateCountByPrimaryId.get(listing.id) || 0
+            }
+            initialFavorited={favoriteStatuses[listing.id]}
+            favoriteStatusLoading={
+              favoriteStatusesLoading && favoriteStatuses[listing.id] === undefined
+            }
+            onQuickInspect={(sq) => setQuickInspectListing(sq)}
           />
         ))}
       </div>
 
-      {(totalSquads > filtered.length || activeTab !== "all") && (
-        <div className="pt-2 flex justify-center">
-          <Link href={activeTabMeta?.browseHref || "/browse"}>
-            <Button variant="outline" size="md">
+      <QuickInspectDrawer
+        listing={quickInspectListing}
+        allListings={filteredAll}
+        onSelectListing={(sq) => setQuickInspectListing(sq)}
+        onClose={() => setQuickInspectListing(null)}
+        initialFavorited={
+          quickInspectListing ? favoriteStatuses[quickInspectListing.id] : undefined
+        }
+        favoriteStatusLoading={
+          Boolean(
+            quickInspectListing &&
+              favoriteStatusesLoading &&
+              favoriteStatuses[quickInspectListing.id] === undefined
+          )
+        }
+      />
+
+      {filtered.length > 0 &&
+        (filteredAll.length > filtered.length ||
+          totalSquads > filtered.length ||
+          activeTab !== "all" ||
+          Boolean(activeTag)) && (
+          <div className="pt-2 flex flex-wrap items-center justify-center gap-2.5">
+            {filteredAll.length > filtered.length && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="md"
+                onClick={() => setVisibleLimit((prev) => prev + 8)}
+              >
+                <span>
+                  Show {Math.min(8, filteredAll.length - filtered.length)} More Here
+                </span>
+              </Button>
+            )}
+            <Link
+              href={browseDestination}
+              className={getButtonClasses({ variant: "outline", size: "md" })}
+            >
               <span>
-                {activeTab === "all"
-                  ? `View All ${totalSquads} Squad Listings`
-                  : `Browse All ${activeTabMeta.label} Squads`}
+                {activeTag
+                  ? `Browse All ${activeTag.label} Squads`
+                  : activeTab === "all" || activeTab === "popular"
+                    ? `View All ${totalSquads} Squad Listings`
+                    : `Browse All ${activeTabMeta.label} Squads`}
               </span>
               <ArrowRight className="w-4 h-4" />
-            </Button>
-          </Link>
-        </div>
-      )}
+            </Link>
+          </div>
+        )}
 
-      {/* Dead-end recovery. With a catalog this small, the buyer who filters to
-          zero results is the most likely one to leave. Give them the two paths
-          that actually work: post what they want, or get alerted on a match. */}
       {filtered.length === 0 && (
         <div className="rounded-2xl border border-sx-border bg-sx-subtle p-5 sm:p-6 text-center space-y-3">
           <p className="text-sm font-bold text-sx-ink font-display">
-            No squads match that filter right now
+            No matching squads in this combined quick filter
           </p>
           <p className="text-xs text-sx-muted max-w-md mx-auto leading-relaxed">
-            The catalog is small and turns over fast. Post what you are looking
-            for and sellers will come to you, or set an alert and we will tell
-            you the moment a match is listed.
+            Clear one filter or search the full catalogue for{" "}
+            {activeTag ? `${activeTag.label} ` : ""}
+            {activeTabMeta.label.toLowerCase()} matches.
           </p>
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2 pt-1">
-            <Link href="/wanted">
-              <Button variant="primary" size="sm" className="w-full sm:w-auto">
-                <span>Post what you want</span>
-              </Button>
+            <Link
+              href={browseDestination}
+              className={getButtonClasses({
+                variant: "primary",
+                size: "sm",
+                className: "w-full sm:w-auto",
+              })}
+            >
+              <span>Search Full Catalogue</span>
             </Link>
-            <Link href="/browse">
-              <Button variant="outline" size="sm" className="w-full sm:w-auto">
-                <span>Clear filters &amp; browse all</span>
-              </Button>
-            </Link>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="w-full sm:w-auto"
+              onClick={() => {
+                setActiveTag(null);
+                handleSelectTab("all");
+              }}
+            >
+              Reset Quick Filters
+            </Button>
           </div>
         </div>
       )}

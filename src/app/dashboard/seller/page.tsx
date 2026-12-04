@@ -1,10 +1,11 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { ExternalLink, PlusCircle } from "lucide-react";
+import { ExternalLink, PlusCircle, Wallet } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { SellerDashboardView } from "@/components/seller/SellerDashboardView";
 import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { getPlatformSettings } from "@/lib/settings/platformSettings";
 import { Listing, Order } from "@/types/database";
 import { getPublicStorefrontPath } from "@/lib/security/publicSanitizer";
 
@@ -12,7 +13,7 @@ export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 export default async function SellerDashboardPage() {
-  const supabase = createServerSupabaseClient();
+  const supabase = await createServerSupabaseClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
@@ -21,39 +22,51 @@ export default async function SellerDashboardPage() {
     redirect("/login?redirect=/dashboard/seller");
   }
 
-  const primaryClient = hasServiceRoleKey() ? createAdminClient() : supabase;
+  const serviceRoleConfigured = hasServiceRoleKey();
+  const primaryClient = serviceRoleConfigured ? createAdminClient() : supabase;
 
-  // Fetch seller profile
-  const { data: profile } = await primaryClient
-    .from("profiles")
-    .select(
-      "username, available_balance, escrow_balance, completed_sales_count, seller_rating, is_verified_seller, seller_tier, confirmed_recall_count, recall_claims_count"
-    )
-    .eq("id", user.id)
-    .maybeSingle();
+  // Fetch seller profile (via get_my_profile RPC in fallback mode because
+  // balance/phone columns are restricted from direct authenticated SELECT)
+  const profilePromise = serviceRoleConfigured
+    ? primaryClient
+        .from("profiles")
+        .select(
+          "username, phone_number, available_balance, escrow_balance, completed_sales_count, seller_rating, is_verified_seller, is_efm_trust_verified, seller_tier, confirmed_recall_count, recall_claims_count"
+        )
+        .eq("id", user.id)
+        .maybeSingle()
+    : supabase.rpc("get_my_profile").then(({ data, error }) => ({
+        data: Array.isArray(data) ? data[0] ?? null : data ?? null,
+        error,
+      }));
 
-  // Fetch seller listings WITH images so thumbnails & WhatsApp flyers render cleanly
-  const { data: listings } = await primaryClient
-    .from("listings")
-    .select("*, images:listing_images(*)")
-    .eq("seller_id", user.id)
-    .is("deleted_at", null)
-    .order("created_at", { ascending: false });
-
-  // Fetch ALL active escrow orders (awaiting credentials, in 24h OTP handover/inspection, or disputed)
-  const { data: pendingOrders } = await primaryClient
-    .from("orders")
-    .select("*, listing:listings(id, title, platform, overall_team_strength)")
-    .eq("seller_id", user.id)
-    .in("status", ["escrow_locked", "seller_delivered", "buyer_reviewing", "recall_window", "disputed"])
-    .order("created_at", { ascending: false });
-
-  // Fetch incoming buyer price offers for this seller
-  const { data: incomingOffers } = await primaryClient
-    .from("listing_offers")
-    .select("*, listing:listings(id, title, price, platform, overall_team_strength, manager_name)")
-    .eq("seller_id", user.id)
-    .order("created_at", { ascending: false });
+  const [
+    { data: profile },
+    { data: listings },
+    { data: pendingOrders },
+    { data: incomingOffers },
+    platformSettings,
+  ] = await Promise.all([
+    profilePromise,
+    primaryClient
+      .from("listings")
+      .select("*, images:listing_images(*)")
+      .eq("seller_id", user.id)
+      .is("deleted_at", null)
+      .order("created_at", { ascending: false }),
+    primaryClient
+      .from("orders")
+      .select("*, listing:listings(id, title, platform, overall_team_strength)")
+      .eq("seller_id", user.id)
+      .in("status", ["escrow_locked", "seller_delivered", "buyer_reviewing", "recall_window", "disputed"])
+      .order("created_at", { ascending: false }),
+    primaryClient
+      .from("listing_offers")
+      .select("*, listing:listings(id, title, price, platform, overall_team_strength, manager_name)")
+      .eq("seller_id", user.id)
+      .order("created_at", { ascending: false }),
+    getPlatformSettings(primaryClient),
+  ]);
 
   const sellerProfile = {
     available_balance: Number(profile?.available_balance || 0),
@@ -61,9 +74,11 @@ export default async function SellerDashboardPage() {
     completed_sales_count: profile?.completed_sales_count || 0,
     seller_rating: Number(profile?.seller_rating || 0),
     is_verified_seller: profile?.is_verified_seller || false,
+    is_efm_trust_verified: profile?.is_efm_trust_verified || false,
     seller_tier: profile?.seller_tier || "new",
     confirmed_recall_count: Number(profile?.confirmed_recall_count || 0),
     recall_claims_count: Number(profile?.recall_claims_count || 0),
+    phone_number: typeof profile?.phone_number === "string" ? profile.phone_number : "",
   };
 
   return (
@@ -82,6 +97,12 @@ export default async function SellerDashboardPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <Link href="/seller/earnings">
+            <Button variant="outline" size="md">
+              <Wallet className="w-4 h-4" />
+              <span>Earnings &amp; Payouts</span>
+            </Button>
+          </Link>
           <Link
             href={getPublicStorefrontPath(
               user.id,
@@ -108,6 +129,9 @@ export default async function SellerDashboardPage() {
         listings={(listings as Listing[]) || []}
         pendingOrders={(pendingOrders as Order[]) || []}
         incomingOffers={(incomingOffers as any[]) || []}
+        platformFeePercent={platformSettings.platformFeePercent}
+        minWithdrawalAmount={platformSettings.minWithdrawalAmount}
+        inspectionHours={platformSettings.escrowInspectionHours}
       />
     </div>
   );

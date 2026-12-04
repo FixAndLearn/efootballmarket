@@ -2,7 +2,17 @@ import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { ListingService } from "@/services/listingService";
 import { dispatchAdminWhatsAppAlert } from "@/lib/notifications/adminAlert";
+import { isUserAdmin } from "@/lib/security/adminAuth";
 import { redactAccidentalPii, sanitizePublicUsername } from "@/lib/security/publicSanitizer";
+import { revalidatePublicHomepageCache } from "@/lib/cache/publicHomepageCache";
+import { notifyMatchingSavedSearches } from "@/lib/marketplace/savedSearchAlerts";
+import { canProvisionGoogleProfile } from "@/lib/auth/googleConsent";
+import {
+  parseListingFilterParams,
+  parseNonNegativeIntParam,
+  parsePositiveIntParam,
+} from "@/lib/marketplace/listingFilters";
+import { parseCompareIdsParam } from "@/lib/compare/compareUtils";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 
@@ -82,7 +92,6 @@ const listingCreateSchema = z.object({
   konami_id_status: z.enum(["linked_changeable", "unlinked", "linked_immutable"]).default("linked_changeable"),
   linked_email_status: z.enum(["transferable_full_access", "buyer_email_bindable"]).default("transferable_full_access"),
   status: z.enum(["draft", "pending_review", "published"]).default("published"),
-  is_featured: z.boolean().default(false),
   allows_swap: z.boolean().default(false),
   swap_preferences: z
     .string()
@@ -90,44 +99,43 @@ const listingCreateSchema = z.object({
     .transform((val) => val?.trim() || null),
   image_urls: z
     .array(z.string())
-    .min(1, "Please upload at least one squad screenshot")
-    .max(5, "You can upload a maximum of 5 squad screenshots"),
+    .max(5, "You can upload a maximum of 5 squad screenshots")
+    .default([]),
 });
 
 export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
-    const search = searchParams.get("search") || undefined;
-    const platform = (searchParams.get("platform") as any) || undefined;
-    const playstyle = (searchParams.get("playstyle") as any) || undefined;
-    const minPrice = searchParams.get("minPrice") ? Number(searchParams.get("minPrice")) : undefined;
-    const maxPrice = searchParams.get("maxPrice") ? Number(searchParams.get("maxPrice")) : undefined;
-    const minStrength = searchParams.get("minStrength") ? Number(searchParams.get("minStrength")) : undefined;
-    const minCoins = searchParams.get("minCoins") ? Number(searchParams.get("minCoins")) : undefined;
-    const minGp = searchParams.get("minGp") ? Number(searchParams.get("minGp")) : undefined;
-    const minEpics = searchParams.get("minEpics") ? Number(searchParams.get("minEpics")) : undefined;
-    const allowsSwap = searchParams.get("swap") === "1";
-    const manager = searchParams.get("manager") || undefined;
-    const sortBy = (searchParams.get("sortBy") as any) || "newest";
-    const limit = searchParams.get("limit") ? Number(searchParams.get("limit")) : 20;
-    const offset = searchParams.get("offset") ? Number(searchParams.get("offset")) : 0;
-
-    const supabase = createServerSupabaseClient();
+    const supabase = await createServerSupabaseClient();
     const service = new ListingService(supabase);
 
+    const rawIds = searchParams.getAll("ids");
+    if (rawIds.length > 0 && rawIds.some((v) => v.trim().length > 0)) {
+      const requestedIds = parseCompareIdsParam(rawIds, 10);
+      const listings = await service.getListingsByIds(requestedIds);
+      return NextResponse.json({ listings, totalCount: listings.length });
+    }
+
+    const normalized = parseListingFilterParams(searchParams);
+    const parsedLimit = parsePositiveIntParam(searchParams.get("limit"));
+    const parsedOffset = parseNonNegativeIntParam(searchParams.get("offset"));
+    const limit = Math.min(100, Math.max(1, parsedLimit ?? 20));
+    const offset = Math.min(50_000, parsedOffset ?? 0);
+
     const result = await service.getListings({
-      search,
-      platform,
-      playstyle,
-      minPrice,
-      maxPrice,
-      minStrength,
-      minCoins,
-      minGp,
-      minEpics,
-      allowsSwap,
-      manager,
-      sortBy,
+      search: normalized.search,
+      platform: normalized.platform,
+      playstyle: normalized.playstyle,
+      konamiStatus: normalized.konamiStatus,
+      minPrice: normalized.minPrice,
+      maxPrice: normalized.maxPrice,
+      minStrength: normalized.minStrength,
+      minCoins: normalized.minCoins,
+      minGp: normalized.minGp,
+      minEpics: normalized.minEpics,
+      allowsSwap: normalized.allowsSwap,
+      manager: normalized.manager,
+      sortBy: normalized.sortBy,
       limit,
       offset,
     });
@@ -140,7 +148,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const supabase = createServerSupabaseClient();
+    const supabase = await createServerSupabaseClient();
     const {
       data: { user },
     } = await supabase.auth.getUser();
@@ -172,12 +180,43 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (parsed.data.allows_swap) {
+      return NextResponse.json({
+        error: "New swap proposals and cash top-ups are paused. Save this listing as a purchase listing without swap preferences.",
+      }, { status: 409 });
+    }
+
+    if (parsed.data.status !== "draft" && parsed.data.image_urls.length < 1) {
+      return NextResponse.json(
+        { error: "Please upload at least one squad screenshot before submitting for review." },
+        { status: 400 }
+      );
+    }
+
     if (parsed.data.status === "published" && parsed.data.image_urls.length < 3) {
       return NextResponse.json(
         { error: "Published listings require all 3 requested in-game screenshots." },
         { status: 400 }
       );
     }
+
+    // Do not let a suspended account bypass moderation by creating a fresh
+    // listing. Read suspension & role via SECURITY DEFINER `get_my_profile()`
+    // because restricted profile columns are not directly selectable by `authenticated`.
+    const { data: sellerProfileRows, error: sellerProfileError } = await supabase.rpc("get_my_profile");
+    if (sellerProfileError) {
+      return NextResponse.json({ error: "Could not verify account status. Please try again." }, { status: 503 });
+    }
+    const sellerProfile = Array.isArray(sellerProfileRows)
+      ? sellerProfileRows[0] ?? null
+      : sellerProfileRows ?? null;
+    if (sellerProfile?.is_suspended) {
+      return NextResponse.json({ error: "Suspended accounts cannot create or publish listings." }, { status: 403 });
+    }
+    if (!sellerProfile && !canProvisionGoogleProfile(user)) {
+      return NextResponse.json({ error: "Complete Google registration before creating a listing." }, { status: 403 });
+    }
+    const isAdmin = isUserAdmin(user.email, sellerProfile?.role, sellerProfile?.is_suspended);
 
     // 1. Ensure the seller's profile record exists in public.profiles table
     const adminSupabase = createAdminClient();
@@ -223,12 +262,20 @@ export async function POST(req: NextRequest) {
       console.warn("adminSupabase profile upsert exception:", err.message);
     }
 
-    // Fallback: Provision profile via authenticated user client
+    // Fallback: Provision safe profile columns via authenticated user client
     if (!profileReady) {
       try {
+        const safeUserProfileData = {
+          id: user.id,
+          username: fallbackUsername,
+          first_name: firstName,
+          last_name: lastName,
+          phone_number: phoneNumber,
+          country: "KEN",
+        };
         const { error: userProfileErr } = await supabase
           .from("profiles")
-          .upsert(profileData, { onConflict: "id", ignoreDuplicates: true });
+          .upsert(safeUserProfileData, { onConflict: "id", ignoreDuplicates: true });
 
         if (userProfileErr) {
           console.warn("supabase user profile upsert note:", userProfileErr.message);
@@ -272,6 +319,13 @@ export async function POST(req: NextRequest) {
       sanitizedDescription.includes("Buyer protection applies only to eligible orders from this published listing paid through eFootballMarket checkout.");
     const listingData = {
       ...rawListingData,
+      // Enforce moderation at the trusted API boundary: ordinary sellers can save
+      // a private draft or submit for pending_review, never self-publish.
+      status: isAdmin
+        ? rawListingData.status
+        : rawListingData.status === "draft"
+          ? "draft"
+          : "pending_review",
       title: redactAccidentalPii(rawListingData.title),
       description: hasRequiredListingDisclosure
         ? sanitizedDescription
@@ -316,17 +370,38 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // Automated WhatsApp alert to Escrow Desk (+254105472373)
-    dispatchAdminWhatsAppAlert({
-      eventType: "NEW_LISTING_CREATED",
-      orderId: listing.id,
-      listingTitle: listing.title,
-      amount: Number(listing.price),
-      username: fallbackUsername,
-      sellerPhone: phoneNumber,
-    }).catch(() => {});
+    let reviewNotificationCreated = false;
+    if (listing.status === "pending_review") {
+      const { error: reviewNoticeError } = await primaryClient.from("notifications").insert({
+        recipient_id: user.id,
+        type: "listing_submitted_for_review",
+        title: "Listing submitted for review",
+        message: `Your listing "${listing.title}" has been received and is waiting for admin review. It is not public yet. We will notify you in your Notifications Center when it is approved and published, or if changes are needed.`,
+        action_url: "/notifications",
+        is_read: false,
+      });
+      reviewNotificationCreated = !reviewNoticeError;
+      if (reviewNoticeError) console.warn("Could not create listing review submission notice:", reviewNoticeError.message);
+    }
 
-    return NextResponse.json({ success: true, listing }, { status: 201 });
+    if (listing.status !== "draft") {
+      // Automated WhatsApp alert to Escrow Desk (+254105472373)
+      dispatchAdminWhatsAppAlert({
+        eventType: "NEW_LISTING_CREATED",
+        orderId: listing.id,
+        listingTitle: listing.title,
+        amount: Number(listing.price),
+        username: fallbackUsername,
+        sellerPhone: phoneNumber,
+      }).catch(() => {});
+    }
+
+    if (listing.status === "published") {
+      revalidatePublicHomepageCache();
+      notifyMatchingSavedSearches(primaryClient, listing).catch(() => {});
+    }
+
+    return NextResponse.json({ success: true, listing, reviewNotificationCreated }, { status: 201 });
   } catch (error: any) {
     console.error("Listing creation API error:", error);
     return NextResponse.json(

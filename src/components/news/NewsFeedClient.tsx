@@ -1,6 +1,5 @@
 "use client";
 
-import { AdBanner } from "@/components/common/AdBanner";
 import { Button } from "@/components/ui/Button";
 import { useAuth } from "@/hooks/useAuth";
 import { getCategoryLabel } from "@/lib/data/editorialGuides";
@@ -20,15 +19,14 @@ import {
 } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { isSafeNewsImageUrl } from "@/lib/news/publishing";
 
 function isOptimizableImage(src: string): boolean {
-  return (
-    src.startsWith("/") ||
-    src.includes(".supabase.co/") ||
-    src.includes("images.unsplash.com")
-  );
+  return isSafeNewsImageUrl(src);
 }
+
+const FILTER_CATEGORIES = ["all", "upcoming", "efootball_news", "escrow_guide", "scammer_alert"];
 
 interface NewsFeedClientProps {
   initialArticles: NewsArticle[];
@@ -40,10 +38,11 @@ export function NewsFeedClient({
   initialCategory = "all",
 }: NewsFeedClientProps) {
   const { user, profile } = useAuth();
-  const [activeCategory, setActiveCategory] = useState<string>(initialCategory);
+  const [activeCategory, setActiveCategory] = useState<string>(FILTER_CATEGORIES.includes(initialCategory) ? initialCategory : "all");
   const [searchQuery, setSearchQuery] = useState("");
+  useEffect(() => { setActiveCategory(FILTER_CATEGORIES.includes(initialCategory) ? initialCategory : "all"); }, [initialCategory]);
 
-  const isAdmin = isUserAdmin(user?.email, profile?.role);
+  const isAdmin = isUserAdmin(user?.email, profile?.role, profile?.is_suspended);
 
   const counts = useMemo(() => {
     return {
@@ -144,7 +143,7 @@ export function NewsFeedClient({
             Real eFootball 2027 Updates, Tactics &amp; Trading Guides
           </h1>
           <p className="text-xs sm:text-sm text-sx-ink-soft leading-relaxed">
-            Verified breakdowns of Konami&apos;s latest eFootball 2027 (v6.0 – v6.1.1) drops: the 12 Nov Black Friday Campaign, Big Time Henry, Wenger &amp; Arteta, Fluid Formation, the Overload playstyle, 100-stack Select Skill &amp; Position Tokens, Dual Link-Up 90-proficiency managers, Showdown &amp; Custom Tournaments, $300K Championship 2027 qualifiers, and marketplace checkout safety.
+            Browse gameplay notes, tactical explainers and checkout-safety guides. Event dates and pack availability can change; check Konami&apos;s in-game notices before spending coins. <a href="https://legal.konami.com/games/efootball/terms/tou/202607/en-us.html" target="_blank" rel="noopener noreferrer" className="underline">Konami&apos;s terms</a> prohibit account sales and transfers; a marketplace check cannot remove that risk.
           </p>
         </div>
 
@@ -177,6 +176,7 @@ export function NewsFeedClient({
                 key={cat.id}
                 type="button"
                 onClick={() => setActiveCategory(cat.id)}
+                aria-pressed={active}
                 className={`inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-full text-xs font-semibold whitespace-nowrap transition border cursor-pointer ${
                   active
                     ? "bg-sx-green text-white border-sx-green shadow-sm"
@@ -197,6 +197,7 @@ export function NewsFeedClient({
             placeholder="Search Black Friday, Henry, Wenger, Select Tokens..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
+            maxLength={100}
             aria-label="Search blog posts and guides"
             className="w-full h-9 pl-9 pr-3.5 rounded-full bg-sx-subtle border border-sx-border focus:bg-sx-canvas focus:border-sx-green text-xs text-sx-ink placeholder:text-sx-muted focus:outline-none"
           />
@@ -455,12 +456,6 @@ export function NewsFeedClient({
           )}
         </div>
       )}
-
-      <AdBanner
-        slot="news_feed_bottom"
-        format="horizontal"
-        hasContent={filteredArticles.length >= 4}
-      />
     </div>
   );
 }

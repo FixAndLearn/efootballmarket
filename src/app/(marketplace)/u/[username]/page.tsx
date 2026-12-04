@@ -25,6 +25,8 @@ import { ListingCard } from "@/components/marketplace/ListingCard";
 import { ShareStorefrontBar } from "@/components/marketplace/ShareStorefrontBar";
 import { SellerReviewsSection } from "@/components/marketplace/SellerReviewsSection";
 import { getVerifiedSellerReviews } from "@/services/reviewService";
+import { getPlatformSettings } from "@/lib/settings/platformSettings";
+import { canProvisionGoogleProfile } from "@/lib/auth/googleConsent";
 import { Button } from "@/components/ui/Button";
 import { Listing, Profile } from "@/types/database";
 
@@ -32,9 +34,9 @@ export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 interface SellerStorefrontProps {
-  params: {
+  params: Promise<{
     username: string;
-  };
+  }>;
 }
 
 function safelyDecodeRouteSegment(rawSegment: string): string {
@@ -52,7 +54,7 @@ async function fetchSellerByUsername(rawUsername: string) {
     .trim();
   if (!decoded) return null;
 
-  const userSupabase = createServerSupabaseClient();
+  const userSupabase = await createServerSupabaseClient();
   const {
     data: { user: viewer },
   } = await userSupabase.auth.getUser();
@@ -106,13 +108,13 @@ async function fetchSellerByUsername(rawUsername: string) {
     ) {
       const { data: ownProfile } = await client
         .from("profiles")
-        .select("*")
+        .select(PUBLIC_SELLER_PROFILE_SELECT)
         .eq("id", viewer.id)
         .maybeSingle();
 
       if (ownProfile) {
         seller = ownProfile;
-      } else {
+      } else if (hasServiceRoleKey() && canProvisionGoogleProfile(viewer)) {
         const cleanId = viewer.id.replace(/-/g, "").slice(0, 6);
         const autoUsername =
           metaUsername || (emailHandle ? `${emailHandle}_${cleanId}` : `trader_${cleanId}`);
@@ -123,19 +125,16 @@ async function fetchSellerByUsername(rawUsername: string) {
           last_name: String(viewer.user_metadata?.last_name || ""),
           phone_number: String(viewer.user_metadata?.phone_number || ""),
           country: "KEN",
-          is_verified_seller: false,
-          seller_rating: 0,
-          total_reviews_count: 0,
-          completed_sales_count: 0,
-          available_balance: 0,
-          escrow_balance: 0,
-          is_suspended: false,
         };
         await client
           .from("profiles")
           .upsert(newProfile, { onConflict: "id", ignoreDuplicates: true });
         seller = {
           ...newProfile,
+          is_verified_seller: false,
+          seller_rating: 0,
+          total_reviews_count: 0,
+          completed_sales_count: 0,
           role: "seller",
           avatar_url: null,
           bio: null,
@@ -237,7 +236,11 @@ export default async function SellerStorefrontPage({
     permanentRedirect(storefrontPath);
   }
 
-  const reviews = await getVerifiedSellerReviews(seller.id, 8);
+  const [reviews, platformSettings] = await Promise.all([
+    getVerifiedSellerReviews(seller.id, 8),
+    getPlatformSettings(hasServiceRoleKey() ? createAdminClient() : undefined),
+  ]);
+  const inspectionHours = platformSettings.escrowInspectionHours;
   const sales = Number(seller.completed_sales_count || 0);
   const rating = Number(seller.seller_rating || 0);
   const reviewsCount = Number(seller.total_reviews_count || 0);
@@ -249,7 +252,7 @@ export default async function SellerStorefrontPage({
     : "2026";
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 w-full space-y-8">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 pb-24 md:pb-12 w-full space-y-8">
       {/* Top Breadcrumb */}
       <div className="flex items-center justify-between pb-3 border-b border-sx-border">
         <Link
@@ -314,7 +317,7 @@ export default async function SellerStorefrontPage({
             <p className="text-xs text-sx-muted flex items-center gap-1.5">
               <ShieldCheck className="w-3.5 h-3.5 text-sx-green-text shrink-0" />
               <span>
-                Payments go to eFootballMarket Buy Goods Till 1572931 (via Safaricom M-Pesa) and are held by the platform during your 24-hour login check.
+                Payments go to eFootballMarket Buy Goods Till 1572931 (via Safaricom M-Pesa) and are held by the platform during your {inspectionHours}-hour login check.
               </span>
             </p>
           </div>
@@ -392,6 +395,7 @@ export default async function SellerStorefrontPage({
         totalReviewsCount={seller.total_reviews_count}
         completedSalesCount={seller.completed_sales_count}
         reviews={reviews}
+        inspectionHours={inspectionHours}
       />
     </div>
   );

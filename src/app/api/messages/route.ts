@@ -1,20 +1,27 @@
 import { detectProhibitedOffPlatformContent } from "@/lib/security/chatFilter";
+import { isUserAdmin } from "@/lib/security/adminAuth";
 import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { MessageService } from "@/services/messageService";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 
+const RASTER_DATA_IMAGE_REGEX =
+  /^data:image\/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i;
+
 const safeAttachmentUrl = z
   .string()
   .max(2048)
-  .refine(
-    (u) =>
-      u.startsWith("https://") ||
-      u.startsWith("/uploads/") ||
-      u.startsWith("data:image/"),
-    "Invalid attachment URL"
-  );
+  .refine((u) => {
+    if (u.startsWith("/uploads/")) return !u.includes("..") && !/[\s<>]/.test(u);
+    if (u.startsWith("data:")) return RASTER_DATA_IMAGE_REGEX.test(u);
+    try {
+      const parsed = new URL(u);
+      return parsed.protocol === "https:";
+    } catch {
+      return false;
+    }
+  }, "Invalid or unsafe attachment URL");
 
 const sendMessageSchema = z.object({
   conversationId: z.string().uuid(),
@@ -41,7 +48,7 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: "Missing conversationId" }, { status: 400 });
     }
 
-    const supabase = createServerSupabaseClient();
+    const supabase = await createServerSupabaseClient();
     const {
       data: { user },
     } = await supabase.auth.getUser();
@@ -93,7 +100,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const supabase = createServerSupabaseClient();
+    const supabase = await createServerSupabaseClient();
     const {
       data: { user },
     } = await supabase.auth.getUser();

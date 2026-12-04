@@ -5,18 +5,31 @@ import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { ListingOffer } from "@/types/database";
 import { normalizePhoneNumber, formatWhatsAppPhone } from "@/lib/utils/phone";
 import { dispatchAdminWhatsAppAlert } from "@/lib/notifications/adminAlert";
+import {
+  sendBuyerOfferUpdateEmail,
+  sendSellerOfferNotificationEmail,
+} from "@/lib/notifications/emailAlert";
 import { checkRateLimit } from "@/lib/security/rateLimiter";
-import { getClientIp, maskPhoneNumber } from "@/lib/security/guards";
+import { getClientIp, isValidUuid, maskPhoneNumber } from "@/lib/security/guards";
 import { isUserAdmin } from "@/lib/security/adminAuth";
 
 export const dynamic = "force-dynamic";
 
-// In-memory fallback for offline/test environments
-const MEMORY_OFFERS: ListingOffer[] = [];
+function expireAcceptedOffer(offer: any): any {
+  if (offer.status !== "accepted" && offer.status !== "countered") return offer;
+  if (!offer.expires_at) {
+    return offer.status === "accepted" ? { ...offer, status: "expired" } : offer;
+  }
+  const expiresAt = Date.parse(offer.expires_at);
+  if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
+    return { ...offer, status: "expired" };
+  }
+  return offer;
+}
 
-function getClient() {
+async function getClient() {
   const adminSupabase = createAdminClient();
-  const userSupabase = createServerSupabaseClient();
+  const userSupabase = await createServerSupabaseClient();
   return hasServiceRoleKey() ? adminSupabase : userSupabase;
 }
 
@@ -35,21 +48,69 @@ export async function GET(req: NextRequest) {
     const buyerPhone = searchParams.get("phone");
     const buyerId = searchParams.get("buyerId");
 
-    const userSupabase = createServerSupabaseClient();
+    if (offerId && !isValidUuid(offerId)) {
+      return NextResponse.json({ error: "Invalid offer ID format." }, { status: 400 });
+    }
+    if (listingId && !isValidUuid(listingId)) {
+      return NextResponse.json({ error: "Invalid listing ID format." }, { status: 400 });
+    }
+    if (sellerId && !isValidUuid(sellerId)) {
+      return NextResponse.json({ error: "Invalid seller ID format." }, { status: 400 });
+    }
+    if (buyerId && !isValidUuid(buyerId)) {
+      return NextResponse.json({ error: "Invalid buyer ID format." }, { status: 400 });
+    }
+
+    const userSupabase = await createServerSupabaseClient();
     const {
       data: { user: viewer },
     } = await userSupabase.auth.getUser();
-    const supabase = getClient();
+    const supabase = await getClient();
 
-    let viewerIsAdmin = isUserAdmin(viewer?.email);
-    if (viewer && !viewerIsAdmin) {
-      const { data: prof } = await supabase
-        .from("profiles")
-        .select("role, is_suspended")
-        .eq("id", viewer.id)
-        .maybeSingle();
-      viewerIsAdmin = isUserAdmin(viewer.email, prof?.role, prof?.is_suspended);
+    let viewerIsAdmin = false;
+    if (viewer) {
+      const { data: rpcRow, error: profileError } = await userSupabase.rpc("get_my_profile");
+      const profile = Array.isArray(rpcRow) ? rpcRow[0] ?? null : rpcRow ?? null;
+      viewerIsAdmin = Boolean(
+        !profileError &&
+          profile &&
+          isUserAdmin(viewer.email, profile.role, profile.is_suspended)
+      );
     }
+
+    const redactOfferForViewer = (o: any) => {
+      const isParticipant = Boolean(
+        viewer && (o.seller_id === viewer.id || o.buyer_id === viewer.id)
+      );
+      if (viewerIsAdmin || isParticipant) return o;
+
+      // Offer IDs act as limited read capabilities for checkout-page rendering,
+      // but never expose internal party IDs, notes, or unmasked contact data.
+      return {
+        id: o.id,
+        listing_id: o.listing_id,
+        status: o.status,
+        offered_price: o.offered_price ?? o.offer_amount,
+        offer_amount: o.offer_amount ?? o.offered_price,
+        counter_price: o.counter_price ?? null,
+        discount_percentage: Number(o.discount_percentage || 0),
+        expires_at: o.expires_at ?? null,
+        created_at: o.created_at,
+        buyer_name: "Buyer",
+        buyer_phone: maskPhoneNumber(o.buyer_phone),
+        listing: o.listing
+          ? {
+              id: o.listing.id,
+              title: o.listing.title,
+              price: o.listing.price,
+              platform: o.listing.platform,
+              overall_team_strength: o.listing.overall_team_strength,
+              manager_name: o.listing.manager_name,
+              images: o.listing.images,
+            }
+          : undefined,
+      };
+    };
 
     // Block unauthenticated bulk scraping of offers across the marketplace
     if (!offerId) {
@@ -67,100 +128,66 @@ export async function GET(req: NextRequest) {
           return NextResponse.json({ offers: [] }, { status: 403 });
         }
         if (listingId) {
-          const { data: ownedListing } = await supabase
+          const { data: ownedListing, error: listingLookupError } = await supabase
             .from("listings")
             .select("seller_id")
             .eq("id", listingId)
             .maybeSingle();
-          if (ownedListing && ownedListing.seller_id !== viewer.id) {
-            // Non-owner authenticated viewer can only see their own offers on this listing
-            const { data: ownOffers } = await supabase
+          if (listingLookupError) {
+            return NextResponse.json({ error: "Could not verify listing access." }, { status: 503 });
+          }
+          if (!ownedListing) {
+            return NextResponse.json({ error: "Listing not found." }, { status: 404 });
+          }
+          if (ownedListing.seller_id !== viewer.id) {
+            // Non-owner viewers can only see their own offers for this listing.
+            const { data: ownOffers, error: ownOffersError } = await supabase
               .from("listing_offers")
               .select("*, listing:listings(id, title, price, platform, overall_team_strength, manager_name, images:listing_images(image_url))")
               .eq("listing_id", listingId)
               .eq("buyer_id", viewer.id)
               .order("created_at", { ascending: false });
-            return NextResponse.json({ offers: ownOffers || [] });
+            if (ownOffersError) {
+              return NextResponse.json({ error: "Could not load your offers." }, { status: 503 });
+            }
+            return NextResponse.json({ offers: (ownOffers || []).map(expireAcceptedOffer).map(redactOfferForViewer) });
           }
         }
       }
     }
 
-    const redactOfferForViewer = (o: any) => {
-      const canViewFullPhone =
-        viewerIsAdmin ||
-        (viewer && (o.seller_id === viewer.id || o.buyer_id === viewer.id));
-      if (canViewFullPhone) return o;
-      return {
-        ...o,
-        buyer_name: "Buyer",
-        buyer_phone: maskPhoneNumber(o.buyer_phone),
-      };
-    };
 
-    // 1. Fetch from Supabase
-    try {
-      let query = supabase
-        .from("listing_offers")
-        .select("*, listing:listings(id, title, price, platform, overall_team_strength, manager_name, images:listing_images(image_url))")
-        .order("created_at", { ascending: false });
 
-      if (offerId) {
-        query = query.eq("id", offerId);
-      } else if (listingId) {
-        query = query.eq("listing_id", listingId);
-      } else if (sellerId) {
-        query = query.eq("seller_id", sellerId);
-      } else if (buyerId) {
-        query = query.eq("buyer_id", buyerId);
-      } else if (buyerPhone) {
-        query = query.eq("buyer_phone", buyerPhone);
-      }
+    // 1. Fetch from Supabase (fail closed rather than falling back to ephemeral process memory)
+    let query = supabase
+      .from("listing_offers")
+      .select("*, listing:listings(id, title, price, platform, overall_team_strength, manager_name, images:listing_images(image_url))")
+      .order("created_at", { ascending: false });
 
-      const { data, error } = await query;
-      if (!error && data && data.length > 0) {
-        if (offerId) {
-          return NextResponse.json({ offer: redactOfferForViewer(data[0]) });
-        }
-        return NextResponse.json({ offers: data.map(redactOfferForViewer) });
-      }
-    } catch (e) {
-      console.warn("Supabase offers query fallback:", e);
-    }
-
-    // 2. In-memory fallback (always redact phone numbers for unauthorized viewers)
     if (offerId) {
-      const found = MEMORY_OFFERS.find((o) => o.id === offerId);
-      if (!found) {
-        return NextResponse.json({ error: "Offer not found or expired" }, { status: 404 });
-      }
-      return NextResponse.json({ offer: redactOfferForViewer(found) });
+      query = query.eq("id", offerId);
+    } else if (listingId) {
+      query = query.eq("listing_id", listingId);
+    } else if (sellerId) {
+      query = query.eq("seller_id", sellerId);
+    } else if (buyerId) {
+      query = query.eq("buyer_id", buyerId);
+    } else if (buyerPhone) {
+      query = query.eq("buyer_phone", buyerPhone);
     }
 
-    let filtered = [...MEMORY_OFFERS];
-    if (listingId) {
-      filtered = filtered.filter((o) => o.listing_id === listingId);
-    }
-    if (sellerId) {
-      filtered = filtered.filter((o) => o.seller_id === sellerId);
-    }
-    if (buyerId) {
-      filtered = filtered.filter((o) => o.buyer_id === buyerId);
-    }
-    if (buyerPhone) {
-      filtered = filtered.filter((o) => o.buyer_phone === buyerPhone);
+    const { data, error } = await query;
+    if (error) {
+      console.error("Offer lookup failed:", error.message);
+      return NextResponse.json({ error: "Offers are temporarily unavailable." }, { status: 503 });
     }
 
-    // Filter expired accepted offers
-    const now = Date.now();
-    filtered = filtered.map((o) => {
-      if (o.status === "accepted" && o.expires_at && new Date(o.expires_at).getTime() < now) {
-        return { ...o, status: "expired" as const };
-      }
-      return o;
-    });
-
-    return NextResponse.json({ offers: filtered.map(redactOfferForViewer) });
+    if (offerId) {
+      return data?.[0]
+        ? NextResponse.json({ offer: redactOfferForViewer(expireAcceptedOffer(data[0])) })
+        : NextResponse.json({ error: "Offer not found or expired." }, { status: 404 });
+    }
+    return NextResponse.json({ offers: (data || []).map(expireAcceptedOffer).map(redactOfferForViewer) });
   } catch (err: any) {
     return NextResponse.json({ error: err.message }, { status: 500 });
   }
@@ -177,21 +204,30 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const userSupabase = createServerSupabaseClient();
+    const userSupabase = await createServerSupabaseClient();
     const {
       data: { user: authBuyer },
     } = await userSupabase.auth.getUser();
 
     const body = await req.json();
-    const { listing_id, buyer_name, buyer_phone, offered_price, note, is_swap_proposal } = body;
+    const { listing_id, buyer_name, buyer_phone, offered_price, note, is_swap_proposal } = body || {};
+    const buyerNameClean = typeof buyer_name === "string" ? buyer_name.trim().slice(0, 80) : "";
+    const buyerPhoneInput = typeof buyer_phone === "string" ? buyer_phone.trim() : "";
+    const noteText = typeof note === "string" ? note.trim().slice(0, 300) : "";
     const isSwap = Boolean(
-      is_swap_proposal || (typeof note === "string" && note.startsWith("[SWAP PROPOSAL]"))
+      is_swap_proposal || noteText.startsWith("[SWAP PROPOSAL]")
     );
+    if (isSwap) {
+      return NextResponse.json({
+        error: "New squad swaps are paused until both listings and the M-Pesa top-up can be reserved and settled atomically. No payment was requested.",
+      }, { status: 409 });
+    }
+    const persistedNoteText = noteText;
     const verifiedBuyerId = authBuyer?.id || null;
 
-    if (!listing_id || !buyer_name || !buyer_phone || !offered_price) {
+    if (typeof listing_id !== "string" || !isValidUuid(listing_id) || !buyerNameClean || !buyerPhoneInput || offered_price === undefined || offered_price === null) {
       return NextResponse.json(
-        { error: "Listing ID, buyer name, phone number, and amount in KES are required." },
+        { error: "Valid listing ID, buyer name, phone number, and amount in KES are required." },
         { status: 400 }
       );
     }
@@ -200,8 +236,8 @@ export async function POST(req: NextRequest) {
     // filtered, but an offer note was not. That made "here is my WhatsApp" a
     // one-field bypass of the whole off-platform defence. Same detector, same
     // rules, both channels.
-    if (typeof note === "string" && note.trim().length > 0) {
-      const filter = detectProhibitedOffPlatformContent(note);
+    if (noteText.length > 0) {
+      const filter = detectProhibitedOffPlatformContent(noteText);
       if (filter.isBlocked) {
         return NextResponse.json(
           {
@@ -215,19 +251,29 @@ export async function POST(req: NextRequest) {
     }
 
     const offerNum = Number(offered_price);
-    if (isNaN(offerNum) || offerNum <= 0) {
+    if (!Number.isFinite(offerNum) || offerNum <= 0) {
       return NextResponse.json({ error: "Please enter a valid amount in KES." }, { status: 400 });
     }
 
-    const supabase = getClient();
+    const supabase = await getClient();
     const { data: listing, error: listingError } = await supabase
       .from("listings")
-      .select("id, title, price, seller_id, platform, overall_team_strength, manager_name, seller:profiles(username, phone_number)")
+      .select("id, title, price, seller_id, platform, overall_team_strength, manager_name, status, deleted_at, seller:profiles(username, first_name, email, phone_number, is_suspended)")
       .eq("id", listing_id)
+      .eq("status", "published")
+      .is("deleted_at", null)
       .single();
 
     if (listingError || !listing) {
       return NextResponse.json({ error: "Listing not found or no longer active." }, { status: 404 });
+    }
+    const listingSellerProfile = Array.isArray(listing.seller) ? listing.seller[0] : listing.seller;
+    if (!listingSellerProfile || listingSellerProfile.is_suspended) {
+      return NextResponse.json({ error: "This listing is temporarily unavailable." }, { status: 409 });
+    }
+
+    if (verifiedBuyerId && listing.seller_id === verifiedBuyerId) {
+      return NextResponse.json({ error: "You cannot offer on your own listing." }, { status: 400 });
     }
 
     const originalPrice = Number(listing.price);
@@ -257,8 +303,11 @@ export async function POST(req: NextRequest) {
     );
     const offerId = crypto.randomUUID();
 
-    const normBuyerPhone = normalizePhoneNumber(buyer_phone);
-    const internationalBuyerPhone = normBuyerPhone.isValid ? normBuyerPhone.international : buyer_phone.trim();
+    const normBuyerPhone = normalizePhoneNumber(buyerPhoneInput);
+    if (!normBuyerPhone.isValid) {
+      return NextResponse.json({ error: "Enter a valid phone number." }, { status: 400 });
+    }
+    const internationalBuyerPhone = normBuyerPhone.international;
 
     const nowIso = new Date().toISOString();
 
@@ -268,34 +317,31 @@ export async function POST(req: NextRequest) {
       listing_id,
       seller_id: listing.seller_id,
       buyer_id: verifiedBuyerId,
-      buyer_name: String(buyer_name).trim().slice(0, 80),
+      buyer_name: buyerNameClean,
       buyer_phone: internationalBuyerPhone,
       offer_amount: offerNum,
       offered_price: offerNum,
       original_price: originalPrice,
       discount_percentage: discountPercentage,
       status: "pending",
-      message: note ? String(note).slice(0, 300) : null,
-      note: note ? String(note).slice(0, 300) : null,
+      message: persistedNoteText || null,
+      note: persistedNoteText || null,
       created_at: nowIso,
       updated_at: nowIso,
     };
 
-    // 2. Persist offer to Supabase
-    try {
-      const { error: insErr } = await supabase.from("listing_offers").insert(dbPayload);
-      if (insErr) {
-        console.error("Supabase listing_offers insert error:", insErr);
-      }
-    } catch (e) {
-      console.error("Supabase insert exception:", e);
+    // 2. Persist the offer before acknowledging success (fail closed on DB errors).
+    const { error: insErr } = await supabase.from("listing_offers").insert(dbPayload);
+    if (insErr) {
+      console.error("Supabase listing_offers insert error:", insErr.message);
+      return NextResponse.json({ error: "Could not save your offer. Please retry." }, { status: 503 });
     }
 
     const newOffer: ListingOffer = {
       ...dbPayload,
       buyer_id: verifiedBuyerId || undefined,
       status: "pending",
-      note: note ? String(note).slice(0, 300) : undefined,
+      note: persistedNoteText || undefined,
       listing: {
         id: listing.id,
         title: listing.title,
@@ -305,7 +351,6 @@ export async function POST(req: NextRequest) {
         manager_name: listing.manager_name,
       },
     };
-    MEMORY_OFFERS.unshift(newOffer);
 
     // 3. Automated In-App Notification to Seller
     if (listing.seller_id) {
@@ -317,8 +362,8 @@ export async function POST(req: NextRequest) {
             ? `Squad Swap Proposal + KES ${offerNum.toLocaleString()}`
             : `New Price Offer: KES ${offerNum.toLocaleString()}`,
           message: isSwap
-            ? `${buyer_name.trim()} proposed a Squad Swap + KES ${offerNum.toLocaleString()} cash top-up for "${listing.title}". Review details in your Seller Hub.`
-            : `${buyer_name.trim()} offered KES ${offerNum.toLocaleString()} (${discountPercentage}% off) for "${listing.title}". Review, accept, or counter now!`,
+            ? `${buyerNameClean} proposed a Squad Swap + KES ${offerNum.toLocaleString()} cash top-up for "${listing.title}". Review details in your Seller Hub.`
+            : `${buyerNameClean} offered KES ${offerNum.toLocaleString()} (${discountPercentage}% off) for "${listing.title}". Review, accept, or counter now!`,
           action_url: `/dashboard/seller`,
           is_read: false,
         });
@@ -327,7 +372,22 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // 4. Route WhatsApp follow-up through official Escrow Support Desk (never leak raw seller phone)
+    // 4. Email the seller directly as a best-effort companion to the in-app alert.
+    if (listingSellerProfile.email) {
+      sendSellerOfferNotificationEmail({
+        sellerEmail: listingSellerProfile.email,
+        sellerName: listingSellerProfile.first_name || listingSellerProfile.username || "Seller",
+        buyerName: buyerNameClean,
+        listingTitle: listing.title,
+        offeredAmount: offerNum,
+        originalPrice,
+        discountPercentage,
+        offerId,
+        isSwap,
+      }).catch((emailErr) => console.warn("Seller offer email failed:", emailErr));
+    }
+
+    // 5. Route WhatsApp follow-up through official Escrow Support Desk (never leak raw seller phone)
     const waText = encodeURIComponent(
       `Hello eFootballMarket Support! I submitted an offer of KES ${offerNum.toLocaleString()} (${discountPercentage}% off) for "${listing.title}" (https://www.efootballmarket.co.ke/listings/${listing.id}). Escrow via Till 1572931.`
     );
@@ -339,14 +399,14 @@ export async function POST(req: NextRequest) {
       listingTitle: listing.title,
       amount: offerNum,
       buyerPhone: internationalBuyerPhone,
-      details: note || `${discountPercentage}% discount proposed by ${buyer_name}`,
+      details: noteText || `${discountPercentage}% discount proposed by ${buyerNameClean}`,
     }).catch(() => {});
 
     return NextResponse.json({
       success: true,
       offer: newOffer,
       whatsappUrl,
-      message: "Offer submitted successfully! Seller has been alerted automatically.",
+      message: "Offer submitted successfully.",
     });
   } catch (err: any) {
     return NextResponse.json({ error: err.message }, { status: 500 });
@@ -364,7 +424,7 @@ export async function PATCH(req: NextRequest) {
       );
     }
 
-    const userSupabase = createServerSupabaseClient();
+    const userSupabase = await createServerSupabaseClient();
     const {
       data: { user },
     } = await userSupabase.auth.getUser();
@@ -377,111 +437,303 @@ export async function PATCH(req: NextRequest) {
     }
 
     const body = await req.json();
-    const { offer_id, action, counter_price, seller_note } = body;
+    const { offer_id, action, counter_price, seller_note } = body || {};
+    const sellerNoteText = typeof seller_note === "string" ? seller_note.trim().slice(0, 300) : "";
+    if (sellerNoteText) {
+      const noteFilter = detectProhibitedOffPlatformContent(sellerNoteText);
+      if (noteFilter.isBlocked) {
+        return NextResponse.json(
+          { error: noteFilter.userWarningMessage || "Keep contact and payment inside eFootballMarket." },
+          { status: 400 }
+        );
+      }
+    }
 
-    if (!offer_id || !["accept", "counter", "decline"].includes(action)) {
+    if (
+      !offer_id ||
+      typeof offer_id !== "string" ||
+      !isValidUuid(offer_id) ||
+      !["accept", "counter", "decline", "buyer_accept_counter", "accept_swap"].includes(action)
+    ) {
       return NextResponse.json({ error: "Valid Offer ID and action are required" }, { status: 400 });
     }
 
-    const supabase = getClient();
-
-    // 1. Fetch current offer + listing seller_id
-    let targetOffer: ListingOffer | null = null;
-    try {
-      const { data } = await supabase
-        .from("listing_offers")
-        .select("*, listing:listings(id, title, price, seller_id)")
-        .eq("id", offer_id)
-        .maybeSingle();
-      if (data) targetOffer = data;
-    } catch {
-      // Use memory
+    const supabase = await getClient();
+    const { data: rpcRow, error: callerProfileError } = await userSupabase.rpc("get_my_profile");
+    const callerProfile = Array.isArray(rpcRow) ? rpcRow[0] ?? null : rpcRow ?? null;
+    if (callerProfileError || !callerProfile) {
+      return NextResponse.json({ error: "Could not verify account status." }, { status: 503 });
     }
+    if (callerProfile.is_suspended) {
+      return NextResponse.json({ error: "Suspended accounts cannot respond to offers." }, { status: 403 });
+    }
+    const callerIsAdmin = isUserAdmin(user.email, callerProfile.role, callerProfile.is_suspended);
 
-    if (!targetOffer) {
-      targetOffer = MEMORY_OFFERS.find((o) => o.id === offer_id) || null;
+    // 1. Fetch current offer + listing state directly from persistent storage.
+    const { data: targetOffer, error: offerLookupError } = await supabase
+      .from("listing_offers")
+      .select("*, listing:listings(id, title, price, seller_id, status, deleted_at)")
+      .eq("id", offer_id)
+      .maybeSingle();
+    if (offerLookupError) {
+      console.error("Offer lookup failed:", offerLookupError.message);
+      return NextResponse.json({ error: "Offers are temporarily unavailable." }, { status: 503 });
     }
 
     if (!targetOffer) {
       return NextResponse.json({ error: "Offer not found" }, { status: 404 });
     }
-
-    // Strict ownership verification: caller MUST be the squad seller or a verified Admin
-    const listingSellerId = (targetOffer.listing as any)?.seller_id;
-    const isSellerOwner =
-      targetOffer.seller_id === user.id ||
-      (listingSellerId && listingSellerId === user.id);
-
-    if (!isSellerOwner) {
-      const { data: callerProfile } = await supabase
-        .from("profiles")
-        .select("role, is_suspended")
-        .eq("id", user.id)
-        .maybeSingle();
-
-      if (callerProfile?.is_suspended || !isUserAdmin(user.email, callerProfile?.role)) {
-        return NextResponse.json(
-          { error: "Forbidden: Only the squad seller can accept, counter, or decline offers." },
-          { status: 403 }
-        );
-      }
+    if (`${targetOffer.note || ""} ${targetOffer.message || ""}`.trim().startsWith("[SWAP PROPOSAL]") &&
+        action !== "decline" && action !== "accept_swap") {
+      return NextResponse.json({ error: "A swap proposal cannot become a cash-price offer. Decline it or contact the Escrow Desk." }, { status: 409 });
     }
 
     const now = new Date();
+    const listingObj = Array.isArray(targetOffer.listing)
+      ? targetOffer.listing[0]
+      : targetOffer.listing;
+    const listingSellerId = listingObj?.seller_id;
+    const listingTitle = listingObj?.title || "eFootball Squad";
+    const listingPrice = Number(listingObj?.price || targetOffer.original_price || 0);
+
+    // Helper: lookup user email cleanly without failing offer transitions
+    const lookupBuyerEmail = async (uid?: string | null): Promise<string | null> => {
+      if (!uid) return null;
+      try {
+        const { data: prof } = await supabase
+          .from("profiles")
+          .select("email")
+          .eq("id", uid)
+          .maybeSingle();
+        if (prof?.email && String(prof.email).includes("@")) return String(prof.email);
+        const { data } = await supabase.auth.admin.getUserById(uid);
+        return data?.user?.email || null;
+      } catch {
+        return null;
+      }
+    };
+
+    // Existing proposals remain visible for support, but accepting a swap
+    // cannot take a cash top-up while neither listing is atomically reserved
+    // and the live release RPC lacks a swap-specific settlement branch.
+    if (action === "accept_swap") {
+      return NextResponse.json({
+        error: "Swap acceptance is paused. The Escrow Desk must reconcile any existing proposals before a two-listing settlement flow is available.",
+      }, { status: 409 });
+    }
+
+    // Buyer accepting a seller's counter-offer -> converts into an accepted checkout offer
+    if (action === "buyer_accept_counter") {
+      const isSellerOwner = targetOffer.seller_id === user.id || listingSellerId === user.id;
+      if (isSellerOwner && !callerIsAdmin) {
+        return NextResponse.json(
+          { error: "Sellers cannot accept their own counter-offer as the buyer." },
+          { status: 403 }
+        );
+      }
+
+      const offerPhoneDigits = targetOffer.buyer_phone
+        ? normalizePhoneNumber(String(targetOffer.buyer_phone)).digits
+        : "";
+      const callerPhoneDigits = callerProfile.phone_number
+        ? normalizePhoneNumber(String(callerProfile.phone_number)).digits
+        : "";
+      const isBuyerOwner = targetOffer.buyer_id
+        ? targetOffer.buyer_id === user.id
+        : Boolean(callerPhoneDigits && offerPhoneDigits && callerPhoneDigits === offerPhoneDigits);
+
+      if (!isBuyerOwner && !callerIsAdmin) {
+        return NextResponse.json(
+          { error: "Forbidden: Only the buyer who made this offer can accept the seller's counter-offer." },
+          { status: 403 }
+        );
+      }
+
+      if (targetOffer.status !== "countered") {
+        return NextResponse.json(
+          { error: "This offer does not have an active counter-offer to accept." },
+          { status: 409 }
+        );
+      }
+      if (targetOffer.expires_at && Date.parse(targetOffer.expires_at) <= Date.now()) {
+        return NextResponse.json({ error: "This counter-offer has expired." }, { status: 409 });
+      }
+      if (listingObj?.status !== "published" || listingObj?.deleted_at) {
+        return NextResponse.json({ error: "The listing is no longer available." }, { status: 409 });
+      }
+      const offerText = `${targetOffer.note || ""} ${targetOffer.message || ""}`.trim();
+      if (offerText.startsWith("[SWAP PROPOSAL]")) {
+        return NextResponse.json(
+          { error: "Swap proposals must be coordinated separately from purchase checkout." },
+          { status: 409 }
+        );
+      }
+
+      const agreedCounter = Number(targetOffer.counter_price);
+      if (
+        !Number.isFinite(agreedCounter) ||
+        agreedCounter < 100 ||
+        (listingPrice > 100 && agreedCounter >= listingPrice)
+      ) {
+        return NextResponse.json(
+          { error: "The seller's counter-offer amount is no longer valid for this listing." },
+          { status: 409 }
+        );
+      }
+
+      const checkoutExpiresAt = new Date(now.getTime() + 12 * 3600 * 1000).toISOString();
+      const updatedDiscount =
+        listingPrice > 0
+          ? Math.max(0, Math.round(((listingPrice - agreedCounter) / listingPrice) * 100))
+          : Number(targetOffer.discount_percentage || 0);
+
+      const { data: acceptedRow, error: buyerAcceptError } = await supabase
+        .from("listing_offers")
+        .update({
+          status: "accepted",
+          buyer_id: targetOffer.buyer_id || user.id,
+          offered_price: agreedCounter,
+          offer_amount: agreedCounter,
+          discount_percentage: updatedDiscount,
+          expires_at: checkoutExpiresAt,
+          updated_at: now.toISOString(),
+        })
+        .eq("id", offer_id)
+        .eq("status", "countered")
+        .select("id")
+        .maybeSingle();
+
+      if (buyerAcceptError) {
+        console.error("Buyer accept counter failed:", buyerAcceptError.message);
+        return NextResponse.json({ error: "Could not accept this counter-offer." }, { status: 503 });
+      }
+      if (!acceptedRow) {
+        return NextResponse.json(
+          { error: "This counter-offer changed before you accepted it. Refresh and try again." },
+          { status: 409 }
+        );
+      }
+
+      const checkoutUrl = `/pay/${targetOffer.listing_id}?offerId=${encodeURIComponent(targetOffer.id)}`;
+      if (listingSellerId) {
+        try {
+          await supabase.from("notifications").insert({
+            recipient_id: listingSellerId,
+            type: "offer_response",
+            title: `Counter-Offer Accepted: KES ${agreedCounter.toLocaleString()}`,
+            message: `${targetOffer.buyer_name || "Buyer"} accepted your counter-offer of KES ${agreedCounter.toLocaleString()} for "${listingTitle}" and is heading to M-Pesa checkout.`,
+            action_url: `/dashboard/seller`,
+            is_read: false,
+          });
+        } catch (e) {
+          console.warn("Seller counter-accept notification error:", e);
+        }
+      }
+
+      return NextResponse.json({
+        success: true,
+        offer: {
+          ...targetOffer,
+          status: "accepted",
+          buyer_id: targetOffer.buyer_id || user.id,
+          offered_price: agreedCounter,
+          offer_amount: agreedCounter,
+          discount_percentage: updatedDiscount,
+          expires_at: checkoutExpiresAt,
+          updated_at: now.toISOString(),
+        },
+        checkoutUrl,
+        message: "Counter-offer accepted! Proceeding to M-Pesa Till 1572931 checkout.",
+      });
+    }
+
+    // Strict ownership verification: caller MUST be the squad seller or a verified Admin.
+    const isSellerOwner = targetOffer.seller_id === user.id || listingSellerId === user.id;
+    if (!isSellerOwner && !callerIsAdmin) {
+      return NextResponse.json(
+        { error: "Forbidden: Only the squad seller can accept, counter, or decline offers." },
+        { status: 403 }
+      );
+    }
+    if (!["pending", "countered"].includes(targetOffer.status)) {
+      return NextResponse.json({ error: "This offer can no longer be changed." }, { status: 409 });
+    }
+    if (targetOffer.expires_at && Date.parse(targetOffer.expires_at) <= Date.now()) {
+      return NextResponse.json({ error: "This offer has expired." }, { status: 409 });
+    }
+    if (
+      ["accept", "counter"].includes(action) &&
+      (listingObj?.status !== "published" || listingObj?.deleted_at)
+    ) {
+      return NextResponse.json({ error: "The listing is no longer available." }, { status: 409 });
+    }
+
     let updatedStatus: ListingOffer["status"] = targetOffer.status;
-    let expiresAt: string | undefined = targetOffer.expires_at;
-    let finalCounter: number | undefined = targetOffer.counter_price;
+    let expiresAt: string | null = targetOffer.expires_at || null;
+    let finalCounter: number | null = targetOffer.counter_price ?? null;
 
     if (action === "accept") {
       updatedStatus = "accepted";
-      // 12-hour expiry window for buyer to complete checkout at agreed price
+      // Acceptance approves the buyer's original offered price.
+      finalCounter = null;
       expiresAt = new Date(now.getTime() + 12 * 3600 * 1000).toISOString();
     } else if (action === "counter") {
       updatedStatus = "countered";
       finalCounter = Number(counter_price);
-      if (isNaN(finalCounter) || finalCounter <= 0) {
+      if (!Number.isFinite(finalCounter) || finalCounter < 100) {
         return NextResponse.json({ error: "Please enter a valid counter-offer price in KES." }, { status: 400 });
       }
+      if (listingPrice > 100 && finalCounter >= listingPrice) {
+        return NextResponse.json(
+          { error: `Counter-offer must be lower than your asking price of KES ${listingPrice.toLocaleString()}.` },
+          { status: 400 }
+        );
+      }
+      expiresAt = new Date(now.getTime() + 24 * 3600 * 1000).toISOString();
     } else if (action === "decline") {
       updatedStatus = "declined";
+      expiresAt = null;
     }
 
-    const listingTitle = (targetOffer.listing as any)?.title || "eFootball Squad";
-    const checkoutUrl = `/pay/${targetOffer.listing_id}?offer=${targetOffer.id}`;
+    const checkoutUrl = action === "accept"
+      ? `/pay/${targetOffer.listing_id}?offerId=${encodeURIComponent(targetOffer.id)}`
+      : "";
 
-    // 2. Persist update to Supabase
-    try {
-      await supabase
-        .from("listing_offers")
-        .update({
-          status: updatedStatus,
-          expires_at: expiresAt || null,
-          counter_price: finalCounter || null,
-          note: seller_note ? String(seller_note).slice(0, 300) : targetOffer.note || null,
-          updated_at: now.toISOString(),
-        })
-        .eq("id", offer_id);
-    } catch (e) {
-      console.error("Supabase offer update error:", e);
+    // 2. Persist the transition with a compare-and-swap on its prior state.
+    // This prevents concurrent requests from overwriting an already accepted,
+    // declined, or newer counter-offer state.
+    const { data: updatedRow, error: updateError } = await supabase
+      .from("listing_offers")
+      .update({
+        status: updatedStatus,
+        expires_at: expiresAt,
+        counter_price: finalCounter,
+        note: sellerNoteText || targetOffer.note || null,
+        updated_at: now.toISOString(),
+      })
+      .eq("id", offer_id)
+      .eq("status", targetOffer.status)
+      .select("id")
+      .maybeSingle();
+
+    if (updateError) {
+      console.error("Offer update failed:", updateError.message);
+      return NextResponse.json({ error: "Could not save the offer response." }, { status: 503 });
+    }
+    if (!updatedRow) {
+      return NextResponse.json({ error: "This offer changed while you were responding. Refresh and try again." }, { status: 409 });
     }
 
     const updatedOffer: ListingOffer = {
       ...targetOffer,
       status: updatedStatus,
-      expires_at: expiresAt,
-      counter_price: finalCounter,
-      note: seller_note || targetOffer.note,
+      expires_at: expiresAt || undefined,
+      counter_price: finalCounter ?? undefined,
+      note: sellerNoteText || targetOffer.note,
       updated_at: now.toISOString(),
     };
 
-    const offerIndex = MEMORY_OFFERS.findIndex((o) => o.id === offer_id);
-    if (offerIndex !== -1) {
-      MEMORY_OFFERS[offerIndex] = updatedOffer;
-    } else {
-      MEMORY_OFFERS.push(updatedOffer);
-    }
-
-    // 3. In-App Notification to Buyer (if registered account)
+    // 3. In-App Notification + Email to Buyer
     if (targetOffer.buyer_id) {
       const notifTitle =
         action === "accept"
@@ -494,8 +746,8 @@ export async function PATCH(req: NextRequest) {
         action === "accept"
           ? `The seller accepted your offer of KES ${targetOffer.offered_price.toLocaleString()} for "${listingTitle}". Checkout window expires in 12 hours!`
           : action === "counter"
-          ? `The seller proposed KES ${finalCounter?.toLocaleString()} for "${listingTitle}".${seller_note ? ` Note: "${seller_note}"` : ""}`
-          : `The seller declined your offer for "${listingTitle}".${seller_note ? ` Reason: "${seller_note}"` : " You can submit a revised offer."}`;
+          ? `The seller proposed KES ${finalCounter?.toLocaleString()} for "${listingTitle}".${sellerNoteText ? ` Note: "${sellerNoteText}"` : ""}`
+          : `The seller declined your offer for "${listingTitle}".${sellerNoteText ? ` Reason: "${sellerNoteText}"` : " You can submit a revised offer."}`;
 
       try {
         await supabase.from("notifications").insert({
@@ -503,11 +755,35 @@ export async function PATCH(req: NextRequest) {
           type: "offer_response",
           title: notifTitle,
           message: notifMessage,
-          action_url: action === "accept" ? checkoutUrl : `/listings/${targetOffer.listing_id}`,
+          action_url:
+            action === "accept"
+              ? checkoutUrl
+              : action === "counter"
+              ? `/pay/${targetOffer.listing_id}?offerId=${encodeURIComponent(targetOffer.id)}`
+              : `/listings/${targetOffer.listing_id}`,
           is_read: false,
         });
       } catch (e) {
         console.warn("Buyer in-app notification error:", e);
+      }
+
+      if (action === "accept" || action === "counter") {
+        const buyerEmail = await lookupBuyerEmail(targetOffer.buyer_id);
+        if (buyerEmail) {
+          sendBuyerOfferUpdateEmail({
+            buyerEmail,
+            buyerName: targetOffer.buyer_name || "Buyer",
+            listingId: targetOffer.listing_id,
+            listingTitle,
+            offerId: targetOffer.id,
+            status: action,
+            amountKes:
+              action === "accept"
+                ? Number(targetOffer.offered_price)
+                : Number(finalCounter || targetOffer.offered_price),
+            sellerNote: sellerNoteText || null,
+          }).catch(() => {});
+        }
       }
     }
 
@@ -531,7 +807,12 @@ export async function PATCH(req: NextRequest) {
       offer: updatedOffer,
       checkoutUrl,
       buyerWhatsAppUrl,
-      message: `Offer ${action}ed successfully. Buyer has been notified.`,
+      message:
+        action === "accept"
+          ? "Offer accepted successfully. The checkout link is ready to share."
+          : action === "counter"
+            ? "Counter-offer saved successfully."
+            : "Offer declined successfully.",
     });
   } catch (err: any) {
     return NextResponse.json({ error: err.message }, { status: 500 });

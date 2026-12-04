@@ -3,12 +3,12 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { Input } from "@/components/ui/Input";
-import { AdBanner } from "@/components/common/AdBanner";
 import { QuietAlertOptIn } from "@/components/common/QuietAlertOptIn";
+import { WantedRequestModal } from "@/components/wanted/WantedRequestModal";
 import { useAuth } from "@/hooks/useAuth";
 import { formatCurrency, getPlatformLabel, getPlaystyleLabel } from "@/lib/utils";
 import { normalizePhoneNumber } from "@/lib/utils/phone";
+import { MAX_WANTED_BUDGET_KES, MIN_WANTED_BUDGET_KES, parseWantedBudget } from "@/lib/wanted/budget";
 import { Platform, Playstyle, WantedRequest } from "@/types/database";
 import {
   Target,
@@ -16,14 +16,15 @@ import {
   ShieldCheck,
   Zap,
   Filter,
-  CheckCircle2,
-  X,
   Smartphone,
   Sparkles,
   Search,
   Users,
   Clock,
   ArrowRight,
+  AlertCircle,
+  RefreshCw,
+  Star,
 } from "lucide-react";
 import Link from "next/link";
 
@@ -31,6 +32,7 @@ export default function WantedBoardPage() {
   const { displayName, profile } = useAuth();
   const [requests, setRequests] = useState<WantedRequest[]>([]);
   const [loading, setLoading] = useState(true);
+  const [fetchError, setFetchError] = useState("");
   const [platformFilter, setPlatformFilter] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -55,6 +57,75 @@ export default function WantedBoardPage() {
   }, [displayName, profile?.phone_number]);
 
   useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const plat = params.get("platform") as Platform | null;
+    const style = params.get("playstyle") as Playstyle | null;
+    const minStr = params.get("minStrength");
+    const maxBudget = params.get("maxPrice");
+    const prefilledBudget = parseWantedBudget(maxBudget);
+    const search = params.get("search");
+    const shouldOpen = params.get("post") === "1";
+
+    const validPlatforms = new Set<Platform>([
+      "android",
+      "ios",
+      "pc_steam",
+      "playstation_4",
+      "playstation_5",
+      "xbox_one",
+      "xbox_series_x",
+    ]);
+    const validPlaystyles = new Set<Playstyle>([
+      "possession",
+      "quick_counter",
+      "long_ball_counter",
+      "out_wide",
+      "long_ball",
+    ]);
+
+    if (plat && validPlatforms.has(plat)) {
+      setReqPlatform(plat);
+    }
+    if (style && validPlaystyles.has(style)) {
+      setReqPlaystyle(style);
+    }
+    if (minStr && /^\d+$/.test(minStr)) {
+      setReqMinOvr(minStr);
+    }
+    if (prefilledBudget !== null) {
+      setReqBudget(String(prefilledBudget));
+    }
+    if (search) {
+      setReqKeyPlayers(search);
+      setSearchQuery(search);
+    }
+
+    if (plat || minStr || search || maxBudget) {
+      const parts: string[] = ["Looking for"];
+      if (plat && validPlatforms.has(plat)) {
+        parts.push(getPlatformLabel(plat).replace(" Mobile", ""));
+      }
+      if (minStr && /^\d+$/.test(minStr)) {
+        parts.push(`${minStr}+ OVR`);
+      }
+      if (search) {
+        parts.push(`with ${search}`);
+      } else {
+        parts.push("eFootball Squad");
+      }
+      if (prefilledBudget !== null) {
+        parts.push(`around KES ${prefilledBudget.toLocaleString("en-KE")}`);
+      }
+      setReqTitle((prev) => prev || parts.join(" "));
+    }
+
+    if (shouldOpen) {
+      setIsModalOpen(true);
+    }
+  }, []);
+
+  useEffect(() => {
     if (!isModalOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") setIsModalOpen(false);
@@ -66,17 +137,19 @@ export default function WantedBoardPage() {
   const fetchRequests = useCallback(async () => {
     try {
       setLoading(true);
+      setFetchError("");
       const url =
         platformFilter !== "all"
           ? `/api/wanted?platform=${encodeURIComponent(platformFilter)}`
           : "/api/wanted";
       const res = await fetch(url);
       const data = await res.json();
-      if (data.requests) {
-        setRequests(data.requests);
+      if (!res.ok) {
+        throw new Error(data.error || "Could not load buyer requests.");
       }
-    } catch (err) {
-      console.warn("Failed to fetch wanted requests:", err);
+      setRequests(Array.isArray(data.requests) ? data.requests : []);
+    } catch (err: any) {
+      setFetchError(err?.message || "Unable to load buyer requests right now.");
     } finally {
       setLoading(false);
     }
@@ -95,9 +168,9 @@ export default function WantedBoardPage() {
       return;
     }
 
-    const budgetNum = parseInt(reqBudget, 10);
-    if (!budgetNum || budgetNum < 200) {
-      setFormError("Please enter a valid budget of at least KES 200.");
+    const budgetNum = parseWantedBudget(reqBudget);
+    if (budgetNum === null) {
+      setFormError(`Enter a whole KES budget between ${MIN_WANTED_BUDGET_KES.toLocaleString("en-KE")} and ${MAX_WANTED_BUDGET_KES.toLocaleString("en-KE")}.`);
       return;
     }
 
@@ -161,14 +234,20 @@ export default function WantedBoardPage() {
   });
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 w-full">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 pb-24 md:pb-12 w-full">
       {/* Hero Header */}
       <div className="relative rounded-2xl store-panel p-6 sm:p-9 mb-8 overflow-hidden">
         <div
           className="absolute inset-0 bg-cover bg-center opacity-20 pointer-events-none"
-          style={{ backgroundImage: "url('/images/cat-budget.jpg')" }}
+          style={{ backgroundImage: "url('/images/sx-cat-budget.jpg')" }}
         />
-        <div className="absolute inset-0 bg-gradient-to-r from-sx-canvas via-sx-canvas/95 to-sx-canvas/80 pointer-events-none" />
+        <div
+          className="absolute inset-0 pointer-events-none"
+          style={{
+            background:
+              "linear-gradient(to right, var(--sx-canvas) 0%, color-mix(in srgb, var(--sx-canvas) 92%, transparent) 60%, color-mix(in srgb, var(--sx-canvas) 65%, transparent) 100%)",
+          }}
+        />
 
         <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
           <div className="max-w-2xl space-y-2.5">
@@ -247,6 +326,15 @@ export default function WantedBoardPage() {
             <div key={n} className="h-64 rounded-2xl bg-pitch-surface border border-pitch-border animate-pulse" />
           ))}
         </div>
+      ) : fetchError ? (
+        <div className="rounded-2xl bg-sx-red-tint border border-sx-red-border p-6 text-center space-y-3">
+          <AlertCircle className="w-7 h-7 text-sx-red-text mx-auto" />
+          <p className="text-sm font-bold text-sx-ink">{fetchError}</p>
+          <Button variant="secondary" size="sm" onClick={() => fetchRequests()}>
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>Try Again</span>
+          </Button>
+        </div>
       ) : filteredRequests.length === 0 ? (
         <div className="rounded-2xl bg-sx-subtle border border-sx-border p-6 sm:p-7 grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
           <div className="md:col-span-7 space-y-2">
@@ -317,9 +405,10 @@ export default function WantedBoardPage() {
                       {req.key_players_wanted.map((player, idx) => (
                         <span
                           key={idx}
-                          className="px-2 py-0.5 rounded-md bg-pitch-card border border-pitch-border text-[10px] font-semibold text-sx-amber-text"
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-pitch-card border border-pitch-border text-[10px] font-semibold text-sx-amber-text"
                         >
-                          ⭐ {player}
+                          <Star className="w-2.5 h-2.5 fill-current shrink-0" />
+                          <span>{player}</span>
                         </span>
                       ))}
                     </div>
@@ -343,7 +432,7 @@ export default function WantedBoardPage() {
                 </div>
 
                 <Link
-                  href="/seller/create-listing"
+                  href={`/seller/create-listing?platform=${encodeURIComponent(req.preferred_platform)}&ovr=${encodeURIComponent(String(req.min_overall_rating))}&price=${encodeURIComponent(String(req.budget_kes))}`}
                   className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-sx-green hover:bg-sx-green-hover text-white font-bold text-xs transition-colors"
                 >
                   <span>List a Matching Squad</span>
@@ -374,166 +463,33 @@ export default function WantedBoardPage() {
         </Link>
       </div>
 
-      {/* Buyer request board utility screen — ads disabled */}
-      <AdBanner
-        slot="wanted_bottom"
-        format="horizontal"
-        hasContent={false}
-      />
-
       {/* Post Wanted Request Modal */}
       {isModalOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Post Desired Account Request"
-          onClick={() => setIsModalOpen(false)}
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg bg-sx-canvas border border-sx-border rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
-          >
-            <div className="p-6 border-b border-pitch-border bg-pitch-card/60 flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-sx-amber-tint text-sx-amber-text flex items-center justify-center">
-                  <Target className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="text-base font-bold text-sx-ink">Post Desired Account Request</h3>
-                  <p className="text-xs text-sx-muted">Kenyan sellers will pitch matching squads to you.</p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsModalOpen(false)}
-                className="p-1.5 rounded-lg text-sx-muted hover:text-sx-ink hover:bg-sx-stone"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleCreateRequest} className="p-6 overflow-y-auto space-y-4">
-              {submitSuccess ? (
-                <div className="p-4 rounded-2xl bg-sx-green-tint border border-emerald-500 text-sx-green-text text-center space-y-2">
-                  <CheckCircle2 className="w-8 h-8 mx-auto text-sx-green-text" />
-                  <h4 className="text-sm font-bold">Request Posted Live!</h4>
-                  <p className="text-xs">Sellers can now reach out with matching eFootball accounts.</p>
-                </div>
-              ) : (
-                <>
-                  {formError && (
-                    <div className="p-3 rounded-xl bg-sx-red-tint border border-sx-red-border text-sx-red-text text-xs">
-                      {formError}
-                    </div>
-                  )}
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <Input
-                      label="Your Name / Nickname"
-                      placeholder="e.g. Brian O."
-                      value={buyerName}
-                      onChange={(e) => setBuyerName(e.target.value)}
-                      required
-                    />
-                    <Input
-                      label="Your Phone / WhatsApp"
-                      placeholder="e.g. +254 712 345 678"
-                      value={buyerPhone}
-                      onChange={(e) => setBuyerPhone(e.target.value)}
-                      required
-                    />
-                  </div>
-
-                  <Input
-                    label="Request Title"
-                    placeholder="e.g. Looking for 3200+ OVR with Blitz Curler Son + Vieira"
-                    value={reqTitle}
-                    onChange={(e) => setReqTitle(e.target.value)}
-                    required
-                  />
-
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div>
-                      <label className="block text-xs font-medium text-sx-ink-soft mb-1">Platform</label>
-                      <select
-                        value={reqPlatform}
-                        onChange={(e) => setReqPlatform(e.target.value as Platform)}
-                        className="w-full bg-pitch-card border border-pitch-border rounded-lg px-3 py-2 text-xs text-sx-ink-soft"
-                      >
-                        <option value="android">Android</option>
-                        <option value="ios">iOS (Apple)</option>
-                        <option value="pc_steam">Steam / PC</option>
-                        <option value="playstation_5">PlayStation</option>
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-medium text-sx-ink-soft mb-1">Playstyle</label>
-                      <select
-                        value={reqPlaystyle}
-                        onChange={(e) => setReqPlaystyle(e.target.value as Playstyle)}
-                        className="w-full bg-pitch-card border border-pitch-border rounded-lg px-3 py-2 text-xs text-sx-ink-soft"
-                      >
-                        <option value="quick_counter">Quick Counter</option>
-                        <option value="possession">Possession</option>
-                        <option value="long_ball_counter">Long Ball Counter</option>
-                        <option value="out_wide">Out Wide</option>
-                      </select>
-                    </div>
-
-                    <Input
-                      label="Min OVR Rating"
-                      type="number"
-                      placeholder="e.g. 3150"
-                      value={reqMinOvr}
-                      onChange={(e) => setReqMinOvr(e.target.value)}
-                    />
-                  </div>
-
-                  <Input
-                    label="Maximum Cash Budget (KES)"
-                    type="number"
-                    placeholder="e.g. 3500"
-                    value={reqBudget}
-                    onChange={(e) => setReqBudget(e.target.value)}
-                    required
-                  />
-
-                  <Input
-                    label="Key Epics / Players Wanted (Comma separated)"
-                    placeholder="e.g. Blitz Curler Son, 105 Messi, Vieira, Gullit"
-                    value={reqKeyPlayers}
-                    onChange={(e) => setReqKeyPlayers(e.target.value)}
-                  />
-
-                  <div>
-                    <label className="block text-xs font-medium text-sx-ink-soft mb-1">Specific Requirements</label>
-                    <textarea
-                      rows={2}
-                      placeholder="e.g. Prefer clean email link with at least 500 spare coins. Ready to buy today."
-                      value={reqDescription}
-                      onChange={(e) => setReqDescription(e.target.value)}
-                      className="w-full bg-pitch-card border border-pitch-border rounded-lg p-3 text-xs text-sx-ink-soft"
-                    />
-                  </div>
-
-                  <div className="pt-2">
-                    <Button
-                      type="submit"
-                      variant="gold"
-                      size="lg"
-                      className="w-full font-bold"
-                      isLoading={submitting}
-                    >
-                      Publish Wanted Request
-                    </Button>
-                  </div>
-                </>
-              )}
-            </form>
-          </div>
-        </div>
+        <WantedRequestModal
+          onClose={() => setIsModalOpen(false)}
+          onSubmit={handleCreateRequest}
+          submitSuccess={submitSuccess}
+          formError={formError}
+          buyerName={buyerName}
+          onChangeBuyerName={setBuyerName}
+          buyerPhone={buyerPhone}
+          onChangeBuyerPhone={setBuyerPhone}
+          reqTitle={reqTitle}
+          onChangeReqTitle={setReqTitle}
+          reqPlatform={reqPlatform}
+          onChangeReqPlatform={setReqPlatform}
+          reqPlaystyle={reqPlaystyle}
+          onChangeReqPlaystyle={setReqPlaystyle}
+          reqMinOvr={reqMinOvr}
+          onChangeReqMinOvr={setReqMinOvr}
+          reqBudget={reqBudget}
+          onChangeReqBudget={setReqBudget}
+          reqKeyPlayers={reqKeyPlayers}
+          onChangeReqKeyPlayers={setReqKeyPlayers}
+          reqDescription={reqDescription}
+          onChangeReqDescription={setReqDescription}
+          submitting={submitting}
+        />
       )}
     </div>
   );

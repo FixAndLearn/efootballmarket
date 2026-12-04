@@ -1,17 +1,24 @@
 import type { Metadata } from "next";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
-import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { TournamentService } from "@/services/tournamentService";
 import { maskPhoneNumber } from "@/lib/security/guards";
+import { getCallerProfileSafe } from "@/lib/security/adminApi";
 import { isUserAdmin } from "@/lib/security/adminAuth";
 import type { Tournament } from "@/types/database";
 import TournamentsClient from "./TournamentsClient";
 
 export const metadata: Metadata = {
-  title: "eFootball Kenya Tournaments & Wager Duels",
+  title: "eFootball Kenya Tournaments & 1v1 Wager Duels",
   description:
-    "Join open eFootball tournaments and 1v1 wager duels in Kenya. Escrow-held entry fees, published brackets, and prize payouts through eFootballMarket.",
+    "Join open eFootball tournaments and 1v1 wager duels in Kenya. M-Pesa STK Push or wallet entries, published knockout brackets, and manual prize payouts through eFootballMarket.",
   alternates: { canonical: "https://www.efootballmarket.co.ke/tournaments" },
+  openGraph: {
+    title: "eFootball 1v1 Matches & Paid Clan Tournaments | eFootballMarket Kenya",
+    description:
+      "Join registered-member eFootball knockout brackets or host paid clan tournaments. Entry is confirmed by M-Pesa STK Push or account balance; the tournament desk arranges prizes after final results.",
+    url: "https://www.efootballmarket.co.ke/tournaments",
+    type: "website",
+  },
 };
 
 // Brackets change as people join, so never serve a stale shell.
@@ -34,23 +41,20 @@ export default async function TournamentsPage() {
   let initialTournaments: Tournament[] = [];
 
   try {
-    const supabase = createServerSupabaseClient();
+    const supabase = await createServerSupabaseClient();
     const {
       data: { user: viewer },
     } = await supabase.auth.getUser();
 
     let viewerRole: string | null = null;
+    let viewerSuspended = false;
     if (viewer) {
-      const client = hasServiceRoleKey() ? createAdminClient() : supabase;
-      const { data: prof } = await client
-        .from("profiles")
-        .select("role")
-        .eq("id", viewer.id)
-        .maybeSingle();
+      const prof = await getCallerProfileSafe(supabase, viewer.id);
       viewerRole = prof?.role || null;
+      viewerSuspended = Boolean(prof?.is_suspended);
     }
 
-    const viewerIsAdmin = isUserAdmin(viewer?.email, viewerRole);
+    const viewerIsAdmin = isUserAdmin(viewer?.email, viewerRole, viewerSuspended);
     const tournaments = await TournamentService.getAllTournaments();
 
     initialTournaments = tournaments.map((t) => {

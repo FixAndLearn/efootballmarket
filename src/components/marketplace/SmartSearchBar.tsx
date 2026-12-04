@@ -1,11 +1,12 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Listing } from "@/types/database";
 import { Button } from "@/components/ui/Button";
+import { parseSquadQuery } from "@/lib/search/parseSquadQuery";
 import {
   formatCurrency,
   formatSmartListingTitle,
@@ -20,6 +21,7 @@ import {
   Search,
   ShieldAlert,
   ShieldCheck,
+  SlidersHorizontal,
   Target,
   Trophy,
   X,
@@ -28,12 +30,13 @@ import {
 const RECENT_SEARCHES_KEY = "efm_recent_searches_v1";
 
 const POPULAR_QUERIES = [
+  { label: "Unlinked ID", href: "/browse?konami=unlinked", query: "unlinked" },
   { label: "3200+ OVR", href: "/browse?minStrength=3200", query: "3200+" },
   { label: "Under KES 3,000", href: "/browse?maxPrice=3000", query: "" },
   { label: "Gullit", href: "/browse?search=Gullit", query: "Gullit" },
   { label: "Vieira", href: "/browse?search=Vieira", query: "Vieira" },
   { label: "Messi", href: "/browse?search=Messi", query: "Messi" },
-  { label: "Swap Open", href: "/browse?swap=1", query: "" },
+  { label: "Swaps Paused", href: "/browse?swap=1", query: "" },
 ];
 
 interface ServiceIntentMatch {
@@ -75,8 +78,8 @@ function getIntentMatches(rawQuery: string): ServiceIntentMatch[] {
 
   if (q.includes("swap") || q.includes("trade") || q.includes("exchange") || q.includes("top up") || q.includes("top-up")) {
     matches.push({
-      title: "Browse Squads Open to Account Swap",
-      subtitle: "Clean Konami ID trade-in + M-Pesa top-up listings",
+      title: "Historical Swap Preferences (Paused)",
+      subtitle: "No new trade-in proposals or M-Pesa top-ups; contact the Escrow Desk for existing orders",
       href: "/browse?swap=1",
       icon: Repeat2,
     });
@@ -124,6 +127,7 @@ export function SmartSearchBar({
   onNavigate,
 }: SmartSearchBarProps) {
   const router = useRouter();
+  const listboxId = useId();
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -131,8 +135,14 @@ export function SmartSearchBar({
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [results, setResults] = useState<Listing[]>([]);
+  const [searchError, setSearchError] = useState(false);
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
   const [activeIndex, setActiveIndex] = useState(-1);
+  const [hydrated, setHydrated] = useState(false);
+
+  useEffect(() => {
+    setHydrated(true);
+  }, []);
 
   useEffect(() => {
     setQuery(initialValue);
@@ -189,30 +199,36 @@ export function SmartSearchBar({
   }, [open]);
 
   // Debounced live squad preview
+  const parsedQuery = useMemo(() => parseSquadQuery(query), [query]);
+
   useEffect(() => {
     if (!open) return;
     const trimmed = query.trim();
     if (trimmed.length < 2) {
       setResults([]);
+      setSearchError(false);
       setLoading(false);
       return;
     }
 
     const controller = new AbortController();
     setLoading(true);
+    setSearchError(false);
+
+    const apiPath = parsedQuery.hasStructuredFilters
+      ? `/api/listings?limit=5&${parsedQuery.apiQueryString}`
+      : `/api/listings?limit=5&search=${encodeURIComponent(trimmed)}`;
 
     const timer = setTimeout(async () => {
       try {
-        const res = await fetch(
-          `/api/listings?limit=5&search=${encodeURIComponent(trimmed)}`,
-          { signal: controller.signal }
-        );
+        const res = await fetch(apiPath, { signal: controller.signal });
         if (!res.ok) throw new Error("Search failed");
         const data = await res.json();
         setResults(Array.isArray(data.listings) ? data.listings.slice(0, 5) : []);
       } catch (err: any) {
         if (err?.name !== "AbortError") {
           setResults([]);
+          setSearchError(true);
         }
       } finally {
         if (!controller.signal.aborted) {
@@ -225,24 +241,37 @@ export function SmartSearchBar({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [query, open]);
+  }, [query, open, parsedQuery.hasStructuredFilters, parsedQuery.apiQueryString]);
 
   const intentMatches = useMemo(() => getIntentMatches(query), [query]);
 
+  const submitHref = useMemo(() => {
+    const q = query.trim();
+    if (!q) return "/browse";
+    if (parsedQuery.hasStructuredFilters) return parsedQuery.browseHref;
+    return `/browse?search=${encodeURIComponent(q)}`;
+  }, [query, parsedQuery.hasStructuredFilters, parsedQuery.browseHref]);
+
   const navigableItems = useMemo(() => {
     const items: { href: string; label: string }[] = [];
+    if (parsedQuery.hasStructuredFilters && query.trim().length >= 2) {
+      items.push({
+        href: parsedQuery.browseHref,
+        label: `Smart filters for "${query.trim()}"`,
+      });
+    }
     intentMatches.forEach((m) => items.push({ href: m.href, label: m.title }));
     results.forEach((l) =>
       items.push({ href: `/listings/${l.id}`, label: formatSmartListingTitle(l) })
     );
     if (query.trim().length >= 2) {
       items.push({
-        href: `/browse?search=${encodeURIComponent(query.trim())}`,
+        href: submitHref,
         label: `View all squads matching "${query.trim()}"`,
       });
     }
     return items;
-  }, [intentMatches, results, query]);
+  }, [intentMatches, results, query, parsedQuery.hasStructuredFilters, parsedQuery.browseHref, submitHref]);
 
   useEffect(() => {
     setActiveIndex(-1);
@@ -263,7 +292,7 @@ export function SmartSearchBar({
     }
     const q = query.trim();
     if (q) {
-      goTo(`/browse?search=${encodeURIComponent(q)}`, q);
+      goTo(submitHref, q);
     } else {
       goTo("/browse");
     }
@@ -294,7 +323,11 @@ export function SmartSearchBar({
   const trimmed = query.trim();
 
   return (
-    <div ref={containerRef} className="relative w-full">
+    <div
+      ref={containerRef}
+      data-search-hydrated={hydrated ? "1" : undefined}
+      className="relative w-full"
+    >
       {variant === "hero" ? (
         <form
           action="/browse"
@@ -317,6 +350,12 @@ export function SmartSearchBar({
               }}
               onKeyDown={handleKeyDown}
               autoComplete="off"
+              role="combobox"
+              aria-haspopup="listbox"
+              aria-expanded={open}
+              aria-controls={open ? listboxId : undefined}
+              aria-autocomplete="list"
+              aria-activedescendant={open && activeIndex >= 0 ? `${listboxId}-option-${activeIndex}` : undefined}
               aria-label="Search squads by player, OVR, or coach"
               placeholder="Search by player (Gullit, Messi), OVR (3200), or coach..."
               className="w-full h-12 pl-10 pr-12 sm:pr-24 rounded-xl bg-sx-canvas border border-sx-border-strong text-sm text-sx-ink placeholder:text-sx-muted focus:outline-none focus:border-sx-green transition-colors"
@@ -371,6 +410,12 @@ export function SmartSearchBar({
             }}
             onKeyDown={handleKeyDown}
             autoComplete="off"
+            role="combobox"
+            aria-haspopup="listbox"
+            aria-expanded={open}
+            aria-controls={open ? listboxId : undefined}
+            aria-autocomplete="list"
+            aria-activedescendant={open && activeIndex >= 0 ? `${listboxId}-option-${activeIndex}` : undefined}
             aria-label="Search marketplace squads"
             placeholder="Search squads, players, OVR..."
             className="w-full h-11 pl-9 pr-20 rounded-md bg-sx-stone text-base text-sx-ink placeholder:text-sx-muted focus:outline-none focus:ring-1 focus:ring-sx-ink"
@@ -403,6 +448,12 @@ export function SmartSearchBar({
             }}
             onKeyDown={handleKeyDown}
             autoComplete="off"
+            role="combobox"
+            aria-haspopup="listbox"
+            aria-expanded={open}
+            aria-controls={open ? listboxId : undefined}
+            aria-autocomplete="list"
+            aria-activedescendant={open && activeIndex >= 0 ? `${listboxId}-option-${activeIndex}` : undefined}
             aria-label="Search marketplace squads"
             placeholder="Search squads, Epic players, OVR..."
             className="w-full h-9 pl-9 pr-8 rounded-full bg-sx-stone border border-sx-border hover:border-sx-border-strong focus:bg-sx-canvas focus:border-sx-ink text-xs sm:text-sm text-sx-ink placeholder:text-sx-muted focus:outline-none transition-colors"
@@ -425,7 +476,13 @@ export function SmartSearchBar({
 
       {/* Predictive Autocomplete Dropdown */}
       {open && (
-        <div className="absolute left-0 right-0 top-full mt-2 z-50 rounded-xl bg-sx-canvas border border-sx-border shadow-2xl overflow-hidden text-xs">
+        <div
+          id={listboxId}
+          role={trimmed.length >= 2 ? "listbox" : undefined}
+          aria-label={trimmed.length >= 2 ? "Search suggestions" : undefined}
+          aria-busy={loading}
+          className="absolute left-0 right-0 top-full mt-2 z-50 rounded-xl bg-sx-canvas border border-sx-border shadow-2xl overflow-hidden text-xs"
+        >
           {trimmed.length < 2 ? (
             <div className="p-3.5 space-y-3.5">
               {recentSearches.length > 0 && (
@@ -448,9 +505,15 @@ export function SmartSearchBar({
                       <button
                         key={term}
                         type="button"
-                        onClick={() =>
-                          goTo(`/browse?search=${encodeURIComponent(term)}`, term)
-                        }
+                        onClick={() => {
+                          const parsed = parseSquadQuery(term);
+                          goTo(
+                            parsed.hasStructuredFilters
+                              ? parsed.browseHref
+                              : `/browse?search=${encodeURIComponent(term)}`,
+                            term
+                          );
+                        }}
                         className="px-2.5 py-1 rounded-full bg-sx-stone hover:bg-sx-elevated border border-sx-border text-sx-ink font-medium transition-colors cursor-pointer"
                       >
                         {term}
@@ -480,15 +543,61 @@ export function SmartSearchBar({
             </div>
           ) : (
             <div className="divide-y divide-sx-border max-h-[380px] overflow-y-auto">
+              {/* Smart Multi-Token Query Match */}
+              {parsedQuery.hasStructuredFilters && (
+                <div className="p-2 bg-sx-subtle">
+                  <Link
+                    id={`${listboxId}-option-0`}
+                    role="option"
+                    aria-selected={activeIndex === 0}
+                    href={parsedQuery.browseHref}
+                    onClick={() => {
+                      saveRecentSearch(trimmed);
+                      setOpen(false);
+                      onNavigate?.();
+                    }}
+                    className={`flex items-center justify-between gap-3 p-2.5 rounded-lg transition-colors ${
+                      activeIndex === 0 ? "bg-sx-green-tint" : "hover:bg-sx-stone"
+                    }`}
+                  >
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <div className="w-8 h-8 rounded-lg bg-sx-canvas border border-sx-green-border flex items-center justify-center text-sx-green-text shrink-0 mt-0.5">
+                        <SlidersHorizontal className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0 space-y-1">
+                        <p className="font-bold text-sx-ink">
+                          Apply Smart Filters in Browse
+                        </p>
+                        <div className="flex flex-wrap items-center gap-1">
+                          {parsedQuery.chips.map((chip) => (
+                            <span
+                              key={chip.key}
+                              className="px-1.5 py-0.5 rounded bg-sx-canvas border border-sx-border text-[10px] font-semibold text-sx-ink"
+                            >
+                              {chip.label}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                    <ArrowRight className="w-3.5 h-3.5 text-sx-green-text shrink-0" />
+                  </Link>
+                </div>
+              )}
+
               {/* Smart Service Intent Matches */}
               {intentMatches.length > 0 && (
                 <div className="p-2 space-y-1 bg-sx-subtle">
                   {intentMatches.map((match, idx) => {
                     const Icon = match.icon;
-                    const isFocused = activeIndex === idx;
+                    const navIdx = (parsedQuery.hasStructuredFilters ? 1 : 0) + idx;
+                    const isFocused = activeIndex === navIdx;
                     return (
                       <Link
                         key={match.href}
+                        id={`${listboxId}-option-${navIdx}`}
+                        role="option"
+                        aria-selected={isFocused}
                         href={match.href}
                         onClick={() => {
                           saveRecentSearch(trimmed);
@@ -525,23 +634,32 @@ export function SmartSearchBar({
                 </div>
 
                 {!loading && results.length === 0 ? (
-                  <div className="px-2.5 py-3 text-sx-muted flex items-center justify-between gap-2">
-                    <span>No exact squad title match for &ldquo;{trimmed}&rdquo;.</span>
-                    <Link
-                      href="/wanted"
-                      onClick={() => {
-                        setOpen(false);
-                        onNavigate?.();
-                      }}
-                      className="text-sx-green-text font-semibold hover:underline shrink-0"
-                    >
-                      Request Squad &rarr;
-                    </Link>
+                  <div role="status" className="px-2.5 py-3 text-sx-muted flex items-center justify-between gap-2">
+                    <span>
+                      {searchError
+                        ? "Search suggestions are temporarily unavailable. Submit to search the full catalogue."
+                        : `No matching squads found for “${trimmed}”.`}
+                    </span>
+                    {!searchError && (
+                      <Link
+                        href="/wanted"
+                        onClick={() => {
+                          setOpen(false);
+                          onNavigate?.();
+                        }}
+                        className="text-sx-green-text font-semibold hover:underline shrink-0"
+                      >
+                        Request Squad &rarr;
+                      </Link>
+                    )}
                   </div>
                 ) : (
                   <div className="space-y-1">
                     {results.map((item, idx) => {
-                      const navIdx = intentMatches.length + idx;
+                      const navIdx =
+                        (parsedQuery.hasStructuredFilters ? 1 : 0) +
+                        intentMatches.length +
+                        idx;
                       const isFocused = activeIndex === navIdx;
                       const thumb =
                         item.images?.find((img) => img.is_primary)?.image_url ||
@@ -556,6 +674,9 @@ export function SmartSearchBar({
                       return (
                         <Link
                           key={item.id}
+                          id={`${listboxId}-option-${navIdx}`}
+                          role="option"
+                          aria-selected={isFocused}
                           href={`/listings/${item.id}`}
                           onClick={() => {
                             saveRecentSearch(trimmed);
@@ -605,17 +726,22 @@ export function SmartSearchBar({
 
               {/* Footer Full Catalog Action */}
               <button
+                id={`${listboxId}-option-${navigableItems.length - 1}`}
+                role="option"
+                aria-selected={activeIndex === navigableItems.length - 1}
                 type="button"
-                onClick={() =>
-                  goTo(`/browse?search=${encodeURIComponent(trimmed)}`, trimmed)
-                }
+                onClick={() => goTo(submitHref, trimmed)}
                 className={`w-full px-3.5 py-2.5 flex items-center justify-between text-sx-green-text font-semibold transition-colors cursor-pointer ${
                   activeIndex === navigableItems.length - 1
                     ? "bg-sx-green-tint"
                     : "bg-sx-subtle hover:bg-sx-stone"
                 }`}
               >
-                <span>Search all squads for &ldquo;{trimmed}&rdquo;</span>
+                <span>
+                  {parsedQuery.hasStructuredFilters
+                    ? `Browse all squads matching these ${parsedQuery.chips.length} filters`
+                    : `Search all squads for “${trimmed}”`}
+                </span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>

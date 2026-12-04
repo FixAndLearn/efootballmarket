@@ -6,11 +6,23 @@ import {
   PUBLIC_SELLER_PROFILE_SELECT,
   sanitizeListingForPublic,
 } from "@/lib/security/publicSanitizer";
+import { parseCompareIdsParam } from "@/lib/compare/compareUtils";
+import {
+  expandManagerFilterAliases,
+  expandSearchTokenAliases,
+  tokenizeSearchQuery,
+  VALID_KONAMI_STATUS,
+  VALID_PLATFORMS,
+  VALID_PLAYSTYLES,
+  type KonamiFilterStatus,
+  type ListingSortBy,
+} from "@/lib/marketplace/listingFilters";
 
 export interface ListingFilterParams {
   search?: string;
   platform?: Platform | "all";
   playstyle?: Playstyle | "all";
+  konamiStatus?: KonamiFilterStatus | "all";
   minPrice?: number;
   maxPrice?: number;
   minStrength?: number;
@@ -19,7 +31,8 @@ export interface ListingFilterParams {
   minEpics?: number;
   allowsSwap?: boolean;
   manager?: string;
-  sortBy?: "newest" | "price_asc" | "price_desc" | "strength_desc" | "coins_desc" | "views";
+  sellerId?: string;
+  sortBy?: ListingSortBy;
   limit?: number;
   offset?: number;
   _skipPlayerSearchCol?: boolean;
@@ -53,6 +66,7 @@ export class ListingService {
       search,
       platform,
       playstyle,
+      konamiStatus,
       minPrice,
       maxPrice,
       minStrength,
@@ -61,10 +75,14 @@ export class ListingService {
       minEpics,
       allowsSwap,
       manager,
+      sellerId,
       sortBy = "newest",
       limit = 20,
       offset = 0,
     } = filters;
+
+    const safeLimit = Number.isFinite(limit) ? Math.min(100, Math.max(1, Math.floor(limit))) : 20;
+    const safeOffset = Number.isFinite(offset) ? Math.min(50_000, Math.max(0, Math.floor(offset))) : 0;
 
     let query = this.supabase
       .from("listings")
@@ -72,35 +90,43 @@ export class ListingService {
       .eq("status", "published")
       .is("deleted_at", null);
 
-    if (platform && platform !== "all") {
+    if (platform && platform !== "all" && VALID_PLATFORMS.has(platform)) {
       query = query.eq("platform", platform);
     }
 
-    if (playstyle && playstyle !== "all") {
+    if (playstyle && playstyle !== "all" && VALID_PLAYSTYLES.has(playstyle)) {
       query = query.eq("primary_playstyle", playstyle);
     }
 
-    if (minPrice !== undefined && minPrice > 0) {
+    if (
+      konamiStatus &&
+      konamiStatus !== "all" &&
+      VALID_KONAMI_STATUS.has(konamiStatus)
+    ) {
+      query = query.eq("konami_id_status", konamiStatus);
+    }
+
+    if (minPrice !== undefined && Number.isFinite(minPrice) && minPrice > 0) {
       query = query.gte("price", minPrice);
     }
 
-    if (maxPrice !== undefined && maxPrice > 0) {
+    if (maxPrice !== undefined && Number.isFinite(maxPrice) && maxPrice > 0) {
       query = query.lte("price", maxPrice);
     }
 
-    if (minStrength !== undefined && minStrength > 0) {
+    if (minStrength !== undefined && Number.isFinite(minStrength) && minStrength > 0) {
       query = query.gte("overall_team_strength", minStrength);
     }
 
-    if (minCoins !== undefined && minCoins > 0) {
+    if (minCoins !== undefined && Number.isFinite(minCoins) && minCoins > 0) {
       query = query.gte("coin_balance", minCoins);
     }
 
-    if (minGp !== undefined && minGp > 0) {
+    if (minGp !== undefined && Number.isFinite(minGp) && minGp > 0) {
       query = query.gte("gp_balance", minGp);
     }
 
-    if (minEpics !== undefined && minEpics > 0) {
+    if (minEpics !== undefined && Number.isFinite(minEpics) && minEpics > 0) {
       query = query.gte("epic_players_count", minEpics);
     }
 
@@ -108,31 +134,51 @@ export class ListingService {
       query = query.eq("allows_swap", true);
     }
 
+    if (sellerId && /^[0-9a-f-]{36}$/i.test(sellerId)) {
+      query = query.eq("seller_id", sellerId);
+    }
+
     if (manager && manager.trim() !== "") {
-      query = query.ilike("manager_name", `%${manager.trim()}%`);
+      const managerAliases = expandManagerFilterAliases(manager);
+      if (managerAliases.length === 1) {
+        query = query.ilike("manager_name", `%${managerAliases[0]}%`);
+      } else if (managerAliases.length > 1) {
+        query = query.or(
+          managerAliases.map((alias) => `manager_name.ilike.%${alias}%`).join(",")
+        );
+      }
     }
 
     if (search && search.trim() !== "") {
-      const sanitizedTerm = search.trim().replace(/[,()%]/g, " ").replace(/\s+/g, " ").trim();
-      if (sanitizedTerm) {
-        const ovrPlusMatch = sanitizedTerm.match(/^(\d{4})\+$/);
-        const exactOvrMatch = sanitizedTerm.match(/^(\d{4})$/);
-
-        if (ovrPlusMatch) {
-          const minOvr = Number(ovrPlusMatch[1]);
-          query = query.gte("overall_team_strength", minOvr);
-        } else {
-          const orClauses = [
-            `title.ilike.%${sanitizedTerm}%`,
-            `description.ilike.%${sanitizedTerm}%`,
-            `manager_name.ilike.%${sanitizedTerm}%`,
-            `dream_team_name.ilike.%${sanitizedTerm}%`,
-          ];
-          if (!filters._skipPlayerSearchCol) {
-            orClauses.push(`player_search_text.ilike.%${sanitizedTerm}%`);
+      const { minOvrPlus, tokens } = tokenizeSearchQuery(search);
+      if (minOvrPlus !== undefined) {
+        query = query.gte("overall_team_strength", minOvrPlus);
+      } else {
+        for (const token of tokens) {
+          const ovrPlusToken = token.match(/^(\d{4})\+$/);
+          if (ovrPlusToken) {
+            query = query.gte("overall_team_strength", Number(ovrPlusToken[1]));
+            continue;
           }
-          if (exactOvrMatch) {
-            orClauses.push(`overall_team_strength.eq.${Number(exactOvrMatch[1])}`);
+
+          const exactOvrToken = token.match(/^(\d{4})$/);
+          const aliases = expandSearchTokenAliases(token, {
+            forPostgrestIlike: true,
+          });
+          const orClauses: string[] = [];
+          for (const alias of aliases.length > 0 ? aliases : [token]) {
+            orClauses.push(
+              `title.ilike.%${alias}%`,
+              `description.ilike.%${alias}%`,
+              `manager_name.ilike.%${alias}%`,
+              `dream_team_name.ilike.%${alias}%`
+            );
+            if (!filters._skipPlayerSearchCol) {
+              orClauses.push(`player_search_text.ilike.%${alias}%`);
+            }
+          }
+          if (exactOvrToken) {
+            orClauses.push(`overall_team_strength.eq.${Number(exactOvrToken[1])}`);
           }
           query = query.or(orClauses.join(","));
         }
@@ -153,6 +199,12 @@ export class ListingService {
       case "coins_desc":
         query = query.order("coin_balance", { ascending: false });
         break;
+      case "epics_desc":
+        query = query
+          .order("epic_players_count", { ascending: false })
+          .order("big_time_players_count", { ascending: false })
+          .order("overall_team_strength", { ascending: false });
+        break;
       case "views":
         query = query.order("views_count", { ascending: false });
         break;
@@ -162,7 +214,7 @@ export class ListingService {
         break;
     }
 
-    query = query.range(offset, offset + limit - 1);
+    query = query.range(safeOffset, safeOffset + safeLimit - 1);
 
     const { data, count, error } = await query;
 
@@ -201,8 +253,13 @@ export class ListingService {
 
   /**
    * Retrieves a single listing by its primary ID, with sanitized public seller info and images.
+   * Pass `{ trackView: true }` only when recording an intentional view directly;
+   * metadata/checkout/API reads keep `trackView: false` to avoid crawler/SSR double-counting.
    */
-  async getListingById(id: string): Promise<Listing | null> {
+  async getListingById(
+    id: string,
+    options?: { trackView?: boolean }
+  ): Promise<Listing | null> {
     const sbUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
     if (!sbUrl || sbUrl.includes("placeholder-project")) {
       return null;
@@ -224,15 +281,57 @@ export class ListingService {
         return null;
       }
 
-      // Non-blocking view increment so SSR TTFB never waits on analytics RPC
-      void Promise.resolve(
-        this.supabase.rpc("increment_listing_views", { listing_id: id })
-      ).catch(() => {});
+      if (options?.trackView) {
+        void Promise.resolve(
+          this.supabase.rpc("increment_listing_views", { listing_id: id })
+        ).catch(() => {});
+      }
 
       return sanitizeListingForPublic(data as unknown as Listing);
     } catch (err) {
       console.warn(`getListingById network error (${id}):`, err);
       return null;
+    }
+  }
+
+  /**
+   * Retrieves up to 10 published listings by explicit UUIDs while preserving order.
+   */
+  async getListingsByIds(ids: string[]): Promise<Listing[]> {
+    const sbUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
+    if (!sbUrl || sbUrl.includes("placeholder-project")) {
+      return [];
+    }
+
+    const cleanIds = parseCompareIdsParam(ids, 10);
+    if (cleanIds.length === 0) {
+      return [];
+    }
+
+    try {
+      const { data, error } = await this.supabase
+        .from("listings")
+        .select(`*, seller:profiles(${PUBLIC_SELLER_PROFILE_SELECT}), images:listing_images(*)`)
+        .in("id", cleanIds)
+        .eq("status", "published")
+        .is("deleted_at", null);
+
+      if (error || !Array.isArray(data)) {
+        return [];
+      }
+
+      const byId = new Map<string, Listing>();
+      for (const row of data as unknown as Listing[]) {
+        if (row?.id) {
+          byId.set(row.id.toLowerCase(), sanitizeListingForPublic(row));
+        }
+      }
+
+      return cleanIds
+        .map((id) => byId.get(id.toLowerCase()))
+        .filter((item): item is Listing => Boolean(item));
+    } catch {
+      return [];
     }
   }
 
@@ -298,6 +397,16 @@ export class ListingService {
 
       if (imgError) {
         console.error("Failed to associate listing images:", imgError);
+      } else {
+        try {
+          await this.supabase
+            .from("listing_image_fingerprints")
+            .update({ listing_id: newListing.id })
+            .eq("seller_id", newListing.seller_id)
+            .in("image_url", imageUrls);
+        } catch {
+          // non-blocking
+        }
       }
     }
 
@@ -310,20 +419,17 @@ export class ListingService {
     const recordedImageHashes: string[] = [];
     try {
       const supabaseOrigin = new URL(process.env.NEXT_PUBLIC_SUPABASE_URL || "").origin;
-      const { data: priorFingerprints } = await this.supabase
-        .from("listing_fingerprints")
-        .select("image_hashes")
+      const { data: priorImagePrints } = await this.supabase
+        .from("listing_image_fingerprints")
+        .select("sha256_hash, phash_bits")
+        .not("listing_id", "is", null)
         .neq("listing_id", newListing.id)
         .limit(500);
       const exactKnown: string[] = [];
       const perceptualKnown: string[] = [];
-      for (const row of priorFingerprints || []) {
-        for (const tagged of row.image_hashes || []) {
-          if (tagged.startsWith("exact:")) exactKnown.push(tagged.slice(6));
-          else if (tagged.startsWith("phash:")) perceptualKnown.push(tagged.slice(6));
-          // Legacy untagged entries were perceptual hashes.
-          else if (/^[01]{64}$/.test(tagged)) perceptualKnown.push(tagged);
-        }
+      for (const row of priorImagePrints || []) {
+        if (row.sha256_hash) exactKnown.push(row.sha256_hash);
+        if (row.phash_bits) perceptualKnown.push(row.phash_bits);
       }
 
       const outcomes: string[] = [];
@@ -373,6 +479,9 @@ export class ListingService {
         verified_strength: screenshotStrength,
         verification_notes: screenshotNotes,
         verified_at: screenshotStatus === "verified" ? new Date().toISOString() : null,
+        screenshot_verified:
+          screenshotStatus === "verified" ||
+          (screenshotStatus === "pending" && (imageUrls || []).length > 0),
       }).eq("id", newListing.id);
     } catch (verificationErr) {
       console.warn("Screenshot verification deferred to manual review:", verificationErr);
@@ -459,33 +568,71 @@ export class ListingService {
   }
 
   /**
-   * Toggles favorite status for a given user and listing.
+   * Sets a watchlist state idempotently. A desired state avoids accidentally
+   * removing a saved squad when a card's initial state has not loaded yet.
    */
-  async toggleFavorite(userId: string, listingId: string): Promise<{ isFavorited: boolean }> {
-    const { data: existing } = await this.supabase
+  async setFavorite(
+    userId: string,
+    listingId: string,
+    desiredState: boolean
+  ): Promise<{ isFavorited: boolean; changed: boolean }> {
+    const { data: existing, error: lookupError } = await this.supabase
       .from("favorites")
       .select("id")
       .eq("user_id", userId)
       .eq("listing_id", listingId)
-      .single();
+      .maybeSingle();
 
-    if (existing) {
-      await this.supabase.from("favorites").delete().eq("id", existing.id);
-      try {
-        await this.supabase.rpc("decrement_listing_favorites", { listing_id: listingId });
-      } catch {
-        // Silently continue
-      }
-      return { isFavorited: false };
-    } else {
-      await this.supabase.from("favorites").insert({ user_id: userId, listing_id: listingId });
-      try {
-        await this.supabase.rpc("increment_listing_favorites", { listing_id: listingId });
-      } catch {
-        // Silently continue
-      }
-      return { isFavorited: true };
+    if (lookupError) {
+      throw new Error(`Could not read watchlist state: ${lookupError.message}`);
     }
+
+    const wasFavorited = Boolean(existing);
+    if (wasFavorited === desiredState) {
+      return { isFavorited: desiredState, changed: false };
+    }
+
+    if (desiredState) {
+      const { error: insertError } = await this.supabase
+        .from("favorites")
+        .insert({ user_id: userId, listing_id: listingId });
+      if (insertError) {
+        // A concurrent save may win the unique constraint; desired state is
+        // still satisfied, so treat only that specific race as an idempotent OK.
+        if (insertError.code === "23505") {
+          return { isFavorited: true, changed: false };
+        }
+        throw new Error(`Could not save squad to watchlist: ${insertError.message}`);
+      }
+    } else {
+      const { data: deleted, error: deleteError } = await this.supabase
+        .from("favorites")
+        .delete()
+        .eq("user_id", userId)
+        .eq("listing_id", listingId)
+        .select("id")
+        .maybeSingle();
+      if (deleteError) {
+        throw new Error(`Could not remove squad from watchlist: ${deleteError.message}`);
+      }
+      if (!deleted) {
+        return { isFavorited: false, changed: false };
+      }
+    }
+
+    const counterRpc = desiredState
+      ? "increment_listing_favorites"
+      : "decrement_listing_favorites";
+    const { error: counterError } = await this.supabase.rpc(counterRpc, {
+      listing_id: listingId,
+    });
+    if (counterError) {
+      // The saved/removed state is authoritative; a failed display counter must
+      // not undo a watchlist action. Keep an operational breadcrumb for repair.
+      console.warn(`Favorite counter update failed (${listingId}):`, counterError.message);
+    }
+
+    return { isFavorited: desiredState, changed: true };
   }
 
   /**
@@ -521,6 +668,37 @@ export class ListingService {
       throw new Error("Cannot edit an account currently locked in an active escrow transaction.");
     }
 
+    const sanitizedPayload: Record<string, any> = { ...listingData };
+    if (!isAdmin) {
+      // Prevent sellers from tampering with moderation, escrow, or verification columns.
+      delete sanitizedPayload.seller_id;
+      delete sanitizedPayload.is_featured;
+      delete sanitizedPayload.verification_status;
+      delete sanitizedPayload.verified_at;
+      delete sanitizedPayload.verified_strength;
+      delete sanitizedPayload.verification_notes;
+      delete sanitizedPayload.reserved_order_id;
+      delete sanitizedPayload.reserved_until;
+
+      if (sanitizedPayload.status !== undefined && sanitizedPayload.status !== existing.status) {
+        if (sanitizedPayload.status === "sold" || sanitizedPayload.status === "in_escrow") {
+          throw new Error("Listing status cannot be manually set to sold or in_escrow.");
+        }
+        if (existing.status === "pending_review" && sanitizedPayload.status === "published") {
+          throw new Error("Pending review listings cannot be self-published until moderation approves them.");
+        }
+        if (sanitizedPayload.status === "published" && existing.status !== "published") {
+          throw new Error("This listing is not approved for publication. Resubmit it for review; only an administrator can publish it.");
+        }
+        if (existing.status === "suspended") {
+          throw new Error("Suspended listings can only be reinstated by an administrator.");
+        }
+        if (!["draft", "published", "archived", "pending_review"].includes(String(sanitizedPayload.status))) {
+          throw new Error("Unsupported listing status transition.");
+        }
+      }
+    }
+
     // Check if there is any active or completed order for this listing
     const { data: activeOrder } = await this.supabase
       .from("orders")
@@ -539,7 +717,7 @@ export class ListingService {
     const { data: updated, error: updateError } = await this.supabase
       .from("listings")
       .update({
-        ...listingData,
+        ...sanitizedPayload,
         updated_at: new Date().toISOString(),
       })
       .eq("id", id)
@@ -550,17 +728,19 @@ export class ListingService {
       throw new Error(`Failed to update listing: ${updateError.message}`);
     }
 
-    if (imageUrls && imageUrls.length > 0) {
+    if (Array.isArray(imageUrls)) {
       await this.supabase.from("listing_images").delete().eq("listing_id", id);
 
-      const imageRecords = imageUrls.map((url, index) => ({
-        listing_id: id,
-        image_url: url,
-        display_order: index,
-        is_primary: index === 0,
-      }));
+      if (imageUrls.length > 0) {
+        const imageRecords = imageUrls.map((url, index) => ({
+          listing_id: id,
+          image_url: url,
+          display_order: index,
+          is_primary: index === 0,
+        }));
 
-      await this.supabase.from("listing_images").insert(imageRecords);
+        await this.supabase.from("listing_images").insert(imageRecords);
+      }
     }
 
     return updated as Listing;

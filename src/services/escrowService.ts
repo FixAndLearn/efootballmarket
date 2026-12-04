@@ -2,6 +2,7 @@ import { decryptCredential, encryptCredential } from "@/lib/encryption/crypto";
 import { dispatchAdminWhatsAppAlert } from "@/lib/notifications/adminAlert";
 import { sendBuyerCredentialsDeliveredWhatsApp, sendSellerFundsReleasedWhatsApp } from "@/lib/whatsapp/notifications";
 import { AccountDelivery, EscrowAccount, EscrowState } from "@/types/database";
+import { getPlatformSettings } from "@/lib/settings/platformSettings";
 import { SupabaseClient } from "@supabase/supabase-js";
 
 export class SecureEscrowReleaseUnavailableError extends Error {
@@ -38,6 +39,7 @@ export interface DeliverySubmissionPayload {
   backupCodes?: string;
   transferInstructions?: string;
   sellerIp?: string;
+  deliverySide?: "seller" | "buyer";
 }
 
 export interface DecryptedCredentials {
@@ -81,6 +83,16 @@ export class EscrowService {
     }
 
     try {
+      const { data: rpcRow } = await this.supabase.rpc("get_my_profile");
+      const own = Array.isArray(rpcRow) ? rpcRow[0] ?? null : rpcRow ?? null;
+      if (own && own.id === userId && (own.role === "admin" || own.role === "super_admin")) {
+        return true;
+      }
+    } catch {
+      // Fall back to direct profile lookup if called with service role on behalf of another user
+    }
+
+    try {
       const { data: profile } = await this.supabase
         .from("profiles")
         .select("role")
@@ -91,22 +103,31 @@ export class EscrowService {
         return true;
       }
     } catch {
-      // Ignore if profiles doesn't have role column
+      // Ignore if profiles doesn't allow direct role column select
     }
 
     return false;
   }
 
   /**
-   * Seller submits account credentials. Sensitive payload is encrypted via AES-256-GCM.
+   * Seller (or Swap Buyer) submits encrypted account credentials via AES-256-GCM.
    */
   async submitDelivery(payload: DeliverySubmissionPayload): Promise<void> {
-    const { orderId, sellerId, konamiEmail, konamiPassword, backupCodes, transferInstructions, sellerIp } = payload;
+    const {
+      orderId,
+      sellerId: actorId,
+      konamiEmail,
+      konamiPassword,
+      backupCodes,
+      transferInstructions,
+      sellerIp,
+      deliverySide = "seller",
+    } = payload;
 
     // Verify order exists
     const { data: order, error: orderError } = await this.supabase
       .from("orders")
-      .select("id, seller_id, buyer_id, order_number, status, total_amount, listing:listings(title)")
+      .select("id, seller_id, buyer_id, order_number, status, total_amount, order_type, listing:listings(title)")
       .eq("id", orderId)
       .single();
 
@@ -114,38 +135,53 @@ export class EscrowService {
       throw new Error("Order not found.");
     }
 
-    // Verify ownership: seller or admin
-    if (order.seller_id !== sellerId) {
-      const isAdmin = await this.checkIsAdmin(sellerId);
+    if (order.order_type !== "purchase") {
+      // Existing swap vault records stay available to support, but no new
+      // account may be put at risk while the two-listing settlement is paused.
+      throw new Error("Swap credential delivery is paused. Do not share another account; contact the Escrow Desk about this order.");
+    }
+    if (deliverySide !== "seller") {
+      throw new Error("Buyer-side credential delivery is unavailable for purchase orders.");
+    }
+    if (order.seller_id !== actorId) {
+      const isAdmin = await this.checkIsAdmin(actorId);
       if (!isAdmin) {
         throw new Error("Unauthorized. Only the assigned seller can deliver credentials.");
       }
     }
-
-    // Only allow delivery when escrow is locked or previously delivered (updating credentials)
-    if (order.status !== "escrow_locked" && order.status !== "seller_delivered") {
+    if (!["escrow_locked", "seller_delivered"].includes(order.status)) {
       throw new Error(`Cannot deliver credentials when order is in '${order.status}' status. Escrow must be locked.`);
     }
+
+    // Establish policy BEFORE storing credentials: a missing settings row
+    // must never start an inspection using a shorter fallback deadline.
+    const settings = await getPlatformSettings(this.supabase, { fresh: true });
+    if (settings.source !== "database") {
+      throw new Error("The buyer inspection window cannot be verified. Delivery was not recorded; please retry later.");
+    }
+    const inspectionHours = settings.escrowInspectionHours;
 
     // Encrypt credentials
     const encryptedEmail = encryptCredential(konamiEmail);
     const encryptedPassword = encryptCredential(konamiPassword);
     const encryptedBackup = backupCodes ? encryptCredential(backupCodes) : null;
+    const nowIso = new Date().toISOString();
 
-    // Save or update delivery in vault
+    // Save or update delivery in vault keyed by (order_id, delivery_side)
     const { error: deliveryError } = await this.supabase
       .from("account_deliveries")
       .upsert(
         {
           order_id: orderId,
+          delivery_side: deliverySide,
           encrypted_konami_email: encryptedEmail,
           encrypted_konami_password: encryptedPassword,
           encrypted_backup_codes: encryptedBackup,
           transfer_instructions: transferInstructions || null,
           seller_ip: sellerIp || null,
-          delivered_at: new Date().toISOString(),
+          delivered_at: nowIso,
         },
-        { onConflict: "order_id" }
+        { onConflict: "order_id,delivery_side" }
       );
 
     if (deliveryError) {
@@ -153,45 +189,50 @@ export class EscrowService {
       throw new Error("Failed to save delivery credentials securely. Please retry.");
     }
 
-    // 24-hour inspection window deadline
-    const inspectionDeadline = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+    // Use the verified database policy captured before the vault write.
+    const inspectionDeadline = new Date(
+      Date.now() + inspectionHours * 60 * 60 * 1000
+    ).toISOString();
 
-    // Update escrow state
-    const { error: escrowStateError } = await this.supabase
+    // A re-delivery must not downgrade an order that is already under buyer
+    // inspection. Compare-and-swap protects against a dispute/release that
+    // happened after the initial read. The two writes are still not atomic;
+    // a partial failure requires an operator rather than a blind retry.
+    const expectedEscrowState = order.status === "escrow_locked"
+      ? "waiting_for_seller" : order.status;
+    const nextEscrowState = order.status === "escrow_locked"
+      ? "seller_delivered" : order.status;
+    const { data: updatedEscrow, error: escrowStateError } = await this.supabase
       .from("escrow_accounts")
       .update({
-        escrow_state: "seller_delivered",
+        escrow_state: nextEscrowState,
         inspection_deadline: inspectionDeadline,
-        delivered_at: new Date().toISOString(),
+        delivered_at: nowIso,
       })
-      .eq("order_id", orderId);
+      .eq("order_id", orderId)
+      .eq("escrow_state", expectedEscrowState)
+      .select("order_id")
+      .maybeSingle();
 
-    if (escrowStateError) {
-      console.error("Failed to advance escrow to seller_delivered:", escrowStateError.message);
-      throw new Error("Credentials saved but the escrow ledger could not be advanced.");
+    if (escrowStateError || !updatedEscrow) {
+      console.error("Failed to advance escrow to seller_delivered:", escrowStateError?.message || "escrow state changed");
+      throw new Error("Credentials saved but the escrow state changed. Contact support before retrying.");
     }
 
-    // Update order status.
-    //
-    // CRITICAL FIX: this update previously also set `inspection_deadline_at`,
-    // which does NOT exist on public.orders (the table has 12 columns; the
-    // deadline lives on escrow_accounts.inspection_deadline). PostgREST
-    // rejected the whole statement with 42703, and because the error was never
-    // checked the order silently stayed in `escrow_locked` while escrow sat in
-    // `seller_delivered`. That split brain meant release_escrow_funds() then
-    // refused every release ("Order and escrow are not in a releasable state"),
-    // so no seller could ever be paid automatically.
-    const { error: orderUpdateError } = await this.supabase
+    const { data: updatedOrder, error: orderUpdateError } = await this.supabase
       .from("orders")
       .update({
-        status: "seller_delivered",
-        updated_at: new Date().toISOString(),
+        status: nextEscrowState,
+        updated_at: nowIso,
       })
-      .eq("id", orderId);
+      .eq("id", orderId)
+      .eq("status", order.status)
+      .select("id")
+      .maybeSingle();
 
-    if (orderUpdateError) {
-      console.error("Failed to advance order to seller_delivered:", orderUpdateError.message);
-      throw new Error("Credentials saved but the order could not be advanced. Please retry.");
+    if (orderUpdateError || !updatedOrder) {
+      console.error("Failed to advance order to seller_delivered:", orderUpdateError?.message || "order state changed");
+      throw new Error("Credentials saved but the order state changed. Contact support before retrying.");
     }
 
     // Notify buyer that credentials are ready for inspection
@@ -201,7 +242,7 @@ export class EscrowService {
           recipient_id: order.buyer_id,
           type: "order_update",
           title: "Account Credentials Delivered!",
-          message: `Seller has securely delivered the Konami ID credentials for order #${order.order_number}. Please inspect the account and confirm receipt within 24 hours.`,
+          message: `Seller has securely delivered the Konami ID credentials for order #${order.order_number}. Please inspect the account and confirm receipt within ${inspectionHours} hours.`,
           action_url: `/orders/${orderId}`,
           is_read: false,
         });
@@ -233,10 +274,14 @@ export class EscrowService {
    * Strictly decrypts credentials for authorized order parties or admin.
    * Enforces status checks, lockout rules, audit logging, and retention checks.
    */
-  async revealCredentials(orderId: string, requesterId: string): Promise<DecryptedCredentials> {
+  async revealCredentials(
+    orderId: string,
+    requesterId: string,
+    deliverySide: "seller" | "buyer" = "seller"
+  ): Promise<DecryptedCredentials> {
     const { data: order } = await this.supabase
       .from("orders")
-      .select("id, buyer_id, seller_id, order_number, status")
+      .select("id, buyer_id, seller_id, order_number, status, order_type")
       .eq("id", orderId)
       .single();
 
@@ -255,23 +300,30 @@ export class EscrowService {
       }
     }
 
+    if (deliverySide === "buyer" && order.order_type !== "swap") {
+      throw new Error("Buyer-side credentials exist only on swap orders.");
+    }
+
     // Access Control Defect Fix 1: Disallow revealing credentials for cancelled or refunded orders
     if (order.status === "cancelled" || order.status === "refunded") {
       throw new Error("Credentials cannot be accessed for cancelled or refunded orders.");
     }
 
-    // Access Control Defect Fix 2: Disallow revealing credentials prior to seller delivery
+    // Access Control Defect Fix 2: Disallow revealing credentials prior to delivery
     if (
       order.status === "payment_pending" ||
       (order.status as string) === "pending_payment" ||
-      order.status === "escrow_locked"
+      (deliverySide === "seller" && order.status === "escrow_locked")
     ) {
       throw new Error("Credentials have not been delivered for inspection yet.");
     }
 
     // Access Control Defect Fix 3: Lock out seller once order is completed
-    if (isSeller && order.status === "completed") {
+    if (isSeller && deliverySide === "seller" && order.status === "completed") {
       throw new Error("Access expired. Order is completed and account ownership has transferred.");
+    }
+    if (isBuyer && deliverySide === "buyer" && order.status === "completed") {
+      throw new Error("Access expired. Swap order is completed.");
     }
 
     // Access Control Defect Fix 4: Audit log for administrative decryption access (never logging credentials)
@@ -284,6 +336,7 @@ export class EscrowService {
           resource_id: orderId,
           changes: {
             order_id: orderId,
+            delivery_side: deliverySide,
             order_number: order.order_number,
             order_status: order.status,
             accessed_at: new Date().toISOString(),
@@ -298,10 +351,15 @@ export class EscrowService {
       .from("account_deliveries")
       .select("*")
       .eq("order_id", orderId)
-      .single();
+      .eq("delivery_side", deliverySide)
+      .maybeSingle();
 
     if (error || !delivery) {
-      throw new Error("Credentials have not been delivered by the seller yet.");
+      throw new Error(
+        deliverySide === "buyer"
+          ? "The swap buyer has not delivered their trade-in credentials yet."
+          : "Credentials have not been delivered by the seller yet."
+      );
     }
 
     // Purged / Null Check: Handle cases where credentials have been purged under retention policy
@@ -324,12 +382,15 @@ export class EscrowService {
   async confirmAndRelease(orderId: string, buyerId: string): Promise<void> {
     const { data: order } = await this.supabase
       .from("orders")
-      .select("id, buyer_id, seller_id, order_number, listing_id, status, total_amount, seller_net_amount, listing:listings(title)")
+      .select("id, buyer_id, seller_id, order_number, listing_id, status, order_type, total_amount, seller_net_amount, listing:listings(title)")
       .eq("id", orderId)
       .single();
 
     if (!order) {
       throw new Error("Order not found.");
+    }
+    if (order.order_type !== "purchase") {
+      throw new Error("Swap top-up release is paused until both listings and the dual-vault exchange are settled atomically.");
     }
 
     if (order.buyer_id !== buyerId) {
@@ -359,8 +420,8 @@ export class EscrowService {
     // Rationale is in COMPETITOR-RESEARCH.md: seller recovers the Konami ID on
     // day 20 after being paid on day 2 was the single most common fraud in this
     // category, and every comparable marketplace holds a post-sale window.
-    // release_escrow_funds is left in place and untouched for any admin path
-    // that still needs a one-shot release on a legacy order.
+    // Legacy full-release and remainder-release RPCs are not safe shortcuts:
+    // no staff or timer path may credit the rest without reconciliation.
     try {
       const { error: rpcError } = await this.supabase.rpc("confirm_and_open_recall_window", {
         p_order_id: orderId,
@@ -539,7 +600,7 @@ export class EscrowService {
     evidenceUrls?: string[];
     konamiNoticeReference?: string;
   }): Promise<string> {
-    const { data, error } = await this.supabase.rpc("open_account_recall_claim", {
+    const { data, error } = await this.supabase.rpc("open_reserved_account_recall_claim", {
       p_order_id: params.orderId,
       p_claimant_id: params.claimantId,
       p_description: params.description,
@@ -553,18 +614,9 @@ export class EscrowService {
     return data as string;
   }
 
-  /**
-   * Releases the held remainder once the window has closed clean.
-   * p_performed_by is null when the scheduled job is the caller; the RPC allows
-   * that, and refuses a buyer trying to release their own held funds early.
-   */
-  async releaseRemainder(orderId: string, performedBy: string | null): Promise<void> {
-    const { error } = await this.supabase.rpc("release_escrow_remainder", {
-      p_order_id: orderId,
-      p_performed_by: performedBy,
-    });
-    if (error) {
-      throw new Error(error.message || "Could not release held funds.");
-    }
+  /** The legacy RPC permits early staff/cron release; keep this fail-closed
+   * until an atomic, statement-backed remainder protocol has been rehearsed. */
+  async releaseRemainder(_orderId: string, _performedBy: string | null): Promise<void> {
+    throw new Error("Held remainder release is paused pending Escrow Desk reconciliation.");
   }
 }

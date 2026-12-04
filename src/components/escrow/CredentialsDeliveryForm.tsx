@@ -8,9 +8,16 @@ import { useState } from "react";
 export interface CredentialsDeliveryFormProps {
   orderId: string;
   onDelivered: () => void;
+  deliverySide?: "seller" | "buyer";
+  heading?: string;
 }
 
-export function CredentialsDeliveryForm({ orderId, onDelivered }: CredentialsDeliveryFormProps) {
+export function CredentialsDeliveryForm({
+  orderId,
+  onDelivered,
+  deliverySide = "seller",
+  heading,
+}: CredentialsDeliveryFormProps) {
   const [konamiEmail, setKonamiEmail] = useState("");
   const [konamiPassword, setKonamiPassword] = useState("");
   const [backupCodes, setBackupCodes] = useState("");
@@ -39,6 +46,7 @@ export function CredentialsDeliveryForm({ orderId, onDelivered }: CredentialsDel
           konamiPassword: konamiPassword.trim(),
           backupCodes: backupCodes.trim() || undefined,
           transferInstructions: instructions.trim() || undefined,
+          deliverySide,
         }),
       });
 
@@ -59,13 +67,15 @@ export function CredentialsDeliveryForm({ orderId, onDelivered }: CredentialsDel
   };
 
   return (
-    <form onSubmit={handleSubmit} className="bg-pitch-surface border border-pitch-border rounded-2xl p-6 space-y-4">
-      <div className="flex items-center gap-3 border-b border-pitch-border/60 pb-4">
+    <form onSubmit={handleSubmit} className="bg-sx-canvas border border-sx-border rounded-2xl p-6 space-y-4 shadow-panel">
+      <div className="flex items-center gap-3 border-b border-sx-border pb-4">
         <div className="w-10 h-10 rounded-xl bg-sx-amber-tint border border-sx-amber-border flex items-center justify-center text-sx-amber-text">
           <Lock className="w-5 h-5" />
         </div>
         <div>
-          <h3 className="text-base font-bold text-sx-ink">Deliver Account Credentials</h3>
+          <h3 className="text-base font-bold text-sx-ink">
+            {heading || (deliverySide === "buyer" ? "Deliver Your Trade-In Swap Credentials" : "Deliver Account Credentials")}
+          </h3>
           <p className="text-xs text-sx-muted">
             Credentials are encrypted with AES-256-GCM before entering the database.
           </p>
@@ -133,18 +143,18 @@ export function CredentialsDeliveryForm({ orderId, onDelivered }: CredentialsDel
           value={instructions}
           onChange={(e) => setInstructions(e.target.value)}
           placeholder="e.g. Please log in on Android/iOS, check Link Data, and bind your own email in Konami settings."
-          className="w-full rounded-lg bg-pitch-card border border-pitch-border p-3 text-xs text-sx-ink placeholder:text-sx-muted focus:outline-none focus:border-brand-500"
+          className="w-full rounded-lg bg-sx-subtle border border-sx-border p-3 text-xs text-sx-ink placeholder:text-sx-muted focus:outline-none focus:border-sx-green"
         />
       </div>
 
       {/* Certification Checkbox */}
-      <div className="p-3.5 rounded-xl bg-pitch-card border border-pitch-border space-y-2">
+      <div className="p-3.5 rounded-xl bg-sx-stone border border-sx-border space-y-2">
         <label className="flex items-start gap-2.5 cursor-pointer text-sx-ink-soft select-none">
           <input
             type="checkbox"
             checked={certifyNoGoogleLink}
             onChange={(e) => setCertifyNoGoogleLink(e.target.checked)}
-            className="mt-0.5 w-4 h-4 rounded border-pitch-border text-brand-500 focus:ring-brand-500/20"
+            className="mt-0.5 w-4 h-4 rounded border-sx-border accent-sx-green"
             required
           />
           <span className="text-xs text-sx-ink-soft font-medium leading-relaxed">

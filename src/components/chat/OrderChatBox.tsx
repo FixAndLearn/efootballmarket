@@ -1,9 +1,9 @@
 "use client";
 
 import { MpesaPaymentModal } from "@/components/payments/MpesaPaymentModal";
+import Link from "next/link";
 import { Button } from "@/components/ui/Button";
 import { detectProhibitedOffPlatformContent } from "@/lib/security/chatFilter";
-import { formatCurrency } from "@/lib/utils";
 import { Message, OrderStatus } from "@/types/database";
 import { KonamiTransferChecklistModal } from "@/components/escrow/KonamiTransferChecklistModal";
 import {
@@ -14,7 +14,6 @@ import {
   Send,
   Shield,
   ShieldCheck,
-  Smartphone,
   X,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
@@ -28,10 +27,13 @@ export interface OrderChatBoxProps {
   orderNumber?: string;
   orderStatus?: OrderStatus | string;
   isBuyer?: boolean;
+  isSwapTopUp?: boolean;
   counterpartyName?: string;
   totalAmount?: number;
   currency?: string;
   fullPage?: boolean;
+  defaultPhone?: string;
+  initialSubmittedReceipt?: string | null;
   onPaymentSuccess?: () => void;
 }
 
@@ -48,10 +50,13 @@ export function OrderChatBox({
   orderNumber,
   orderStatus,
   isBuyer = false,
+  isSwapTopUp = false,
   counterpartyName,
   totalAmount,
   currency = "KES",
   fullPage = false,
+  defaultPhone = "",
+  initialSubmittedReceipt = null,
   onPaymentSuccess,
 }: OrderChatBoxProps) {
   const [messages, setMessages] = useState<Message[]>(initialMessages);
@@ -142,7 +147,7 @@ export function OrderChatBox({
   }, [pollMessages]);
 
   const handleCopyOtp = (msgId: string, code: string) => {
-    navigator.clipboard.writeText(code);
+    navigator.clipboard?.writeText(code)?.catch(() => {});
     setCopiedCodeId(msgId);
     setTimeout(() => setCopiedCodeId(null), 2000);
   };
@@ -154,7 +159,7 @@ export function OrderChatBox({
     if (isPendingPayment) {
       setSecurityAlert({
         message: isBuyer
-          ? "Escrow Payment Gate: Complete the Lipa Na M-Pesa deposit first to unlock seller messaging."
+          ? "Escrow Payment Gate: check your original attempt or contact the Escrow Desk. Do not send another payment to unlock chat."
           : "Communication Locked: Waiting for buyer to fund escrow before messaging unlocks.",
       });
       return;
@@ -210,6 +215,11 @@ export function OrderChatBox({
       }
     } catch (err) {
       console.error("Failed to send message:", err);
+      setInputContent(content);
+      setSecurityAlert({
+        message:
+          "Message could not be sent due to a connection issue. Your draft has been restored—please try again.",
+      });
     } finally {
       setSending(false);
     }
@@ -295,7 +305,7 @@ export function OrderChatBox({
           <button
             type="button"
             onClick={() => setIsGuideOpen(true)}
-            className="text-xs text-sx-green-text flex items-center gap-1.5 font-semibold bg-sx-green-tint hover:bg-sx-green-tint/80 border border-sx-green-border px-3 py-1.5 rounded-lg transition-colors cursor-pointer"
+            className="text-xs text-sx-green-text flex items-center gap-1.5 font-semibold bg-sx-green-tint hover:bg-sx-stone border border-sx-green-border px-3 py-1.5 rounded-lg transition-colors cursor-pointer"
           >
             <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
             <span>Handover Guide</span>
@@ -318,7 +328,7 @@ export function OrderChatBox({
       </div>
 
       {/* Spacious Message Stream */}
-      <div className="flex-1 px-4 sm:px-6 py-5 overflow-y-auto space-y-4 bg-sx-canvas/50">
+      <div className="flex-1 px-4 sm:px-6 py-5 overflow-y-auto space-y-4 bg-sx-canvas">
         {messages.map((msg) => {
           const isMe = msg.sender_id === currentUserId;
           const isSystem = msg.message_type === "system";
@@ -421,18 +431,22 @@ export function OrderChatBox({
             <div className="space-y-0.5">
               <p className="text-xs sm:text-sm font-bold text-sx-amber-text">
                 {isBuyer
-                  ? "Fund Escrow to Unlock Order Chat"
-                  : "Waiting for Buyer Escrow Deposit"}
+                  ? "Original Payment Pending · Do Not Resend"
+                  : "Waiting for Buyer Escrow Confirmation"}
               </p>
               <p className="text-xs text-sx-muted leading-relaxed">
                 {isBuyer
-                  ? "Complete the M-Pesa deposit (Till 1572931) so we can lock your funds in escrow and open direct handover chat."
-                  : "Chat unlocks automatically as soon as the buyer's M-Pesa deposit is confirmed in escrow."}
+                  ? "This existing order may already have a Till or STK transfer in flight. Check the original attempt or give the Escrow Desk your receipt; chat opens only after safe settlement."
+                  : "Chat opens only after the buyer's provider-confirmed, non-conflicting settlement is locked in escrow."}
               </p>
             </div>
           </div>
 
-          {isBuyer && orderId && totalAmount && (
+          {isBuyer && orderId && (isSwapTopUp ? (
+            <Link href="/contact" className="block rounded-xl bg-sx-subtle border border-sx-border p-3 text-center text-xs font-bold text-sx-ink hover:text-sx-green-text">
+              Ask the Escrow Desk to reconcile the paused swap top-up
+            </Link>
+          ) : (
             <Button
               type="button"
               variant="primary"
@@ -440,12 +454,9 @@ export function OrderChatBox({
               onClick={() => setIsPaymentModalOpen(true)}
               className="w-full font-bold"
             >
-              <Smartphone className="w-4 h-4" />
-              <span>
-                Pay {formatCurrency(totalAmount, currency)} via M-Pesa Escrow
-              </span>
+              <span>Submit an Existing M-Pesa Receipt</span>
             </Button>
-          )}
+          ))}
         </div>
       ) : (
         <div className="border-t border-sx-border bg-sx-canvas p-3 sm:p-4 space-y-3">
@@ -505,6 +516,11 @@ export function OrderChatBox({
           orderNumber={orderNumber || ""}
           amount={totalAmount || 0}
           currency={currency}
+          defaultPhone={defaultPhone}
+          initialMode="manual"
+          allowStkPayment={false}
+          isSwapTopUp={isSwapTopUp}
+          initialSubmittedReceipt={initialSubmittedReceipt}
           isOpen={isPaymentModalOpen}
           onClose={() => setIsPaymentModalOpen(false)}
           onSuccess={() => {

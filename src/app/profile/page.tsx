@@ -3,8 +3,12 @@
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { createClient } from "@/lib/supabase/client";
-import { normalizePhoneNumber } from "@/lib/utils/phone";
+import { evaluatePasswordPolicy } from "@/lib/security/passwordPolicy";
+import { isKenyanMobileNumber, normalizePhoneNumber } from "@/lib/utils/phone";
+import { getSafeRedirectPath } from "@/lib/auth/flow";
 import { getPublicStorefrontPath } from "@/lib/security/publicSanitizer";
+import { getMissingProfileDetails } from "@/lib/profile/completion";
+import { isEmailDerivedUsername } from "@/lib/profile/username";
 import {
   User,
   Mail,
@@ -30,6 +34,7 @@ function ProfileContent() {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<"details" | "email" | "security" | "invites">("details");
   const [copiedLink, setCopiedLink] = useState(false);
+  const [appOrigin, setAppOrigin] = useState("https://www.efootballmarket.co.ke");
   const [loadingUser, setLoadingUser] = useState(true);
   const [savingProfile, setSavingProfile] = useState(false);
   const [updatingEmail, setUpdatingEmail] = useState(false);
@@ -40,6 +45,7 @@ function ProfileContent() {
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
   const [username, setUsername] = useState("");
+  const [savedInviteUsername, setSavedInviteUsername] = useState("");
   const [phoneNumber, setPhoneNumber] = useState("");
   const [isVerifiedSeller, setIsVerifiedSeller] = useState(false);
   const [createdAt, setCreatedAt] = useState("");
@@ -55,8 +61,28 @@ function ProfileContent() {
 
   const [profileSuccess, setProfileSuccess] = useState("");
   const [profileError, setProfileError] = useState("");
+  const [profileSetupReminder, setProfileSetupReminder] = useState(false);
+  const [profileSetupMode, setProfileSetupMode] = useState<"required" | "retry" | null>(null);
+  const [continuePath, setContinuePath] = useState("/dashboard/buyer");
+  const [retryingSetup, setRetryingSetup] = useState(false);
 
   useEffect(() => {
+    if (typeof window !== "undefined" && window.location?.origin) {
+      setAppOrigin(window.location.origin);
+    }
+    const currentUrl = new URL(window.location.href);
+    const profileSetupState = currentUrl.searchParams.get("profile_setup");
+    const setupWasRequested = profileSetupState === "required" || profileSetupState === "retry";
+    if (setupWasRequested) {
+      setProfileSetupMode(profileSetupState === "required" ? "required" : "retry");
+      const destination = getSafeRedirectPath(currentUrl.searchParams.get("continue"));
+      setContinuePath(destination.startsWith("/profile") ? "/dashboard/buyer" : destination);
+    }
+    if (profileSetupState) {
+      currentUrl.searchParams.delete("profile_setup");
+      window.history.replaceState(window.history.state, "", `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`);
+    }
+
     async function loadUserData() {
       try {
         const supabase = createClient();
@@ -83,14 +109,31 @@ function ProfileContent() {
           setFirstName(profile.first_name || "");
           setLastName(profile.last_name || "");
           setUsername(profile.username || "");
-          setPhoneNumber(profile.phone_number || "");
+          setSavedInviteUsername(profile.is_suspended ? "" : (profile.username || ""));
+          setPhoneNumber(
+            profile.phone_number && profile.phone_number !== "+254700000000"
+              ? profile.phone_number
+              : ""
+          );
           setIsVerifiedSeller(profile.is_verified_seller || false);
+          setProfileSetupReminder(setupWasRequested && getMissingProfileDetails(profile, user.email).length > 0);
         } else {
+          setSavedInviteUsername("");
           const meta = user.user_metadata || {};
           setFirstName(meta.first_name || "");
           setLastName(meta.last_name || "");
-          setUsername(meta.username || user.email?.split("@")[0] || "");
+          setUsername(
+            meta.username || `trader_${user.id.replace(/-/g, "").slice(0, 12)}`
+          );
           setPhoneNumber(meta.phone_number || "");
+          setProfileSetupReminder(
+            setupWasRequested &&
+              getMissingProfileDetails({
+                first_name: meta.first_name || "",
+                username: meta.username || `trader_${user.id.replace(/-/g, "").slice(0, 12)}`,
+                phone_number: meta.phone_number || "",
+              }, user.email).length > 0
+          );
         }
       } catch (err) {
         console.error("Failed to load user profile:", err);
@@ -102,6 +145,39 @@ function ProfileContent() {
     loadUserData();
   }, [router]);
 
+  const finishProfileSetup = async () => {
+    const response = await fetch("/api/auth/sync-profile", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || result.success !== true) {
+      setProfileSetupMode("retry");
+      throw new Error(result.error || "Account setup could not be confirmed. Retry or contact support.");
+    }
+    if (result.needsProfileCompletion !== false) {
+      setProfileSetupMode("required");
+      setProfileSetupReminder(true);
+      throw new Error("Add your name, public username and Kenyan M-Pesa number to finish setup.");
+    }
+    setProfileSetupMode(null);
+    setProfileSetupReminder(false);
+    window.location.assign(continuePath);
+  };
+
+  const handleRetrySetup = async () => {
+    setRetryingSetup(true);
+    setProfileError("");
+    try {
+      await finishProfileSetup();
+    } catch (err: any) {
+      setProfileError(err.message || "Account setup could not be confirmed. Please contact support.");
+    } finally {
+      setRetryingSetup(false);
+    }
+  };
+
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingProfile(true);
@@ -109,17 +185,22 @@ function ProfileContent() {
     setProfileError("");
 
     const normPhone = normalizePhoneNumber(phoneNumber);
-    if (phoneNumber && !normPhone.isValid) {
-      setProfileError("Please enter a valid phone number (e.g. 0712345678 or +254712345678).");
+    if (profileSetupMode && !phoneNumber.trim()) {
+      setProfileError("Add a Safaricom M-Pesa number to finish setting up your account.");
+      setSavingProfile(false);
+      return;
+    }
+    if (phoneNumber && !isKenyanMobileNumber(phoneNumber)) {
+      setProfileError("Please enter a Kenyan mobile number (e.g. 0712345678 or +254712345678).");
       setSavingProfile(false);
       return;
     }
 
-    const cleanUsername = username.toLowerCase().trim().replace(/[^a-z0-9_-]/g, "");
+    const cleanUsername = username.toLowerCase().trim();
 
-    // The public storefront is keyed by username, so an empty or 1-2 character
-    // handle would squat the blank slug and break the storefront link forever.
-    if (cleanUsername.length < 3 || cleanUsername.length > 24) {
+    // Never silently strip characters from a public username. A malformed
+    // input must be corrected explicitly before a storefront link is created.
+    if (!/^[a-z0-9_-]{3,24}$/.test(cleanUsername)) {
       setProfileError(
         "Username must be 3 to 24 characters, using letters, numbers, underscores or hyphens."
       );
@@ -127,28 +208,35 @@ function ProfileContent() {
       return;
     }
 
+    if (isEmailDerivedUsername(cleanUsername, currentEmail)) {
+      setProfileError("Choose a public username other than your email address.");
+      setSavingProfile(false);
+      return;
+    }
+
     try {
-      const supabase = createClient();
-
-      // Deliberately NO `.select()` on this chain: postgrest-js only sends
-      // `Prefer: return=representation` (i.e. RETURNING *) when `.select()` is
-      // chained. Returning the full row would now fail, because an ordinary
-      // session no longer holds SELECT on email/phone_number/balances.
-      const { error: upsertErr } = await supabase.from("profiles").upsert({
-        id: userId,
-        first_name: firstName.trim(),
-        last_name: lastName.trim(),
-        username: cleanUsername,
-        phone_number: normPhone.isValid ? normPhone.international : phoneNumber,
-        country: "KEN",
+      const response = await fetch("/api/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          firstName: firstName.trim(),
+          lastName: lastName.trim(),
+          username: cleanUsername,
+          phoneNumber: normPhone.isValid ? normPhone.international : phoneNumber.trim(),
+        }),
       });
-
-      if (upsertErr) {
-        throw new Error(upsertErr.message);
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || result.success !== true) {
+        throw new Error(result.error || "Failed to save profile changes.");
       }
 
       setUsername(cleanUsername);
-      setProfileSuccess("Profile and M-Pesa phone number saved.");
+      setSavedInviteUsername(cleanUsername);
+      if (profileSetupMode) {
+        await finishProfileSetup();
+      } else {
+        setProfileSuccess("Profile settings saved.");
+      }
     } catch (err: any) {
       setProfileError(err.message || "Failed to save profile changes.");
     } finally {
@@ -169,9 +257,13 @@ function ProfileContent() {
 
     try {
       const supabase = createClient();
+      const appOrigin =
+        typeof window !== "undefined" && window.location?.origin
+          ? window.location.origin
+          : process.env.NEXT_PUBLIC_APP_URL || "https://www.efootballmarket.co.ke";
       const { error: emailErr } = await supabase.auth.updateUser(
         { email: newEmail.trim() },
-        { emailRedirectTo: "https://www.efootballmarket.co.ke/auth/callback?redirect=/profile" }
+        { emailRedirectTo: `${appOrigin}/auth/callback?redirect=/profile` }
       );
 
       if (emailErr) {
@@ -191,8 +283,9 @@ function ProfileContent() {
 
   const handleUpdatePassword = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (newPassword.length < 8) {
-      setPasswordError("Password must be at least 8 characters long.");
+    const policy = evaluatePasswordPolicy(newPassword);
+    if (!policy.isValid) {
+      setPasswordError(policy.firstError || "Password does not meet complexity requirements.");
       return;
     }
 
@@ -317,7 +410,7 @@ function ProfileContent() {
           onClick={() => setActiveTab("details")}
           className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition whitespace-nowrap shrink-0 ${
             activeTab === "details"
-              ? "bg-sx-canvas text-sx-ink border border-sx-border shadow-sx-card"
+              ? "bg-sx-canvas text-sx-ink border border-sx-border shadow-card"
               : "text-sx-muted hover:text-sx-ink"
           }`}
         >
@@ -330,7 +423,7 @@ function ProfileContent() {
           onClick={() => setActiveTab("email")}
           className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition whitespace-nowrap shrink-0 ${
             activeTab === "email"
-              ? "bg-sx-canvas text-sx-ink border border-sx-border shadow-sx-card"
+              ? "bg-sx-canvas text-sx-ink border border-sx-border shadow-card"
               : "text-sx-muted hover:text-sx-ink"
           }`}
         >
@@ -343,7 +436,7 @@ function ProfileContent() {
           onClick={() => setActiveTab("security")}
           className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition whitespace-nowrap shrink-0 ${
             activeTab === "security"
-              ? "bg-sx-canvas text-sx-ink border border-sx-border shadow-sx-card"
+              ? "bg-sx-canvas text-sx-ink border border-sx-border shadow-card"
               : "text-sx-muted hover:text-sx-ink"
           }`}
         >
@@ -356,7 +449,7 @@ function ProfileContent() {
           onClick={() => setActiveTab("invites")}
           className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition whitespace-nowrap shrink-0 ${
             activeTab === "invites"
-              ? "bg-sx-canvas text-sx-ink border border-sx-border shadow-sx-card"
+              ? "bg-sx-canvas text-sx-ink border border-sx-border shadow-card"
               : "text-sx-muted hover:text-sx-ink"
           }`}
         >
@@ -371,9 +464,26 @@ function ProfileContent() {
           <div className="border-b border-sx-border pb-3">
             <h2 className="text-base font-bold text-sx-ink font-display">Personal &amp; Payout Details</h2>
             <p className="text-xs text-sx-muted mt-0.5">
-              Your username helps identify your public catalog. Email-like usernames use an email-free storefront link; your phone receives M-Pesa payouts.
+              Your username helps identify your public catalog. Email-like usernames use an email-free storefront link; this phone is used for M-Pesa checkout and, when resumed, seller payouts. New withdrawals are currently paused.
             </p>
           </div>
+
+          {profileSetupMode === "retry" && (
+            <div role="alert" className="p-3 rounded-lg border border-sx-amber-border bg-sx-amber-tint text-sx-amber-text text-xs space-y-2">
+              <p>We could not confirm your account setup yet. Review your details or retry before continuing to checkout or listings.</p>
+              <div className="flex flex-wrap gap-3 font-semibold">
+                <button type="button" onClick={handleRetrySetup} disabled={retryingSetup} className="underline disabled:opacity-60">
+                  {retryingSetup ? "Checking setup..." : "Retry account setup"}
+                </button>
+                <Link href="/contact" className="underline">Contact support</Link>
+              </div>
+            </div>
+          )}
+          {profileSetupReminder && (
+            <div role="alert" className="p-3 rounded-lg border border-sx-amber-border bg-sx-amber-tint text-sx-amber-text text-xs">
+              A few profile details are missing. Add your name, public username, and Kenyan M-Pesa number, then save to finish setting up your account.
+            </div>
+          )}
 
           {profileError && (
             <div className="p-3 rounded-lg bg-sx-red-tint border border-sx-red-border text-sx-red-text text-xs flex items-center gap-2">
@@ -422,7 +532,8 @@ function ProfileContent() {
               value={phoneNumber}
               onChange={(e) => setPhoneNumber(e.target.value)}
               leftIcon={<Phone className="w-4 h-4 text-sx-green-text" />}
-              helperText="Used for STK Push prompts and seller escrow withdrawals"
+              helperText={profileSetupMode ? "Required to finish account setup; used for checkout and future seller payouts (withdrawals paused)" : "Used for STK Push prompts; new seller withdrawals are paused"}
+              required={Boolean(profileSetupMode)}
             />
 
             <Button type="submit" variant="primary" size="md" className="font-bold" isLoading={savingProfile}>
@@ -511,16 +622,21 @@ function ProfileContent() {
           )}
 
           <form onSubmit={handleUpdatePassword} className="space-y-4 max-w-xl">
-            <Input
-              label="New Password"
-              type="password"
-              autoComplete="new-password"
-              placeholder="At least 8 characters"
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              leftIcon={<Lock className="w-4 h-4" />}
-              required
-            />
+            <div>
+              <Input
+                label="New Password"
+                type="password"
+                autoComplete="new-password"
+                placeholder="8+ chars, A-Z, a-z, 0-9, symbol"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                leftIcon={<Lock className="w-4 h-4" />}
+                required
+              />
+              <p className="text-[11px] text-sx-muted mt-1">
+                Requires 8+ characters with uppercase, lowercase, a number, and a symbol (e.g. @, !, #).
+              </p>
+            </div>
 
             <Input
               label="Confirm New Password"
@@ -559,21 +675,26 @@ function ProfileContent() {
               <input
                 type="text"
                 readOnly
-                value={`https://www.efootballmarket.co.ke/register?ref=${encodeURIComponent(username || "you")}`}
+                value={savedInviteUsername ? `${appOrigin}/invite?ref=${encodeURIComponent(savedInviteUsername)}` : "Complete your profile to enable invites"}
                 className="flex-1 bg-sx-canvas border border-sx-border rounded-lg px-3 py-2 text-xs text-sx-ink font-mono select-all focus:outline-none"
               />
               <Button
                 type="button"
                 variant="secondary"
                 size="sm"
-                onClick={() => {
-                  navigator.clipboard.writeText(
-                    `https://www.efootballmarket.co.ke/register?ref=${encodeURIComponent(username || "you")}`
-                  );
-                  setCopiedLink(true);
-                  setTimeout(() => setCopiedLink(false), 2000);
+                onClick={async () => {
+                  if (!savedInviteUsername) return;
+                  const link = `${appOrigin}/invite?ref=${encodeURIComponent(savedInviteUsername)}`;
+                  try {
+                    await navigator.clipboard.writeText(link);
+                    setCopiedLink(true);
+                    setTimeout(() => setCopiedLink(false), 2000);
+                  } catch {
+                    // Clipboard permission denied
+                  }
                 }}
                 className="shrink-0"
+                disabled={!savedInviteUsername}
               >
                 {copiedLink ? <Check className="w-3.5 h-3.5 text-sx-green-text" /> : <Copy className="w-3.5 h-3.5" />}
                 <span>{copiedLink ? "Copied" : "Copy"}</span>
@@ -583,10 +704,12 @@ function ProfileContent() {
             <button
               type="button"
               onClick={() => {
-                const text = `Join me on eFootballMarket.co.ke to browse seller-listed Konami eFootball squads. Account contents are not pre-audited; buyer protection applies only to eligible orders from published listings paid through marketplace checkout: https://www.efootballmarket.co.ke/register?ref=${encodeURIComponent(username || "you")}`;
-                window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank");
+                if (!savedInviteUsername) return;
+                const text = `Join me on eFootballMarket.co.ke to browse seller-listed Konami eFootball squads. Account contents are not pre-audited; buyer protection applies only to eligible orders from published listings paid through marketplace checkout: ${appOrigin}/invite?ref=${encodeURIComponent(savedInviteUsername)}`;
+                window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`, "_blank", "noopener,noreferrer");
               }}
-              className="w-full py-2.5 px-4 rounded-lg bg-[#25D366] hover:bg-[#20bd5a] text-slate-950 font-extrabold flex items-center justify-center gap-2 text-xs transition-colors"
+              disabled={!savedInviteUsername}
+              className="w-full py-2.5 px-4 rounded-lg bg-[#25D366] hover:bg-[#20bd5a] text-slate-950 font-extrabold flex items-center justify-center gap-2 text-xs transition-colors disabled:opacity-50"
             >
               <MessageCircle className="w-4 h-4" />
               <span>Share Invite on WhatsApp</span>

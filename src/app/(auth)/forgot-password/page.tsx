@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/Input";
 import { createClient } from "@/lib/supabase/client";
 import { Mail, KeyRound, ArrowLeft, CheckCircle2, AlertCircle } from "lucide-react";
 import { OtpCodeInput } from "@/components/auth/OtpCodeInput";
+import { getSafeRedirectPath, isCompleteEmailCode, isSessionForEmail } from "@/lib/auth/flow";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState, useEffect } from "react";
@@ -12,11 +13,14 @@ import { Suspense, useState, useEffect } from "react";
 function ForgotPasswordForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const redirect = searchParams.get("redirect") || "/dashboard/buyer";
+  const redirect = getSafeRedirectPath(searchParams.get("redirect"));
+  const callbackFailed = searchParams.get("message") === "link-expired";
 
   const [email, setEmail] = useState("");
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(
+    callbackFailed ? "This recovery link is invalid or expired. Request a fresh link or code below." : ""
+  );
   const [codeSent, setCodeSent] = useState(false);
   const [recoveryCode, setRecoveryCode] = useState("");
   const [verifying, setVerifying] = useState(false);
@@ -45,11 +49,12 @@ function ForgotPasswordForm() {
 
     try {
       const canonicalAppUrl =
-        process.env.NEXT_PUBLIC_APP_URL || window.location.origin || "https://www.efootballmarket.co.ke";
+        window.location.origin || process.env.NEXT_PUBLIC_APP_URL || "https://www.efootballmarket.co.ke";
       const redirectTo = `${canonicalAppUrl}/auth/callback?redirect=/reset-password`;
 
       const supabase = createClient();
-      const { error: resetError } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+      const normalizedEmail = email.trim().toLowerCase();
+      const { error: resetError } = await supabase.auth.resetPasswordForEmail(normalizedEmail, {
         redirectTo,
       });
 
@@ -57,9 +62,10 @@ function ForgotPasswordForm() {
         throw new Error(resetError.message);
       }
 
+      setEmail(normalizedEmail);
       setCodeSent(true);
       setResendCooldown(45);
-      setInfoMessage("A password reset link and recovery code have been sent to your email!");
+      setInfoMessage("If an account exists for this address, check your inbox for a recovery link or code.");
     } catch (err: any) {
       setError(err.message || "Failed to dispatch recovery email.");
     } finally {
@@ -69,8 +75,8 @@ function ForgotPasswordForm() {
 
   const handleVerifyRecoveryCode = async (codeToVerify?: string) => {
     const token = (codeToVerify || recoveryCode).trim();
-    if (token.length < 6 || token.length > 8) {
-      setError("Please enter the complete recovery code from your email.");
+    if (!isCompleteEmailCode(token)) {
+      setError("Please enter the complete 8-digit recovery code from your email.");
       return;
     }
 
@@ -79,14 +85,17 @@ function ForgotPasswordForm() {
 
     try {
       const supabase = createClient();
-      const { error: verifyErr } = await supabase.auth.verifyOtp({
-        email: email.trim(),
+      const { data, error: verifyErr } = await supabase.auth.verifyOtp({
+        email: email.trim().toLowerCase(),
         token,
         type: "recovery",
       });
 
       if (verifyErr) {
         throw new Error(verifyErr.message || "Invalid or expired recovery code.");
+      }
+      if (!isSessionForEmail(data?.session, email)) {
+        throw new Error("The code was accepted, but no matching recovery session was created. Please request a new link.");
       }
 
       router.push("/reset-password");
@@ -106,7 +115,7 @@ function ForgotPasswordForm() {
 
     try {
       const canonicalAppUrl =
-        process.env.NEXT_PUBLIC_APP_URL || window.location.origin || "https://www.efootballmarket.co.ke";
+        window.location.origin || process.env.NEXT_PUBLIC_APP_URL || "https://www.efootballmarket.co.ke";
       const redirectTo = `${canonicalAppUrl}/auth/callback?redirect=/reset-password`;
 
       const supabase = createClient();
@@ -118,7 +127,7 @@ function ForgotPasswordForm() {
         throw new Error(resendErr.message);
       }
 
-      setInfoMessage("A fresh recovery code has been sent to your email!");
+      setInfoMessage("If an account exists for this address, check your inbox for the new recovery link or code.");
       setResendCooldown(45);
     } catch (err: any) {
       setError(err.message || "Failed to resend code.");
@@ -128,7 +137,7 @@ function ForgotPasswordForm() {
   };
 
   return (
-    <div className="w-full max-w-md bg-sx-canvas border border-sx-border rounded-2xl p-6 sm:p-8 shadow-sx-elevated space-y-5">
+    <div className="w-full max-w-md bg-sx-canvas border border-sx-border rounded-2xl p-6 sm:p-8 shadow-floating space-y-5">
       <div className="text-center">
         <div className="w-12 h-12 rounded-2xl bg-sx-amber-tint border border-sx-amber-border flex items-center justify-center text-sx-amber-text mx-auto mb-3">
           <KeyRound className="w-6 h-6" />
@@ -186,13 +195,13 @@ function ForgotPasswordForm() {
           <div className="p-3.5 rounded-xl bg-sx-stone border border-sx-border text-xs text-sx-ink-soft space-y-1">
             <p className="font-bold text-sx-ink">Check Your Inbox</p>
             <p className="text-sx-muted">
-              Sent to <span className="text-sx-ink font-mono font-semibold">{email}</span>. Tap the link or enter the code below:
+              Requested for <span className="text-sx-ink font-mono font-semibold break-all">{email}</span>. If an email arrives, tap the link or enter its code below:
             </p>
           </div>
 
           <div className="space-y-2">
             <label className="text-xs font-semibold text-sx-ink block text-center">
-              Enter Recovery Code
+              Enter 8-Digit Recovery Code
             </label>
             <OtpCodeInput
               value={recoveryCode}
@@ -213,7 +222,7 @@ function ForgotPasswordForm() {
             size="lg"
             className="w-full font-bold"
             isLoading={verifying}
-            disabled={recoveryCode.length < 6}
+            disabled={!isCompleteEmailCode(recoveryCode) || verifying}
           >
             Verify Code &amp; Change Password
           </Button>

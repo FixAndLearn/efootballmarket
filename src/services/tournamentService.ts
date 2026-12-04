@@ -23,9 +23,14 @@ import {
   updateSharedTournamentState,
 } from "@/lib/tournaments/runtimeState";
 
-function getSupabase() {
+function hasConfiguredSupabase(): boolean {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  return Boolean(url && !url.includes("placeholder"));
+}
+
+async function getSupabase() {
   const adminSupabase = createAdminClient();
-  const userSupabase = createServerSupabaseClient();
+  const userSupabase = await createServerSupabaseClient();
   return hasServiceRoleKey() ? adminSupabase : userSupabase;
 }
 
@@ -36,7 +41,7 @@ function formatTournament(data: any): Tournament {
     first_place_kes: Number(data.first_place_kes || 0),
     second_place_kes: Number(data.second_place_kes || 0),
     entry_fee_kes: Number(data.entry_fee_kes || 0),
-    matches: (data.matches || []).sort((a: TournamentMatch, b: TournamentMatch) => a.match_number - b.match_number),
+    matches: [...(data.matches || [])].sort((a: TournamentMatch, b: TournamentMatch) => a.match_number - b.match_number),
     participants: data.participants || [],
   };
 }
@@ -128,27 +133,34 @@ export class TournamentService {
    * Returns empty array if none exist. Never returns fake/mock demo data.
    */
   static async getAllTournaments(): Promise<Tournament[]> {
-    let databaseTournaments: Tournament[] = [];
-    try {
-      const supabase = getSupabase();
-      const { data, error } = await supabase
-        .from("tournaments")
-        .select(`*,
+    const [dbSettled, sharedSettled] = await Promise.allSettled([
+      (async () => {
+        if (!hasConfiguredSupabase()) return [];
+        const supabase = await getSupabase();
+        const { data, error } = await supabase
+          .from("tournaments")
+          .select(`*,
           matches:tournament_matches(*),
           participants:tournament_participants(${PUBLIC_TOURNAMENT_PARTICIPANT_SELECT})`)
-        .order("created_at", { ascending: false });
-      if (error) throw error;
-      databaseTournaments = (data || []).map(formatTournament);
-    } catch (err) {
-      console.warn("Supabase tournaments query notice:", err);
+          .order("created_at", { ascending: false });
+        if (error) throw error;
+        return (data || []).map(formatTournament);
+      })(),
+      (async () => {
+        if (!hasServiceRoleKey()) return [];
+        return (await listSharedTournamentStates()).map(formatTournament);
+      })(),
+    ]);
+
+    if (dbSettled.status === "rejected") {
+      console.warn("Supabase tournaments query notice:", dbSettled.reason);
+    }
+    if (sharedSettled.status === "rejected") {
+      console.warn("Shared tournament fallback query notice:", sharedSettled.reason);
     }
 
-    let sharedTournaments: Tournament[] = [];
-    try {
-      sharedTournaments = (await listSharedTournamentStates()).map(formatTournament);
-    } catch (err) {
-      console.warn("Shared tournament fallback query notice:", err);
-    }
+    const databaseTournaments = dbSettled.status === "fulfilled" ? dbSettled.value : [];
+    const sharedTournaments = sharedSettled.status === "fulfilled" ? sharedSettled.value : [];
 
     // Prefer the newest shared snapshot for a record when a prior fallback write
     // could not reach the normalized tables; include fallback-only records too.
@@ -172,20 +184,26 @@ export class TournamentService {
    */
   static async getTournamentById(id: string): Promise<Tournament | null> {
     let databaseTournament: Tournament | null = null;
-    try {
-      const supabase = getSupabase();
-      const { data, error } = await supabase
-        .from("tournaments")
-        .select(`*,
+    if (hasConfiguredSupabase()) {
+      try {
+        const supabase = await getSupabase();
+        const { data, error } = await supabase
+          .from("tournaments")
+          .select(`*,
           matches:tournament_matches(*),
           participants:tournament_participants(${PUBLIC_TOURNAMENT_PARTICIPANT_SELECT})`)
-        .eq("id", id)
-        .maybeSingle();
+          .eq("id", id)
+          .maybeSingle();
 
-      if (error) throw error;
-      if (data) databaseTournament = formatTournament(data);
-    } catch (err) {
-      console.warn("Supabase getTournamentById notice:", err);
+        if (error) throw error;
+        if (data) databaseTournament = formatTournament(data);
+      } catch (err) {
+        console.warn("Supabase getTournamentById notice:", err);
+      }
+    }
+
+    if (!hasServiceRoleKey()) {
+      return databaseTournament;
     }
 
     try {
@@ -195,6 +213,19 @@ export class TournamentService {
       console.warn("Shared getTournamentById fallback notice:", err);
       return databaseTournament;
     }
+  }
+
+  /** Payment verification must use the normalized ledger, not a newer but
+   * potentially stale shared display snapshot. A read failure fails closed. */
+  static async getAuthoritativeTournamentForPayment(id: string): Promise<Tournament | null> {
+    if (!hasServiceRoleKey()) return null;
+    try {
+      const { data, error } = await createAdminClient().from("tournaments")
+        .select(`*, participants:tournament_participants(${PUBLIC_TOURNAMENT_PARTICIPANT_SELECT})`)
+        .eq("id", id).maybeSingle();
+      if (error || !data) return null;
+      return formatTournament(data);
+    } catch { return null; }
   }
 
   /**
@@ -268,7 +299,7 @@ export class TournamentService {
 
     let databaseInsertSucceeded = false;
     try {
-      const supabase = getSupabase();
+      const supabase = await getSupabase();
       const { data, error } = await supabase
         .from("tournaments")
         .insert({
@@ -354,7 +385,7 @@ export class TournamentService {
     if (!isFree && registrationMethod !== "wallet") {
       return {
         success: false,
-        error: "Payment required: For M-Pesa entry, initiate an STK Push. Wallet registrations require an available balance.",
+        error: "Paid entry requires an available account balance. New tournament M-Pesa prompts are paused; contact support about any earlier payment.",
       };
     }
 
@@ -445,6 +476,50 @@ export class TournamentService {
   }
 
   /**
+   * Prepare a seat and one durable pre-provider intent atomically. This is not
+   * wired to the paused STK route: rollout also requires callback recovery and
+   * review of old app versions. An ambiguous RPC response is NOT permission to
+   * try again, even though this method never calls the payment provider.
+   */
+  static async prepareTournamentMpesaIntent(params: {
+    tournamentId: string;
+    userId: string;
+    gamerTag: string;
+    friendId: string;
+    phoneNumber: string;
+    expectedFee: number;
+  }): Promise<{ payment: TournamentPayment; participantId: string }> {
+    if (!hasServiceRoleKey()) throw new Error("Secure tournament payment reservation is unavailable.");
+    const ambiguous = "Could not confirm the tournament reservation. No prompt was sent by this request; contact support before retrying.";
+    let data: any;
+    try {
+      const result = await createAdminClient().rpc("prepare_tournament_mpesa_intent_v3", {
+        p_tournament_id: params.tournamentId,
+        p_user_id: params.userId,
+        p_gamer_tag: params.gamerTag,
+        p_friend_id: params.friendId,
+        p_phone_number: params.phoneNumber,
+        p_expected_fee: params.expectedFee,
+      });
+      if (result.error) throw new Error(ambiguous);
+      data = result.data;
+    } catch {
+      throw new Error(ambiguous);
+    }
+    const payment = data?.payment;
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+    if (!payment || !uuid.test(String(payment.id || "")) || !uuid.test(String(data.participant_id || "")) ||
+        !uuid.test(String(payment.checkout_request_id || "")) || payment.merchant_request_id != null ||
+        payment.status !== "pending" || payment.tournament_id !== params.tournamentId ||
+        payment.user_id !== params.userId || payment.friend_id !== params.friendId.trim() ||
+        payment.gamer_tag !== params.gamerTag.trim() || payment.phone_number !== params.phoneNumber ||
+        Number(payment.amount) !== params.expectedFee || !Number.isSafeInteger(params.expectedFee) || params.expectedFee <= 0) {
+      throw new Error(ambiguous);
+    }
+    return { payment: payment as TournamentPayment, participantId: data.participant_id as string };
+  }
+
+  /**
    * Create a pending tournament payment entry before STK Push is sent.
    */
   static async createTournamentPayment(params: {
@@ -472,39 +547,40 @@ export class TournamentService {
       updated_at: new Date().toISOString(),
     };
 
-    let databaseInsertSucceeded = false;
-    try {
-      const supabase = getSupabase();
-      const { data, error } = await supabase
-        .from("tournament_payments")
-        .insert({
-          tournament_id: newPayment.tournament_id,
-          user_id: newPayment.user_id,
-          gamer_tag: newPayment.gamer_tag,
-          friend_id: newPayment.friend_id,
-          phone_number: newPayment.phone_number,
-          amount: newPayment.amount,
-          checkout_request_id: newPayment.checkout_request_id,
-          merchant_request_id: newPayment.merchant_request_id,
-          status: "pending",
-        })
-        .select()
-        .single();
-
-      if (error || !data) throw error || new Error("Tournament payment insert returned no row.");
-      databaseInsertSucceeded = true;
-      newPayment = data as TournamentPayment;
-    } catch (err) {
-      console.warn("Supabase insert tournament_payments notice:", err);
+    // The normalized row must be durably inserted BEFORE a provider call.
+    // A shared JSON snapshot alone cannot enforce once-only initiation or
+    // settle through the normalized atomic settlement RPC. In particular,
+    // never use that fallback when the database rejects an initiation guard.
+    if (!hasServiceRoleKey()) {
+      throw new Error("Secure tournament payment initiation is unavailable.");
     }
+    const { data, error } = await createAdminClient()
+      .from("tournament_payments")
+      .insert({
+        tournament_id: newPayment.tournament_id,
+        user_id: newPayment.user_id,
+        gamer_tag: newPayment.gamer_tag,
+        friend_id: newPayment.friend_id,
+        phone_number: newPayment.phone_number,
+        amount: newPayment.amount,
+        checkout_request_id: newPayment.checkout_request_id,
+        merchant_request_id: newPayment.merchant_request_id,
+        status: "pending",
+      })
+      .select()
+      .single();
+
+    if (error || !data) {
+      throw new Error("The tournament payment request was not recorded. No new M-Pesa prompt was sent; contact support before retrying.");
+    }
+    newPayment = data as TournamentPayment;
 
     try {
       await insertSharedTournamentPayment(newPayment);
     } catch (err) {
-      if (!databaseInsertSucceeded) {
-        console.error("Could not persist tournament payment reservation in shared fallback state.");
-        throw new Error("The payment request was not sent because it could not be safely recorded. Contact support before retrying.");
-      }
+      // The normalized payment is authoritative; only its settlement RPC
+      // may mark a participant paid. Snapshot unavailability is not a new
+      // payment method and must never authorize another provider request.
       console.warn("Shared tournament payment snapshot notice:", err);
     }
 
@@ -519,55 +595,64 @@ export class TournamentService {
     checkoutRequestId: string,
     merchantRequestId?: string
   ): Promise<TournamentPayment> {
-    const safeCheckoutId = String(checkoutRequestId || "").trim().slice(0, 80);
-    if (!payment.id || !safeCheckoutId) {
-      throw new TypeError("A payment reservation and provider checkout ID are required.");
+    // Do not truncate or sanitize a provider reference into a different ID:
+    // status queries and the settlement RPC require an exact match.
+    const validId = (value: unknown): value is string =>
+      typeof value === "string" && /^[a-zA-Z0-9_-]{1,80}$/.test(value);
+    const isFreshIntentId = (value: unknown): value is string =>
+      typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+    if (!payment.id || !isFreshIntentId(payment.checkout_request_id) || payment.merchant_request_id ||
+        !validId(checkoutRequestId) || !validId(merchantRequestId)) {
+      throw new TypeError("The payment prompt may have been sent, but its provider reference is invalid or already linked. Contact support before retrying.");
+    }
+    if (!hasServiceRoleKey()) {
+      throw new Error("The payment prompt may have been sent, but secure payment storage is unavailable. Contact support before retrying.");
     }
 
     const now = new Date().toISOString();
-    let updatedPayment: TournamentPayment = {
-      ...payment,
-      checkout_request_id: safeCheckoutId,
-      merchant_request_id: merchantRequestId || null,
-      updated_at: now,
-    };
-    let databaseUpdated = false;
-
+    let updatedPayment: TournamentPayment;
     try {
-      const supabase = getSupabase();
-      const { data, error } = await supabase
+      // Compare-and-set the original intent: two callers must never overwrite
+      // each other's provider reference. A missing/failed normalized write is
+      // always ambiguous, even if the shared snapshot remains writable.
+      let query = createAdminClient()
         .from("tournament_payments")
         .update({
-          checkout_request_id: safeCheckoutId,
+          checkout_request_id: checkoutRequestId,
           merchant_request_id: merchantRequestId || null,
           updated_at: now,
         })
         .eq("id", payment.id)
         .eq("status", "pending")
-        .select("*")
-        .maybeSingle();
-      if (error || !data) throw error || new Error("Tournament payment reservation was not updated.");
+        .eq("checkout_request_id", payment.checkout_request_id);
+      query = payment.merchant_request_id
+        ? query.eq("merchant_request_id", payment.merchant_request_id)
+        : query.is("merchant_request_id", null);
+      const { data, error } = await query.select("*").maybeSingle();
+      if (error || !data || data.id !== payment.id || data.status !== "pending" ||
+          data.checkout_request_id !== checkoutRequestId ||
+          (data.merchant_request_id || null) !== (merchantRequestId || null)) {
+        throw new Error("Tournament payment reservation was not confirmed.");
+      }
       updatedPayment = data as TournamentPayment;
-      databaseUpdated = true;
-    } catch (err) {
-      console.warn("Supabase tournament payment ID update notice:", err);
+    } catch {
+      throw new Error("The payment prompt may have been sent, but its provider reference could not be saved. Contact support before retrying.");
     }
 
     try {
-      updatedPayment = await updateSharedTournamentPayment(payment, (current) => ({
-        ...current,
-        checkout_request_id: safeCheckoutId,
-        merchant_request_id: merchantRequestId || null,
-        updated_at: now,
-      }));
-      return updatedPayment;
-    } catch (err) {
-      if (databaseUpdated) {
-        console.warn("Shared tournament payment ID update notice:", err);
-        return updatedPayment;
-      }
-      throw new Error("The payment prompt may have been sent, but its provider reference could not be saved. Contact support before retrying.");
+      await updateSharedTournamentPayment(updatedPayment, (current) => {
+        // Never rewind a settled or concurrently changed snapshot. If the
+        // snapshot is absent, do not insert a potentially stale pending copy.
+        if (current.status !== "pending" || current.checkout_request_id !== payment.checkout_request_id ||
+            current.merchant_request_id) throw new Error("Tournament snapshot has changed.");
+        return { ...current, checkout_request_id: checkoutRequestId, merchant_request_id: merchantRequestId, updated_at: now };
+      }, { insertIfMissing: false });
+    } catch {
+      // Only the normalized record authorizes settlement. The shared snapshot
+      // may be repaired later, but cannot substitute for that durable write.
+      console.warn("Shared tournament payment ID update notice.");
     }
+    return updatedPayment;
   }
 
   /**
@@ -580,7 +665,7 @@ export class TournamentService {
     if (!safeCheckoutId) return null;
 
     try {
-      const supabase = getSupabase();
+      const supabase = await getSupabase();
       const { data, error } = await supabase
         .from("tournament_payments")
         .select("*")
@@ -612,7 +697,7 @@ export class TournamentService {
     phoneNumber?: string
   ): Promise<TournamentPayment | null> {
     try {
-      const supabase = getSupabase();
+      const supabase = await getSupabase();
       let query = supabase
         .from("tournament_payments")
         .select("*")
@@ -781,66 +866,6 @@ export class TournamentService {
   }
 
   /**
-   * Mark a tournament payment as failed/cancelled without adding participant.
-   */
-  static async failTournamentPayment(
-    checkoutRequestId: string,
-    reason?: string
-  ): Promise<{ success: boolean }> {
-    const payment = await this.getTournamentPayment(checkoutRequestId);
-    if (!payment) return { success: false };
-
-    if (payment.status !== "pending") return { success: false };
-
-    const now = new Date().toISOString();
-    const safeReason = String(reason || "Payment cancelled or timed out").slice(0, 300);
-    let databaseUpdated = false;
-    try {
-      const supabase = getSupabase();
-      const { data: updatedPayment, error } = await supabase
-        .from("tournament_payments")
-        .update({
-          status: "failed",
-          result_desc: safeReason,
-          updated_at: now,
-        })
-        .eq("id", payment.id)
-        .eq("status", "pending")
-        .select("id")
-        .maybeSingle();
-      if (error || !updatedPayment) throw error || new Error("Payment row was not updated.");
-      databaseUpdated = true;
-    } catch (err) {
-      console.warn("Supabase fail tournament_payments notice:", err);
-    }
-
-    try {
-      const updated = await updateSharedTournamentPayment(payment, (current) => {
-        if (current.status !== "pending") return current;
-        return {
-          ...current,
-          status: "failed",
-          result_desc: safeReason,
-          updated_at: now,
-        };
-      });
-      payment.status = updated.status;
-      payment.result_desc = updated.result_desc;
-      payment.updated_at = updated.updated_at;
-      return { success: updated.status === "failed" };
-    } catch (err) {
-      if (databaseUpdated) {
-        payment.status = "failed";
-        payment.result_desc = safeReason;
-        payment.updated_at = now;
-        console.warn("Shared failed-payment snapshot notice:", err);
-        return { success: true };
-      }
-      return { success: false };
-    }
-  }
-
-  /**
    * Form / Generate Tournament Knockout Brackets
    * Builds single elimination brackets (1v1 Final -> Semi-Finals -> Grand Final)
    * Connects winners automatically to the next match.
@@ -953,7 +978,7 @@ export class TournamentService {
       // The durable shared snapshot is authoritative if normalized-table writes
       // are unavailable. Mirror the bracket when possible without deleting rows.
       try {
-        const supabase = getSupabase();
+        const supabase = await getSupabase();
         const { error: insertError } = await supabase.from("tournament_matches").insert(
           matchesToCreate.map((match) => ({
             id: match.id,
@@ -964,6 +989,8 @@ export class TournamentService {
             player2_name: match.player2_name,
             player1_friend_id: match.player1_friend_id,
             player2_friend_id: match.player2_friend_id,
+            player1_user_id: match.player1_user_id ?? null,
+            player2_user_id: match.player2_user_id ?? null,
             is_completed: false,
             next_match_id: match.next_match_id,
             next_match_slot: match.next_match_slot,
@@ -986,7 +1013,7 @@ export class TournamentService {
     // Database-only fallback: claim the status transition before inserting rows,
     // so concurrent requests cannot both replace or duplicate a bracket.
     try {
-      const supabase = getSupabase();
+      const supabase = await getSupabase();
       const { data: started, error: statusError } = await supabase
         .from("tournaments")
         .update({ status: "in_progress", updated_at: new Date().toISOString() })
@@ -1009,6 +1036,8 @@ export class TournamentService {
           player2_name: match.player2_name,
           player1_friend_id: match.player1_friend_id,
           player2_friend_id: match.player2_friend_id,
+          player1_user_id: match.player1_user_id ?? null,
+          player2_user_id: match.player2_user_id ?? null,
           is_completed: false,
           next_match_id: match.next_match_id,
           next_match_slot: match.next_match_slot,
@@ -1027,6 +1056,106 @@ export class TournamentService {
       console.warn("Tournament bracket persistence failed:", err);
       return { success: false, matches: [], error: "Could not save tournament brackets. Please try again later." };
     }
+  }
+
+  /**
+   * Update the Konami Friend Match room code on an active, uncompleted match.
+   */
+  static async setMatchRoomCode(params: {
+    tournament_id: string;
+    match_id: string;
+    match_code: string;
+  }): Promise<{
+    success: boolean;
+    tournament?: Tournament;
+    error?: string;
+  }> {
+    const cleanCode = params.match_code.trim().slice(0, 32);
+    if (!cleanCode) {
+      return { success: false, error: "Enter a valid Konami Match Room code." };
+    }
+
+    const tourney = await this.getTournamentById(params.tournament_id);
+    if (!tourney) {
+      return { success: false, error: "Tournament not found." };
+    }
+    if (tourney.status !== "in_progress") {
+      return {
+        success: false,
+        error: "Match room codes can only be updated while brackets are live.",
+      };
+    }
+
+    const targetMatch = (tourney.matches || []).find(
+      (m) => m.id === params.match_id
+    );
+    if (!targetMatch) {
+      return { success: false, error: "Match not found in bracket." };
+    }
+    if (targetMatch.is_completed) {
+      return {
+        success: false,
+        error: "Cannot change the room code of a completed match.",
+      };
+    }
+
+    let dbUpdated = false;
+    if (hasConfiguredSupabase()) {
+      try {
+        const supabase = await getSupabase();
+        const { error } = await supabase
+          .from("tournament_matches")
+          .update({ match_code: cleanCode })
+          .eq("id", params.match_id)
+          .eq("tournament_id", params.tournament_id)
+          .eq("is_completed", false);
+        if (error) throw error;
+        dbUpdated = true;
+      } catch (err) {
+        console.warn("Supabase match room code update notice:", err);
+      }
+    }
+
+    let sharedUpdated: Tournament | null = null;
+    if (hasServiceRoleKey()) {
+      try {
+        sharedUpdated = await updateSharedTournamentState(
+          params.tournament_id,
+          tourney,
+          (current) => {
+            const nextMatches = (current.matches || []).map((m) =>
+              m.id === params.match_id && !m.is_completed
+                ? { ...m, match_code: cleanCode }
+                : m
+            );
+            return {
+              ...current,
+              matches: nextMatches,
+              updated_at: new Date().toISOString(),
+            };
+          }
+        );
+      } catch (err) {
+        if (!dbUpdated) {
+          console.warn("Shared room code update notice:", err);
+          return {
+            success: false,
+            error: "Could not save room code. Please try again.",
+          };
+        }
+      }
+    }
+
+    if (!dbUpdated && !sharedUpdated) {
+      return {
+        success: false,
+        error: "Could not save room code. Please try again.",
+      };
+    }
+
+    const updatedTourney =
+      sharedUpdated || (await this.getTournamentById(params.tournament_id)) || tourney;
+    return { success: true, tournament: updatedTourney };
   }
 
   /**
@@ -1125,7 +1254,7 @@ export class TournamentService {
 
     let databaseSaved = false;
     try {
-      const supabase = getSupabase();
+      const supabase = await getSupabase();
       const now = new Date().toISOString();
       const { data: savedMatch, error: matchError } = await supabase
         .from("tournament_matches")
@@ -1133,6 +1262,7 @@ export class TournamentService {
           score1,
           score2,
           winner_name: finalWinner,
+          winner_user_id: winnerUserId,
           is_completed: true,
           match_code: match_code || originalMatch.match_code || null,
           updated_at: now,
@@ -1150,10 +1280,12 @@ export class TournamentService {
         if (nextMatch && originalMatch.next_match_slot === 1) {
           updatePayload.player1_name = finalWinner;
           updatePayload.player1_friend_id = winnerFriendId;
+          updatePayload.player1_user_id = winnerUserId;
         }
         if (nextMatch && originalMatch.next_match_slot === 2) {
           updatePayload.player2_name = finalWinner;
           updatePayload.player2_friend_id = winnerFriendId;
+          updatePayload.player2_user_id = winnerUserId;
         }
         if (Object.keys(updatePayload).length > 0) {
           const { error: nextMatchError } = await supabase
@@ -1168,7 +1300,13 @@ export class TournamentService {
       if (isFinalMatch) {
         const { error: tournamentError } = await supabase
           .from("tournaments")
-          .update({ status: "completed", winner_name: finalWinner, updated_at: now })
+          .update({
+            status: "completed",
+            winner_name: finalWinner,
+            winner_user_id: winnerUserId,
+            winner_gamer_tag: finalWinner,
+            updated_at: now,
+          })
           .eq("id", tournament_id);
         if (tournamentError) throw tournamentError;
       }
@@ -1246,6 +1384,29 @@ export class TournamentService {
       runnerUpFriendId: isChampionCrowned && updatedTourney.second_place_kes > 0 ? runnerUpFriendId : undefined,
       tournament: updatedTourney,
     };
+  }
+
+  /**
+   * Server-side only helper for admin payout desk WhatsApp alerts when public
+   * participant queries omit phone_number.
+   */
+  static async getParticipantPhoneForAdminAlert(
+    tournamentId: string,
+    friendId?: string | null
+  ): Promise<string | undefined> {
+    if (!tournamentId || !friendId || !hasServiceRoleKey()) return undefined;
+    try {
+      const adminSupabase = createAdminClient();
+      const { data } = await adminSupabase
+        .from("tournament_participants")
+        .select("phone_number")
+        .eq("tournament_id", tournamentId)
+        .eq("friend_id", friendId)
+        .maybeSingle();
+      return data?.phone_number || undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   /**

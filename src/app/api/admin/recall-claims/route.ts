@@ -1,137 +1,90 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { createServerSupabaseClient } from "@/lib/supabase/server";
-import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
-import { isUserAdmin } from "@/lib/security/adminAuth";
+import { requireAdminContext } from "@/lib/security/adminApi";
+import { readBoundedRequestText } from "@/lib/security/boundedRequestBody";
 
 export const dynamic = "force-dynamic";
+const PAGE_SIZE = 20;
+const headers = { "Cache-Control": "private, no-store" };
+const respond = (body: object, status = 200) => NextResponse.json(body, { status, headers });
+const filters = ["open", "all", "upheld", "rejected"];
 
-/**
- * Admin queue for account-recovery claims.
- *
- * A claim freezes money, so an unresolved claim is a stuck payout. This endpoint
- * is the only way to unfreeze it, which is why it resolves through the RPC
- * rather than updating tables directly: the RPC re-checks admin rights, locks
- * the order and escrow rows, and keeps the balances consistent.
- */
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
-    const supabase = createServerSupabaseClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    const ctx = await requireAdminContext({ requireServiceRole: true });
+    if ("error" in ctx) return ctx.error;
+    const params = req.nextUrl.searchParams;
+    const status = params.get("status") || "open";
+    const rawPage = params.get("page") || "0";
+    if ([...params.keys()].some((key) => !["status", "page"].includes(key)) ||
+        new Set(params.keys()).size !== params.size || !filters.includes(status) ||
+        !/^\d{1,5}$/.test(rawPage) || Number(rawPage) > 10_000) return respond({ error: "Invalid claim queue filter or page." }, 400);
+    const page = Number(rawPage);
+    let list = ctx.admin.from("account_recall_claims").select(
+      `id, order_id, claimant_id, claimed_amount, status, description,
+       evidence_urls, konami_notice_reference, resolution_notes, resolved_at, created_at,
+       order:orders(id, order_number, buyer_id, seller_id, total_amount, status)`, { count: "exact" }
+    ).order("created_at", { ascending: false }).order("id", { ascending: false })
+      .range(page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1);
+    if (status === "open") list = list.in("status", ["open", "investigating"]);
+    else if (status !== "all") list = list.eq("status", status);
+    const [items, open] = await Promise.all([
+      list,
+      ctx.admin.from("account_recall_claims").select("id", { count: "exact", head: true })
+        .in("status", ["open", "investigating"]),
+    ]);
+    if (items.error || items.count === null || open.error || open.count === null || !Array.isArray(items.data)) {
+      throw items.error || open.error || new Error("Incomplete claim queue");
     }
-
-    if (!hasServiceRoleKey()) {
-      return NextResponse.json({ error: "Admin claim queue is temporarily unavailable." }, { status: 503 });
-    }
-    const client = createAdminClient();
-
-    const { data: profile } = await client
-      .from("profiles")
-      .select("role")
-      .eq("id", user.id)
-      .maybeSingle();
-
-    if (!isUserAdmin(user.email, profile?.role)) {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-    }
-
-    const { data: claims, error } = await client
-      .from("account_recall_claims")
-      .select(
-        `id, order_id, claimant_id, claimed_amount, status, description,
-         evidence_urls, konami_notice_reference, resolution_notes,
-         resolved_at, created_at,
-         order:orders(id, order_number, buyer_id, seller_id, total_amount, status)`
-      )
-      .order("created_at", { ascending: false })
-      .limit(100);
-
-    if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 });
-    }
-
-    return NextResponse.json({ claims: claims ?? [] });
+    return respond({ claims: items.data, total: items.count, unresolvedCount: open.count, page, pageSize: PAGE_SIZE });
   } catch (err: any) {
-    return NextResponse.json({ error: err?.message || "Failed" }, { status: 500 });
+    console.warn("Recall queue unavailable:", err?.code);
+    return respond({ error: "Could not load account-recovery claims. Retry before deciding." }, 503);
   }
 }
 
 const resolveSchema = z.object({
   claimId: z.string().uuid(),
   outcome: z.enum(["upheld", "rejected"]),
-  notes: z.string().min(3).max(4000),
-});
+  notes: z.string().trim().min(20).max(4000),
+}).strict();
 
 export async function PATCH(req: NextRequest) {
   try {
-    const supabase = createServerSupabaseClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
-    if (!hasServiceRoleKey()) {
-      return NextResponse.json(
-        {
-          error:
-            "Claim resolution needs the server-only service role key so the ledger RPC can run safely.",
-        },
-        { status: 503 }
-      );
-    }
-
-    const client = createAdminClient();
-
-    const { data: profile } = await client
-      .from("profiles")
-      .select("role")
-      .eq("id", user.id)
-      .maybeSingle();
-
-    if (!isUserAdmin(user.email, profile?.role)) {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-    }
-
-    const parsed = resolveSchema.safeParse(await req.json());
-    if (!parsed.success) {
-      return NextResponse.json(
-        { error: "Invalid resolution payload", details: parsed.error.format() },
-        { status: 400 }
-      );
-    }
-
+    const ctx = await requireAdminContext({ requireServiceRole: true });
+    if ("error" in ctx) return ctx.error;
+    if (!req.headers.get("content-type")?.toLowerCase().startsWith("application/json")) return respond({ error: "Send JSON resolution details." }, 415);
+    const text = await readBoundedRequestText(req, 4_500);
+    if (text === null) return respond({ error: "Resolution is too large." }, 413);
+    let input: unknown;
+    try { input = JSON.parse(text); } catch { return respond({ error: "Invalid resolution details." }, 400); }
+    const parsed = resolveSchema.safeParse(input);
+    if (!parsed.success) return respond({ error: "Record a decision with at least 20 characters explaining the evidence." }, 400);
     const { claimId, outcome, notes } = parsed.data;
-
-    const { error } = await client.rpc("resolve_account_recall_claim", {
-      p_claim_id: claimId,
-      p_admin_id: user.id,
-      p_outcome: outcome,
-      p_notes: notes,
-    });
-
-    if (error) {
-      return NextResponse.json({ error: error.message }, { status: 400 });
+    // Rejecting through the legacy resolution RPC immediately credits the
+    // seller's held 20% (even before the recall deadline). The proposed DB
+    // write guard also refuses that transition; do not expose a button that
+    // would fail only after the operator reviewed the evidence.
+    if (outcome === "rejected") {
+      return respond({
+        error: "Claim rejection with a seller payout is paused. Leave the held reserve frozen and contact finance for statement-backed reconciliation.",
+      }, 409);
     }
-
-    return NextResponse.json({
-      success: true,
-      // Never claim a refund was sent: an upheld claim parks funds in
-      // refund_pending for a manual transfer, matching how every other refund on
-      // this platform works.
-      message:
-        outcome === "upheld"
-          ? "Claim upheld. Held funds are parked in refund_pending and the seller is restricted — any approved refund must be arranged manually and confirmed with the buyer."
-          : "Claim rejected. Held funds were released to the seller and the order is complete.",
+    const { error } = await ctx.admin.rpc("resolve_reserved_account_recall_claim", {
+      p_claim_id: claimId, p_admin_id: ctx.user.id, p_outcome: outcome, p_notes: notes,
     });
+    // The RPC locks order, escrow and claim, posts notices and writes its own
+    // audit log atomically. Never send a second, best-effort audit record.
+    if (error) {
+      console.warn("Recall resolution failed:", error.code);
+      if (/already resolved|claim not found|not in a claim-resolution state/i.test(error.message)) {
+        return respond({ error: "This claim or its escrow state changed. Refresh the queue before deciding." }, 409);
+      }
+      return respond({ error: "Could not resolve this claim. Funds remain unchanged; refresh and check the ledger before retrying." }, 503);
+    }
+    return respond({ success: true, message: "Claim upheld. Held funds are parked in refund_pending; arrange and verify the manual buyer refund separately." });
   } catch (err: any) {
-    return NextResponse.json({ error: err?.message || "Failed" }, { status: 500 });
+    console.warn("Recall resolution unavailable:", err?.code);
+    return respond({ error: "Could not resolve this claim. Refresh before retrying." }, 503);
   }
 }

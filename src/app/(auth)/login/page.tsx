@@ -2,7 +2,10 @@
 
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
-import { createClient } from "@/lib/supabase/client";
+import { createClient, setRememberDevicePreference } from "@/lib/supabase/client";
+import { getMissingProfileDetails } from "@/lib/profile/completion";
+import { getPostAuthPath, getSafeRedirectPath, isCompleteEmailCode, isSessionForEmail } from "@/lib/auth/flow";
+import { endLocalSessionFallback } from "@/lib/auth/endLocalSession";
 import {
   Lock,
   Mail,
@@ -15,22 +18,10 @@ import {
 } from "lucide-react";
 import { OtpCodeInput } from "@/components/auth/OtpCodeInput";
 import { GoogleSignInButton } from "@/components/auth/GoogleSignInButton";
+import { AuthBenefitsPanel } from "@/components/auth/AuthBenefitsPanel";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useState, useEffect } from "react";
-
-function getSafeRedirectPath(raw: string | null): string {
-  const cleaned = (raw || "").trim();
-  if (
-    cleaned &&
-    cleaned.startsWith("/") &&
-    !cleaned.startsWith("//") &&
-    !cleaned.includes("\\")
-  ) {
-    return cleaned;
-  }
-  return "/dashboard/buyer";
-}
 
 function getCurrentAppOrigin(): string {
   if (typeof window !== "undefined" && window.location?.origin) {
@@ -43,18 +34,27 @@ function LoginForm() {
   const searchParams = useSearchParams();
   const redirect = getSafeRedirectPath(searchParams.get("redirect"));
   const messageParam = searchParams.get("message");
+  const verifiedParam = searchParams.get("verified");
   const prefilledEmail = searchParams.get("email") || "";
 
   const [authMethod, setAuthMethod] = useState<"password" | "magic-link" | "otp">("password");
   const [email, setEmail] = useState(prefilledEmail);
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [rememberMe, setRememberMe] = useState(true);
+  const [rememberMe, setRememberMe] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [infoMessage, setInfoMessage] = useState(
     messageParam === "password-updated"
       ? "Password updated successfully. Please sign in with your new password."
+      : messageParam === "signed-out"
+      ? "You have signed out on this device."
+      : verifiedParam === "1"
+      ? "Email verified! Sign in below to continue to your account."
+      : messageParam === "auth-callback-failed"
+      ? "Google sign-in could not complete this time. Please try again, or use email sign-in."
+      : messageParam === "google-profile-check-failed"
+      ? "We couldn’t verify your eFootballMarket profile for this Google account. Please try again, or use Sign Up if you haven’t registered yet."
       : ""
   );
 
@@ -94,15 +94,64 @@ function LoginForm() {
   const completeSignInRedirect = async () => {
     try {
       sessionStorage.removeItem("efm_pending_login_otp");
-      await fetch("/api/auth/sync-profile", {
+    } catch {
+      // Storage is optional; keep the sign-in flow going.
+    }
+
+    let needsProfileCompletion: boolean | null = null;
+    let requiresGoogleSignup = false;
+    try {
+      const response = await fetch("/api/auth/sync-profile", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({}),
-      }).catch(() => {});
+      });
+      const result = await response.json().catch(() => ({}));
+      requiresGoogleSignup = response.status === 403 && result.code === "GOOGLE_REGISTRATION_REQUIRED";
+      if (response.ok && result.success === true && typeof result.needsProfileCompletion === "boolean") {
+        needsProfileCompletion = result.needsProfileCompletion;
+      }
     } catch {
-      // Non-blocking
+      // A temporary sync issue should not block otherwise valid sign-in.
     }
-    window.location.assign(redirect);
+
+    if (requiresGoogleSignup) {
+      // A Google identity alone is not a marketplace registration. End this
+      // device's session and return to the form with the explicit consent.
+      setRememberDevicePreference(rememberMe);
+      const supabase = createClient({ rememberDevice: rememberMe });
+      try {
+        await supabase.auth.signOut({ scope: "local" });
+      } catch {
+        // The server can still expire this device's cookies if auth is down.
+      }
+      // Browser and SSR auth cookies may have different domain scopes. Clear
+      // both even when Supabase reports a successful local sign-out.
+      if (!await endLocalSessionFallback()) {
+        throw new Error("Could not end this session. Try again before completing Google registration.");
+      }
+      setRememberDevicePreference(false);
+      window.location.assign(`/register?message=google-account-not-found&redirect=${encodeURIComponent(redirect)}`);
+      return;
+    }
+
+    // If the sync endpoint was unavailable, check the signed-in user's own
+    // profile. Only missing required details trigger profile completion.
+    if (needsProfileCompletion === null) {
+      try {
+        setRememberDevicePreference(rememberMe);
+        const supabase = createClient({ rememberDevice: rememberMe });
+        const { data, error: profileError } = await supabase.rpc("get_my_profile");
+        if (!profileError) {
+          const ownProfile = Array.isArray(data) ? data[0] : data;
+          needsProfileCompletion = getMissingProfileDetails(ownProfile, email).length > 0;
+        }
+      } catch {
+        // If neither check completed, guide the user to retry account setup.
+      }
+    }
+
+    window.location.assign(getPostAuthPath(redirect, needsProfileCompletion));
   };
 
   const handlePasswordLogin = async (e: React.FormEvent) => {
@@ -118,8 +167,9 @@ function LoginForm() {
     }
 
     try {
-      const supabase = createClient();
-      const { error: authError } = await supabase.auth.signInWithPassword({
+      setRememberDevicePreference(rememberMe);
+      const supabase = createClient({ rememberDevice: rememberMe });
+      const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
         email: normalizedEmail,
         password,
       });
@@ -127,17 +177,18 @@ function LoginForm() {
       if (authError) {
         const lowerMsg = authError.message.toLowerCase();
         if (lowerMsg.includes("email not confirmed") || lowerMsg.includes("unconfirmed")) {
-          try {
-            const appOrigin = getCurrentAppOrigin();
-            await supabase.auth.resend({
-              type: "signup",
-              email: normalizedEmail,
-              options: {
-                emailRedirectTo: `${appOrigin}/auth/callback?redirect=${encodeURIComponent(redirect)}`,
-              },
-            });
-          } catch {
-            // Non-blocking
+          const appOrigin = getCurrentAppOrigin();
+          const { error: resendError } = await supabase.auth.resend({
+            type: "signup",
+            email: normalizedEmail,
+            options: {
+              emailRedirectTo: `${appOrigin}/auth/callback?redirect=${encodeURIComponent(redirect)}`,
+            },
+          });
+          if (resendError) {
+            throw new Error(
+              "Your email is not verified, and we could not resend the verification code. Please try again shortly or contact support."
+            );
           }
           setAuthMethod("otp");
           setOtpSent(true);
@@ -160,6 +211,9 @@ function LoginForm() {
           );
         }
         throw new Error(authError.message);
+      }
+      if (!isSessionForEmail(authData.session, normalizedEmail)) {
+        throw new Error("Sign-in did not create a session for this email. Please try again.");
       }
 
       await completeSignInRedirect();
@@ -185,7 +239,8 @@ function LoginForm() {
       const appOrigin = getCurrentAppOrigin();
       const emailRedirectTo = `${appOrigin}/auth/callback?redirect=${encodeURIComponent(redirect)}`;
 
-      const supabase = createClient();
+      setRememberDevicePreference(rememberMe);
+      const supabase = createClient({ rememberDevice: rememberMe });
       const { error: magicError } = await supabase.auth.signInWithOtp({
         email: normalizedEmail,
         options: {
@@ -234,7 +289,8 @@ function LoginForm() {
 
     try {
       const appOrigin = getCurrentAppOrigin();
-      const supabase = createClient();
+      setRememberDevicePreference(rememberMe);
+      const supabase = createClient({ rememberDevice: rememberMe });
       const { error: otpError } = await supabase.auth.signInWithOtp({
         email: normalizedEmail,
         options: {
@@ -271,8 +327,8 @@ function LoginForm() {
 
   const handleVerifyOtp = async (codeToVerify?: string) => {
     const token = (codeToVerify || otpCode).trim();
-    if (token.length < 6 || token.length > 8) {
-      setError("Please enter the complete verification code from your email.");
+    if (!isCompleteEmailCode(token)) {
+      setError("Please enter the complete 8-digit code from your email.");
       return;
     }
 
@@ -281,8 +337,9 @@ function LoginForm() {
 
     try {
       const normalizedEmail = email.trim().toLowerCase();
-      const supabase = createClient();
-      let { error: verifyErr } = await supabase.auth.verifyOtp({
+      setRememberDevicePreference(rememberMe);
+      const supabase = createClient({ rememberDevice: rememberMe });
+      let { data, error: verifyErr } = await supabase.auth.verifyOtp({
         email: normalizedEmail,
         token,
         type: "email",
@@ -294,14 +351,15 @@ function LoginForm() {
           token,
           type: "signup",
         });
-
-        if (!signupFallback.error) {
-          verifyErr = null;
-        }
+        data = signupFallback.data;
+        verifyErr = signupFallback.error;
       }
 
       if (verifyErr) {
         throw new Error(verifyErr.message || "Invalid or expired code. Please check your email and try again.");
+      }
+      if (!isSessionForEmail(data?.session, normalizedEmail)) {
+        throw new Error("Code verified, but no matching sign-in session was created. Request a fresh code or sign in with your password.");
       }
 
       await completeSignInRedirect();
@@ -319,7 +377,8 @@ function LoginForm() {
 
     try {
       const appOrigin = getCurrentAppOrigin();
-      const supabase = createClient();
+      setRememberDevicePreference(rememberMe);
+      const supabase = createClient({ rememberDevice: rememberMe });
       const { error: resendErr } = await supabase.auth.signInWithOtp({
         email: email.trim().toLowerCase(),
         options: {
@@ -361,7 +420,20 @@ function LoginForm() {
       </div>
 
       {/* 1-Tap Google Sign-In */}
-      <GoogleSignInButton redirect={redirect} label="Continue with Google" />
+      <GoogleSignInButton redirect={redirect} label="Continue with Google" intent="signin" rememberMe={rememberMe} />
+
+      <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-sx-border bg-sx-subtle/60 px-3.5 py-3">
+        <input
+          type="checkbox"
+          checked={rememberMe}
+          onChange={(event) => setRememberMe(event.target.checked)}
+          className="mt-0.5 h-4 w-4 rounded border-sx-border accent-sx-green"
+        />
+        <span>
+          <span className="block text-xs font-semibold text-sx-ink">Remember me on this device</span>
+          <span className="mt-0.5 block text-[11px] leading-relaxed text-sx-muted">Keep me signed in on this browser. Use this only on a device you trust.</span>
+        </span>
+      </label>
 
       <div className="relative flex items-center justify-center">
         <div className="border-t border-sx-border w-full" />
@@ -486,16 +558,6 @@ function LoginForm() {
             />
           </div>
 
-          <label className="flex items-center gap-2.5 py-1 cursor-pointer text-xs text-sx-ink-soft">
-            <input
-              type="checkbox"
-              checked={rememberMe}
-              onChange={(e) => setRememberMe(e.target.checked)}
-              className="w-4 h-4 rounded border-sx-border-strong bg-sx-canvas text-sx-green focus:ring-sx-green"
-            />
-            <span>Stay signed in on this device</span>
-          </label>
-
           <Button type="submit" variant="primary" size="lg" className="w-full font-bold" isLoading={loading}>
             Sign In
           </Button>
@@ -582,7 +644,7 @@ function LoginForm() {
             size="lg"
             className="w-full font-bold"
             isLoading={verifying}
-            disabled={otpCode.length < 6}
+            disabled={!isCompleteEmailCode(otpCode) || verifying}
           >
             Verify &amp; Sign In
           </Button>
@@ -652,9 +714,16 @@ function LoginForm() {
 export default function LoginPage() {
   return (
     <div className="flex-1 w-full flex items-center justify-center px-4 py-8 sm:py-12">
-      <Suspense fallback={<div className="text-sx-muted text-sm py-12">Loading sign in...</div>}>
-        <LoginForm />
-      </Suspense>
+      <div className="w-full max-w-5xl grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+        <div className="lg:col-span-6 flex justify-center">
+          <Suspense fallback={<div className="text-sx-muted text-sm py-12">Loading sign in...</div>}>
+            <LoginForm />
+          </Suspense>
+        </div>
+        <div className="lg:col-span-6">
+          <AuthBenefitsPanel mode="login" />
+        </div>
+      </div>
     </div>
   );
 }

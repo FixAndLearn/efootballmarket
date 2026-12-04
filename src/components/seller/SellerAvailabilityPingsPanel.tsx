@@ -26,6 +26,7 @@ export function SellerAvailabilityPingsPanel({ sellerId }: { sellerId?: string }
   const [pings, setPings] = useState<AvailabilityPingItem[]>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const loadPings = useCallback(async () => {
     try {
@@ -79,13 +80,14 @@ export function SellerAvailabilityPingsPanel({ sellerId }: { sellerId?: string }
   const handleRespond = async (pingId: string, status: "available" | "unavailable") => {
     setBusyId(pingId);
     setToastMsg(null);
+    setErrorMsg(null);
     try {
       const res = await fetch("/api/listings/availability", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ pingId, status }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (res.ok) {
         setToastMsg(
           data.message ||
@@ -94,9 +96,11 @@ export function SellerAvailabilityPingsPanel({ sellerId }: { sellerId?: string }
               : "Listing archived & buyer notified.")
         );
         await loadPings();
+      } else {
+        setErrorMsg(data.error || "Could not send response. Please retry.");
       }
     } catch {
-      // ignore
+      setErrorMsg("Network error while sending availability reply. Please retry.");
     } finally {
       setBusyId(null);
     }
@@ -104,7 +108,7 @@ export function SellerAvailabilityPingsPanel({ sellerId }: { sellerId?: string }
 
   const pendingPings = pings.filter((p) => p.status === "pending");
 
-  if (pendingPings.length === 0 && !toastMsg) {
+  if (pendingPings.length === 0 && !toastMsg && !errorMsg) {
     return null;
   }
 
@@ -112,7 +116,7 @@ export function SellerAvailabilityPingsPanel({ sellerId }: { sellerId?: string }
     <div className="rounded-xl bg-sx-canvas border-2 border-sx-green overflow-hidden">
       <div className="px-5 py-3.5 bg-sx-green-tint border-b border-sx-green-border flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <BellRing className="w-4 h-4 text-sx-green-text animate-bounce shrink-0" />
+          <BellRing className="w-4 h-4 text-sx-green-text shrink-0" />
           <h2 className="text-sm sm:text-base font-bold text-sx-green-text font-display">
             Buyers Checking Squad Availability ({pendingPings.length})
           </h2>
@@ -125,6 +129,12 @@ export function SellerAvailabilityPingsPanel({ sellerId }: { sellerId?: string }
       {toastMsg && (
         <div className="px-5 py-2.5 bg-sx-subtle border-b border-sx-border text-xs font-semibold text-sx-green-text">
           {toastMsg}
+        </div>
+      )}
+
+      {errorMsg && (
+        <div className="px-5 py-2.5 bg-sx-red-tint border-b border-sx-red-border text-xs font-semibold text-sx-red-text">
+          {errorMsg}
         </div>
       )}
 

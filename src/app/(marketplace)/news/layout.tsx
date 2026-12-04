@@ -3,7 +3,7 @@ import { Metadata } from "next";
 export const metadata: Metadata = {
   title: "eFootball Intelligence, Guides & Scammer Alerts",
   description:
-    "Official eFootball news, scammer alerts, squad valuation guides, and market updates from eFootballMarket platform administration.",
+    "eFootball update explainers, player builds, marketplace safety guides, and scammer alerts. Listing prices are seller-set; editorial gameplay guides are not platform valuations.",
 };
 
 export default function NewsLayout({

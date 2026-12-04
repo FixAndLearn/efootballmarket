@@ -2,19 +2,14 @@
 
 import Script from "next/script";
 import { usePathname } from "next/navigation";
+import { useEffect, useState } from "react";
+import { hasAdvertisingConsent } from "@/lib/analytics";
+import { normalizeAppPathname } from "@/lib/layout/footerVisibility";
 
 interface AdSenseScriptProps {
   clientId: string;
 }
 
-/**
- * Strictly enforces Google AdSense Publisher Policies:
- * - Site ownership verification is always present in SSR <head> via <meta name="google-adsense-account">.
- * - The AdSense ad-serving script (`adsbygoogle.js`) loads ONLY on public pages containing
- *   substantial publisher/editorial content.
- * - Strictly blocked on authentication, checkout, escrow rooms, dashboards, tournaments,
- *   utility-only lookup/contract forms, and error/admin routes.
- */
 const CONTENT_ELIGIBLE_PREFIXES = [
   "/news",
   "/about",
@@ -26,9 +21,15 @@ const CONTENT_ELIGIBLE_PREFIXES = [
 ];
 
 export function AdSenseScript({ clientId }: AdSenseScriptProps) {
-  const pathname = usePathname() || "/";
+  const pathname = normalizeAppPathname(usePathname()) || "/";
+  const [adsConsent, setAdsConsent] = useState(false);
 
-  if (!clientId) return null;
+  useEffect(() => {
+    const refreshConsent = () => setAdsConsent(hasAdvertisingConsent());
+    refreshConsent();
+    window.addEventListener("efm:cookie-consent-settled", refreshConsent);
+    return () => window.removeEventListener("efm:cookie-consent-settled", refreshConsent);
+  }, []);
 
   const isEligibleContentPage =
     pathname === "/" ||
@@ -36,9 +37,7 @@ export function AdSenseScript({ clientId }: AdSenseScriptProps) {
       (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
     );
 
-  if (!isEligibleContentPage) {
-    return null;
-  }
+  if (!clientId || !adsConsent || !isEligibleContentPage) return null;
 
   return (
     <Script

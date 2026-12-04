@@ -1,7 +1,12 @@
 import { EscrowAccount, Listing, Order, Profile } from "@/types/database";
 import { SupabaseClient } from "@supabase/supabase-js";
 import { calculateEscrowCommission } from "@/lib/utils/commission";
-import { PUBLIC_SELLER_PROFILE_SELECT } from "@/lib/security/publicSanitizer";
+import { getPlatformSettings } from "@/lib/settings/platformSettings";
+import {
+  PUBLIC_SELLER_PROFILE_SELECT,
+  sanitizeListingForPublic,
+  sanitizePublicSellerProfile,
+} from "@/lib/security/publicSanitizer";
 
 export class OrderService {
   constructor(private supabase: SupabaseClient) {}
@@ -39,8 +44,12 @@ export class OrderService {
     }
 
     const price = Number(listing.price);
-    // Platform escrow commission: 5% based on account value, bounded between KES 50 and KES 500
-    const platformFee = calculateEscrowCommission(price);
+    // Financial policy must be verified, not assumed from a stale cache.
+    const platformSettings = await getPlatformSettings(this.supabase, { fresh: true });
+    if (platformSettings.source !== "database") {
+      throw new Error("Checkout fees cannot be verified. No order or payment was started.");
+    }
+    const platformFee = calculateEscrowCommission(price, platformSettings.platformFeePercent);
     const sellerNetAmount = Math.max(0, price - platformFee);
     const orderNumber = this.generateOrderNumber();
 
@@ -98,7 +107,11 @@ export class OrderService {
       new Set(rawOrders.map((o) => o.id).filter(Boolean))
     );
     const listingIds = Array.from(
-      new Set(rawOrders.map((o) => o.listing_id).filter(Boolean))
+      new Set(
+        rawOrders
+          .flatMap((o) => [o.listing_id, o.swap_buyer_listing_id])
+          .filter(Boolean)
+      )
     );
     const profileIds = Array.from(
       new Set(
@@ -131,12 +144,15 @@ export class OrderService {
 
     const listingMap = new Map<string, Listing>();
     for (const l of listingsRes.data || []) {
-      listingMap.set(l.id, l as Listing);
+      listingMap.set(l.id, sanitizeListingForPublic(l as Listing));
     }
 
     const profileMap = new Map<string, Profile>();
     for (const p of profilesRes.data || []) {
-      profileMap.set(p.id, p as Profile);
+      const sanitized = sanitizePublicSellerProfile(p);
+      if (sanitized) {
+        profileMap.set(p.id, sanitized);
+      }
     }
 
     const escrowMap = new Map<string, EscrowAccount>();
@@ -149,6 +165,9 @@ export class OrderService {
     return rawOrders.map((o) => ({
       ...(o as Order),
       listing: listingMap.get(o.listing_id) || o.listing || undefined,
+      swap_buyer_listing: o.swap_buyer_listing_id
+        ? listingMap.get(o.swap_buyer_listing_id) || undefined
+        : undefined,
       buyer: profileMap.get(o.buyer_id) || o.buyer || undefined,
       seller: profileMap.get(o.seller_id) || o.seller || undefined,
       escrow:

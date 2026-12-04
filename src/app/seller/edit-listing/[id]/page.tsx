@@ -22,7 +22,17 @@ import { useEffect, useRef, useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { Listing } from "@/types/database";
 import { watermarkSquadImage } from "@/lib/utils/watermark";
-import { calculateEscrowCommission } from "@/lib/utils/commission";
+import { calculateEscrowCommission, formatCommissionSchedule, getCommissionCap } from "@/lib/utils/commission";
+import {
+  POPULAR_META_MANAGERS,
+  POPULAR_META_PLAYERS,
+  POPULAR_SWAP_PRESETS,
+  suggestCanonicalListingText,
+} from "@/lib/marketplace/listingFilters";
+import { computeCanvasImageFingerprint } from "@/lib/marketplace/screenshotAnalyzer";
+import { FairValueMeter } from "@/components/marketplace/FairValueMeter";
+import { ShareStatusCardButton } from "@/components/marketplace/ShareStatusCardButton";
+import { Repeat2, Sparkles } from "lucide-react";
 
 interface UploadedImage {
   url: string;
@@ -40,18 +50,28 @@ export default function EditListingPage() {
   const [initialLoading, setInitialLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [error, setError] = useState("");
   const [successMessage, setSuccessMessage] = useState("");
+  const [platformFeePercent, setPlatformFeePercent] = useState(5);
+  const [escrowInspectionHours, setEscrowInspectionHours] = useState(24);
 
   // Streamlined Essential Listing Fields
   const [title, setTitle] = useState("");
   const [price, setPrice] = useState("");
   const [platform, setPlatform] = useState("android");
   const [overallStrength, setOverallStrength] = useState("");
+  const [epicCount, setEpicCount] = useState("");
   const [coinBalance, setCoinBalance] = useState("");
   const [managerName, setManagerName] = useState("");
+  const [formation, setFormation] = useState("4-2-1-3");
+  const [keyPlayersInput, setKeyPlayersInput] = useState("");
+  const [konamiStatus, setKonamiStatus] = useState<"unlinked" | "linked_changeable" | "linked_immutable">("unlinked");
+  const [allowsSwap, setAllowsSwap] = useState(false);
+  const [swapPreferences, setSwapPreferences] = useState("");
   const [status, setStatus] = useState("published");
   const [originalStatus, setOriginalStatus] = useState("published");
+  const [originalPrice, setOriginalPrice] = useState(0);
 
   // Real Squad Images State (Up to 5 HD screenshots)
   const [images, setImages] = useState<UploadedImage[]>([]);
@@ -59,9 +79,32 @@ export default function EditListingPage() {
   const [uploadError, setUploadError] = useState("");
   const [isDragOver, setIsDragOver] = useState(false);
 
-  // Load existing listing
   useEffect(() => {
-    if (!id) return;
+    let active = true;
+    fetch("/api/settings/public")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && data && typeof data.platformFeePercent === "number") {
+          setPlatformFeePercent(data.platformFeePercent);
+        }
+        if (active && data && typeof data.escrowInspectionHours === "number") {
+          setEscrowInspectionHours(data.escrowInspectionHours);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Auth gate + load existing listing once session settles
+  useEffect(() => {
+    if (!id || authLoading) return;
+
+    if (!user) {
+      router.replace(`/login?redirect=/seller/edit-listing/${encodeURIComponent(id)}`);
+      return;
+    }
 
     async function loadListing() {
       try {
@@ -76,7 +119,6 @@ export default function EditListingPage() {
 
         const l: Listing = data.listing;
 
-        // Check ownership if user is already loaded
         if (user && l.seller_id !== user.id) {
           setError("You do not have permission to edit this listing.");
           setInitialLoading(false);
@@ -85,10 +127,18 @@ export default function EditListingPage() {
 
         setTitle(l.title || "");
         setPrice(String(l.price || ""));
+        setOriginalPrice(Number(l.price || 0));
         setPlatform(l.platform || "android");
         setOverallStrength(String(l.overall_team_strength || ""));
+        setEpicCount(String(l.epic_players_count ?? 0));
         setCoinBalance(String(l.coin_balance ?? 0));
         setManagerName(l.manager_name || "");
+        setFormation(l.formation || "4-2-1-3");
+        setKeyPlayersInput(Array.isArray(l.key_players_list) ? l.key_players_list.join(", ") : "");
+        setKonamiStatus((l.konami_id_status as any) || "unlinked");
+        // Keep old swap preferences out of future edits while swaps are paused.
+        setAllowsSwap(false);
+        setSwapPreferences(l.swap_preferences || "");
         setStatus(l.status || "published");
         setOriginalStatus(l.status || "published");
 
@@ -108,8 +158,8 @@ export default function EditListingPage() {
       }
     }
 
-    loadListing();
-  }, [id, user]);
+    void loadListing();
+  }, [id, user, authLoading, router]);
 
   // Upload handler for up to 5 HD screenshots
   const handleFilesUpload = async (fileList: FileList | File[]) => {
@@ -142,6 +192,20 @@ export default function EditListingPage() {
           throw new Error(`"${file.name}" exceeds 10MB limit.`);
         }
 
+        let dhashBits: string | undefined;
+        let imgWidth: number | undefined;
+        let imgHeight: number | undefined;
+        try {
+          const fp = await computeCanvasImageFingerprint(file);
+          if (fp) {
+            dhashBits = fp.dhashBits;
+            imgWidth = fp.width;
+            imgHeight = fp.height;
+          }
+        } catch {
+          // Canvas hashing fallback handled server-side
+        }
+
         // Apply high-fidelity watermark to protect screenshots while preserving HD quality (quality 0.98)
         let processedFile = file;
         try {
@@ -155,6 +219,9 @@ export default function EditListingPage() {
 
         const formData = new FormData();
         formData.append("file", processedFile);
+        if (dhashBits) formData.append("dhashBits", dhashBits);
+        if (imgWidth) formData.append("width", String(imgWidth));
+        if (imgHeight) formData.append("height", String(imgHeight));
 
         const res = await fetch("/api/upload", {
           method: "POST",
@@ -249,13 +316,18 @@ export default function EditListingPage() {
         throw new Error("Overall Team Strength (OVR) is required and must be at least 2000 (e.g. 3120).");
       }
 
-      if (images.length === 0) {
-        throw new Error("Please retain at least one real squad screenshot (up to 5 images allowed) in HD quality.");
+      if (status !== "draft" && images.length === 0) {
+        throw new Error("Please upload at least one squad screenshot before submitting for review or keeping live, or switch Status to Draft.");
       }
 
       const coins = coinBalance ? Number(coinBalance) : 0;
+      const epics = epicCount ? Number(epicCount) : 0;
+      const keyPlayersArray = keyPlayersInput
+        .split(",")
+        .map((p) => p.trim())
+        .filter((p) => p.length > 0);
       const coach = managerName.trim();
-      const finalDescription = `${title.trim()} - Verified ${platform.replace(/_/g, " ")} eFootball account with ${overallStrength} OVR collective strength, ${coins.toLocaleString()} eFootball coins${coach ? `, managed by ${coach}` : ""}. Buyer protection and the 24-hour inspection apply only to orders placed from a published listing and paid through eFootballMarket checkout.`;
+      const finalDescription = `${title.trim()} - Verified ${platform.replace(/_/g, " ")} eFootball account with ${overallStrength} OVR collective strength${epics > 0 ? `, ${epics} Epic cards` : ""}, ${coins.toLocaleString()} eFootball coins${coach ? `, managed by ${coach}` : ""}. Buyer protection and the ${escrowInspectionHours}-hour inspection apply only to orders placed from a published listing and paid through eFootballMarket checkout.`;
 
       const payload = {
         title: title.trim(),
@@ -263,8 +335,18 @@ export default function EditListingPage() {
         price: Number(price),
         platform,
         overall_team_strength: Number(overallStrength),
+        epic_players_count: epics,
         coin_balance: coins,
         manager_name: coach || null,
+        formation: formation.trim() || null,
+        key_players_list: keyPlayersArray,
+        konami_id_status: konamiStatus,
+        linked_email_status:
+          konamiStatus === "unlinked"
+            ? "buyer_email_bindable"
+            : "transferable_full_access",
+        allows_swap: false,
+        swap_preferences: null,
         status,
         image_urls: images.map((img) => img.url),
       };
@@ -283,8 +365,8 @@ export default function EditListingPage() {
 
       setSuccessMessage("Listing updated successfully! Redirecting...");
       setTimeout(() => {
-        router.push(`/listings/${id}`);
-      }, 1000);
+        router.push(status === "draft" ? "/dashboard/seller" : `/listings/${id}`);
+      }, 900);
     } catch (err: any) {
       setError(err.message || "Failed to update listing.");
     } finally {
@@ -300,10 +382,6 @@ export default function EditListingPage() {
 
     if (originalStatus === "in_escrow") {
       setError("Cannot delete an account currently locked in an active escrow transaction.");
-      return;
-    }
-
-    if (!window.confirm("Are you sure you want to delete/archive this listing? This cannot be undone.")) {
       return;
     }
 
@@ -325,6 +403,7 @@ export default function EditListingPage() {
     } catch (err: any) {
       setError(err.message || "Failed to delete listing.");
       setDeleting(false);
+      setConfirmingDelete(false);
     }
   };
 
@@ -416,23 +495,47 @@ export default function EditListingPage() {
           <ArrowLeft className="w-4 h-4" />
           <span>Back to Listing</span>
         </Link>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          {originalStatus === "published" && (
+            <ShareStatusCardButton listingId={id} squadLabel={title} variant="compact" />
+          )}
           <Link href={`/listings/${id}`}>
             <Button variant="secondary" size="sm">
               <Eye className="w-3.5 h-3.5 mr-1" />
               Preview
             </Button>
           </Link>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="text-sx-red-text hover:text-sx-red-text hover:bg-sx-red-tint"
-            onClick={handleDelete}
-            disabled={deleting}
-          >
-            <Trash2 className="w-3.5 h-3.5 mr-1" />
-            {deleting ? "Deleting..." : "Delete"}
-          </Button>
+          {confirmingDelete ? (
+            <div className="flex items-center gap-1.5 rounded-full border border-sx-red-border bg-sx-red-tint px-2 py-1">
+              <Button
+                variant="danger"
+                size="sm"
+                onClick={handleDelete}
+                disabled={deleting}
+              >
+                {deleting ? "Deleting..." : "Confirm Delete"}
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setConfirmingDelete(false)}
+                disabled={deleting}
+              >
+                Cancel
+              </Button>
+            </div>
+          ) : (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="text-sx-red-text hover:text-sx-red-text hover:bg-sx-red-tint"
+              onClick={() => setConfirmingDelete(true)}
+              disabled={deleting}
+            >
+              <Trash2 className="w-3.5 h-3.5 mr-1" />
+              Delete
+            </Button>
+          )}
         </div>
       </div>
 
@@ -462,20 +565,23 @@ export default function EditListingPage() {
 
       <form onSubmit={handleUpdate} className="space-y-6">
         {/* Streamlined Card: Squad Details */}
-        <div className="bg-pitch-surface border border-pitch-border rounded-2xl p-6 shadow-xl space-y-5">
-          <div className="flex items-center justify-between border-b border-pitch-border/60 pb-3">
+        <div className="bg-sx-subtle border border-sx-border rounded-2xl p-6 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-sx-border pb-3">
             <h2 className="text-base font-bold text-sx-ink font-display flex items-center gap-2">
               <Zap className="w-4 h-4 text-sx-green-text" />
               <span>Squad Information</span>
             </h2>
             <div className="flex items-center gap-2">
-              <label className="text-[11px] text-sx-muted">Status:</label>
+              <label className="text-[11px] font-semibold text-sx-muted">Status:</label>
               <select
                 value={status}
                 onChange={(e) => setStatus(e.target.value)}
-                className="bg-pitch-card border border-pitch-border rounded-lg px-2.5 py-1 text-xs text-sx-ink-soft focus:outline-none focus:border-brand-500"
+                className="bg-sx-canvas border border-sx-border-strong rounded-lg px-2.5 py-1 text-xs text-sx-ink focus:outline-none focus:border-sx-green"
               >
-                <option value="published">Published</option>
+                {originalStatus === "published" && (
+                  <option value="published">Published (Live)</option>
+                )}
+                <option value="pending_review">Submit for admin review</option>
                 <option value="draft">Draft (Hidden)</option>
                 <option value="archived">Archived</option>
               </select>
@@ -505,48 +611,47 @@ export default function EditListingPage() {
                 onChange={(e) => setPrice(e.target.value)}
                 required
               />
-              <div className="pt-0.5 flex items-center gap-1.5">
-                <span className="text-[11px] text-sx-muted">Quick set:</span>
-                <button
-                  type="button"
-                  onClick={() => setPrice("2500")}
-                  className={`text-[10px] px-2 py-0.5 rounded border transition ${
-                    price === "2500"
-                      ? "bg-sx-contrast text-sx-contrast-fg font-bold border-sx-contrast"
-                      : "bg-pitch-card border-pitch-border text-sx-ink-soft hover:border-amber-400/50"
-                  }`}
-                >
-                  KES 2,500
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPrice("4500")}
-                  className={`text-[10px] px-2 py-0.5 rounded border transition ${
-                    price === "4500"
-                      ? "bg-sx-contrast text-sx-contrast-fg font-bold border-sx-contrast"
-                      : "bg-pitch-card border-pitch-border text-sx-ink-soft hover:border-amber-400/50"
-                  }`}
-                >
-                  KES 4,500
-                </button>
-              </div>
+              <p className="text-[11px] text-sx-muted">
+                Set your own asking price; these details do not determine a platform valuation.
+              </p>
+
+              {originalPrice > 0 &&
+                Number(price) > 0 &&
+                Number(price) <= Math.round(originalPrice * 0.9) && (
+                  <div className="p-2.5 rounded-lg bg-sx-amber-tint border border-sx-amber-border text-[11px] text-sx-amber-text font-semibold">
+                    -{Math.round(((originalPrice - Number(price)) / originalPrice) * 100)}% Price Drop Alert! Saving triggers instant email &amp; notification alerts to watchers + a red Price Drop badge on the market floor.
+                  </div>
+                )}
+
+              <FairValueMeter
+                askingPrice={Number(price) || 0}
+                ovr={Number(overallStrength) || 0}
+                epics={Number(epicCount) || 0}
+                coins={Number(coinBalance) || 0}
+                platform={platform}
+                konamiStatus={konamiStatus}
+                previousPrice={originalPrice || null}
+                onSelectPrice={(suggested: number) => setPrice(String(suggested))}
+              />
 
               {Number(price) > 0 && (
                 <div className="mt-2 p-2.5 rounded-xl bg-sx-green-tint border border-sx-green-border text-[11px] space-y-1">
                   <div className="flex justify-between text-sx-ink-soft">
-                    <span>Escrow Commission (5% based on value):</span>
+                    <span>Escrow Commission ({formatCommissionSchedule(platformFeePercent)}):</span>
                     <span className="font-semibold text-sx-amber-text">
-                      KES {calculateEscrowCommission(Number(price)).toLocaleString()}
+                      KES {calculateEscrowCommission(Number(price), platformFeePercent).toLocaleString()}
                     </span>
                   </div>
                   <div className="flex justify-between font-bold text-sx-ink border-t border-sx-green-border pt-1">
-                    <span>Your Net M-Pesa Payout:</span>
+                    <span>Estimated Net Seller Proceeds (withdrawals paused):</span>
                     <span className="text-sx-green-text font-mono">
-                      KES {(Number(price) - calculateEscrowCommission(Number(price))).toLocaleString()}
+                      KES {(Number(price) - calculateEscrowCommission(Number(price), platformFeePercent)).toLocaleString()}
                     </span>
                   </div>
                   <p className="text-[10px] text-sx-muted mt-0.5">
-                    Tiered fee: KES 50 (min) to KES 500 (max) platform custody &amp; inspection protection.
+                    {platformFeePercent > 0
+                      ? `Tiered fee: KES 50 (min) to KES ${getCommissionCap(platformFeePercent).toLocaleString()} (max) platform custody & inspection protection.`
+                      : "Promotional 0% commission active — you keep 100% of the sale price."}
                   </p>
                 </div>
               )}
@@ -648,34 +753,170 @@ export default function EditListingPage() {
             <div className="space-y-1">
               <Input
                 label="Head Coach / Manager"
-                placeholder="e.g. Pep Guardiola or L. Roman"
+                placeholder="e.g. Xabi Alonso 88 or Beckenbauer"
                 value={managerName}
                 onChange={(e) => setManagerName(e.target.value)}
               />
-              <div className="flex items-center gap-1 text-[10px] text-sx-muted pt-0.5">
+              <div className="flex flex-wrap items-center gap-1 text-[10px] text-sx-muted pt-0.5">
                 <span>Quick:</span>
-                <button
-                  type="button"
-                  onClick={() => setManagerName("Pep Guardiola")}
-                  className="px-1.5 py-0.5 rounded bg-pitch-card border border-pitch-border text-sx-ink-soft hover:text-sx-amber-text"
-                >
-                  Guardiola
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setManagerName("L. Roman")}
-                  className="px-1.5 py-0.5 rounded bg-pitch-card border border-pitch-border text-sx-ink-soft hover:text-sx-amber-text"
-                >
-                  L. Roman
-                </button>
+                {POPULAR_META_MANAGERS.slice(0, 4).map((mgr) => (
+                  <button
+                    key={mgr}
+                    type="button"
+                    onClick={() => setManagerName(mgr)}
+                    className="px-1.5 py-0.5 rounded bg-pitch-card border border-pitch-border text-sx-ink-soft hover:text-sx-amber-text cursor-pointer"
+                  >
+                    {mgr}
+                  </button>
+                ))}
               </div>
+              {suggestCanonicalListingText(managerName) && (
+                <button
+                  type="button"
+                  onClick={() => setManagerName(suggestCanonicalListingText(managerName)!)}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-sx-amber-tint border border-sx-amber-border text-[10px] font-semibold text-sx-amber-text cursor-pointer"
+                >
+                  <Sparkles className="w-3 h-3" />
+                  <span>Fix: {suggestCanonicalListingText(managerName)}</span>
+                </button>
+              )}
             </div>
+          </div>
+
+          {/* Epics, Formation, Key Players, Konami Link Status & Swap Preferences */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-1">
+            <Input
+              label="Epic / Big Time Cards"
+              type="number"
+              placeholder="e.g. 12"
+              value={epicCount}
+              onChange={(e) => setEpicCount(e.target.value)}
+            />
+            <div>
+              <label className="block text-xs font-medium text-sx-ink-soft mb-1.5">
+                Squad Formation
+              </label>
+              <select
+                value={formation}
+                onChange={(e) => setFormation(e.target.value)}
+                className="w-full bg-sx-canvas border border-sx-border-strong rounded-lg px-3 py-2 text-xs text-sx-ink focus:outline-none focus:border-sx-green"
+              >
+                {["4-2-1-3", "4-1-2-3", "4-2-2-2", "4-3-3", "4-4-2", "3-2-4-1", "5-2-1-2", "Custom XI"].map(
+                  (fmt) => (
+                    <option key={fmt} value={fmt}>
+                      {fmt}
+                    </option>
+                  )
+                )}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-sx-ink-soft mb-1.5">
+                Konami ID Link Status
+              </label>
+              <select
+                value={konamiStatus}
+                onChange={(e) => setKonamiStatus(e.target.value as any)}
+                className="w-full bg-sx-canvas border border-sx-border-strong rounded-lg px-3 py-2 text-xs text-sx-ink focus:outline-none focus:border-sx-green"
+              >
+                <option value="unlinked">Unlinked · Clean Konami ID (Recommended)</option>
+                <option value="linked_changeable">Linked · Changeable Email</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <Input
+              label="Notable Players (comma-separated)"
+              placeholder="e.g. Gullit, Vieira, Messi, Maldini"
+              value={keyPlayersInput}
+              onChange={(e) => setKeyPlayersInput(e.target.value)}
+            />
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-semibold text-sx-muted">Quick-add:</span>
+              {POPULAR_META_PLAYERS.slice(0, 12).map((player) => {
+                const list = keyPlayersInput.split(",").map((p) => p.trim()).filter(Boolean);
+                const active = list.some((p) => p.toLowerCase() === player.toLowerCase());
+                return (
+                  <button
+                    key={player}
+                    type="button"
+                    onClick={() => {
+                      const next = active
+                        ? list.filter((p) => p.toLowerCase() !== player.toLowerCase())
+                        : [...list, player];
+                      setKeyPlayersInput(next.join(", "));
+                    }}
+                    className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer ${
+                      active
+                        ? "bg-sx-green text-white border-sx-green"
+                        : "bg-pitch-card border-pitch-border text-sx-ink-soft hover:border-sx-green-border"
+                    }`}
+                  >
+                    {active ? "✓ " : "+ "}
+                    {player}
+                  </button>
+                );
+              })}
+            </div>
+            {suggestCanonicalListingText(keyPlayersInput) && (
+              <button
+                type="button"
+                onClick={() => setKeyPlayersInput(suggestCanonicalListingText(keyPlayersInput)!)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-sx-amber-tint border border-sx-amber-border text-[11px] font-semibold text-sx-amber-text cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                <span>Fix spelling: {suggestCanonicalListingText(keyPlayersInput)}</span>
+              </button>
+            )}
+          </div>
+
+          <div className="p-3.5 rounded-xl bg-sx-canvas border border-sx-border space-y-2.5">
+            <label className="flex items-start gap-2.5 cursor-not-allowed text-xs text-sx-ink">
+              <input
+                type="checkbox"
+                checked={false}
+                disabled
+                className="mt-0.5 w-4 h-4 accent-emerald-500 cursor-not-allowed"
+              />
+              <span className="font-semibold inline-flex items-center gap-1.5">
+                <Repeat2 className="w-3.5 h-3.5 text-sx-green-text" />
+                <span>Squad Swap + Cash Top-Up (Paused)</span>
+              </span>
+            </label>
+            <p className="text-[11px] text-sx-amber-text">Saving this listing keeps purchase checkout available, but will remove any old swap invitation. Existing swap orders need Escrow Desk review.</p>
+            {allowsSwap && (
+              <div className="space-y-2">
+                <Input
+                  label="Swap Preferences"
+                  placeholder="e.g. Similar OVR + Cash Top-Up"
+                  value={swapPreferences}
+                  onChange={(e) => setSwapPreferences(e.target.value)}
+                />
+                <div className="flex flex-wrap gap-1.5">
+                  {POPULAR_SWAP_PRESETS.map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setSwapPreferences(preset)}
+                      className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border cursor-pointer ${
+                        swapPreferences.trim() === preset
+                          ? "bg-sx-green text-white border-sx-green"
+                          : "bg-sx-canvas border-sx-border text-sx-ink-soft"
+                      }`}
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         </div>
 
         {/* Section 2: Real Squad Screenshots (HD Quality, Up to 5 Images) */}
-        <div className="bg-pitch-surface border border-pitch-border rounded-2xl p-6 shadow-xl space-y-4">
-          <div className="flex items-center justify-between border-b border-pitch-border/60 pb-3">
+        <div className="bg-sx-subtle border border-sx-border rounded-2xl p-6 space-y-4">
+          <div className="flex items-center justify-between border-b border-sx-border pb-3">
             <div>
               <h2 className="text-base font-bold text-sx-ink font-display flex items-center gap-2">
                 <Camera className="w-4 h-4 text-sx-green-text" />

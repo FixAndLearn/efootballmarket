@@ -21,7 +21,7 @@ export const dynamic = "force-dynamic";
 
 const MAX_CALLBACK_BODY_BYTES = 64 * 1024;
 const PAYMENT_SELECT =
-  "id, order_id, amount, checkout_request_id, merchant_request_id, status, order:orders(total_amount, status)";
+  "id, order_id, amount, checkout_request_id, merchant_request_id, status, order:orders(total_amount, status, order_type, swap_buyer_listing_id)";
 
 function strictTransactionId(value?: string | null): string {
   const raw = String(value || "").trim();
@@ -161,6 +161,8 @@ export async function POST(req: NextRequest) {
     const configuredSecret = (
       provider === "safaricom"
         ? process.env.MPESA_WEBHOOK_SECRET
+        : provider === "paywave"
+        ? process.env.PAYWAVE_WEBHOOK_SECRET
         : process.env.UNIFIEDPAY_WEBHOOK_SECRET
     )?.trim();
     const providedSecret = extractProvidedSecret(req);
@@ -178,6 +180,14 @@ export async function POST(req: NextRequest) {
     if (provider === "safaricom") {
       if (!configuredSecret) {
         return rejected("M-Pesa callback verification is not configured", 503);
+      }
+      if (!sharedSecretVerified) {
+        return rejected("Unauthorized webhook secret", 401);
+      }
+    }
+    if (provider === "paywave") {
+      if (!configuredSecret) {
+        return rejected("Paywave webhook verification is not configured", 503);
       }
       if (!sharedSecretVerified) {
         return rejected("Unauthorized webhook secret", 401);
@@ -214,22 +224,65 @@ export async function POST(req: NextRequest) {
     }
 
     if (!tournamentPayment && !marketplacePayment) {
-      return rejected("No matching payment record", 404);
+      // An authenticated callback may race provider-ID attachment. Persist
+      // only its opaque references for operator reconciliation; it is never
+      // settlement proof. Still ask for a retry and do not infer ownership.
+      if (process.env.MPESA_CALLBACK_INBOX_ENABLED === "true" && callbackAuthenticated) {
+        try {
+          const { data, error } = await adminSupabase!.rpc("record_unlinked_mpesa_callback", {
+            p_provider: provider, p_checkout_id: checkoutRequestId,
+            p_merchant_id: merchantRequestId, p_reported_success: parsed.isSuccess === true,
+          });
+          if (error || !data) return rejected("Callback reference could not be saved; retry or reconcile", 503);
+        } catch {
+          return rejected("Callback reference could not be saved; retry or reconcile", 503);
+        }
+      }
+      return rejected("Payment reference is not linked yet; retry or reconcile", 503);
+    }
+    if (marketplacePayment) {
+      const linkedOrder = Array.isArray(marketplacePayment.order)
+        ? marketplacePayment.order[0] : marketplacePayment.order;
+      if (!linkedOrder || linkedOrder.order_type !== "purchase" ||
+          linkedOrder.swap_buyer_listing_id) {
+        return rejected("Legacy swap top-up needs atomic dual-listing settlement review. Provider transfer may have occurred; reconcile it with the Escrow Desk.", 503);
+      }
     }
 
-    if (!parsed.isSuccess) {
+    // Paywave webhooks are triggers, not settlement proof. Query its API before
+    // either marking a payment failed or settling it as successful.
+    const paywaveStatus =
+      provider === "paywave"
+        ? await mpesaClient.checkPaywaveStatus(transactionId, merchantRequestId)
+        : null;
+    if (provider === "paywave" && !paywaveStatus) {
+      return rejected("Paywave transaction status could not be verified", 503);
+    }
+    if (
+      provider === "paywave" &&
+      !paywaveStatus?.isSuccess &&
+      paywaveStatus?.resultCode !== 1037
+    ) {
+      return rejected("Paywave transaction is still pending", 503);
+    }
+
+    const isVerifiedFailure =
+      provider === "paywave"
+        ? paywaveStatus?.resultCode === 1037
+        : !parsed.isSuccess;
+    if (isVerifiedFailure) {
       if (tournamentPayment) {
-        await TournamentService.failTournamentPayment(
-          transactionId,
-          parsed.resultDesc
-        );
+        // A negative callback does not prove that no funds were collected.
+        // Keep the existing attempt intact and request reconciliation rather
+        // than acknowledging a state transition that was never recorded.
+        return rejected("Tournament payment outcome needs reconciliation", 503);
       } else {
         const paymentService = new PaymentService(adminSupabase!);
         await paymentService.processFailureCallback(
           checkoutRequestId,
           merchantRequestId,
-          parsed.resultCode,
-          parsed.resultDesc,
+          paywaveStatus?.resultCode ?? parsed.resultCode,
+          paywaveStatus?.resultDesc ?? parsed.resultDesc,
           body
         );
       }
@@ -243,7 +296,7 @@ export async function POST(req: NextRequest) {
     let expectedAmount: number | null = null;
     if (tournamentPayment) {
       expectedAmount = normalizePositiveAmount(tournamentPayment.amount);
-      const tournament = await TournamentService.getTournamentById(
+      const tournament = await TournamentService.getAuthoritativeTournamentForPayment(
         tournamentPayment.tournament_id
       );
       if (
@@ -270,8 +323,11 @@ export async function POST(req: NextRequest) {
     }
 
     let settlement: VerifiedMpesaSettlement;
-    if (provider === "unifiedpay") {
-      const upstream = await mpesaClient.checkUnifiedPayStatus(transactionId);
+    if (provider === "unifiedpay" || provider === "paywave") {
+      const upstream =
+        provider === "paywave"
+          ? paywaveStatus
+          : await mpesaClient.checkUnifiedPayStatus(transactionId);
       const upstreamReceipt = normalizeMpesaReceiptNumber(upstream?.receiptNumber);
       const upstreamAmount = normalizePositiveAmount(upstream?.amount);
       if (
@@ -355,7 +411,7 @@ export async function POST(req: NextRequest) {
       }
 
       if (!result.alreadySettled) {
-        const tourney = await TournamentService.getTournamentById(
+        const tourney = await TournamentService.getAuthoritativeTournamentForPayment(
           tournamentPayment.tournament_id
         );
         await dispatchAdminWhatsAppAlert({

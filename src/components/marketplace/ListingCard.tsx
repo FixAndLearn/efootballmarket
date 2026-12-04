@@ -11,16 +11,18 @@ import {
   formatCompactNumber,
   formatCurrency,
   formatSmartListingTitle,
-  getListingPriceContext,
   getShortPlatformLabel,
   getShortPlaystyleLabel,
 } from "@/lib/utils";
 import {
   ArrowRight,
   Coins,
+  Eye,
+  Flame,
   Images,
   Lock,
   Repeat2,
+  ShieldCheck,
   Sparkles,
   Trophy,
   Zap,
@@ -30,6 +32,11 @@ export interface ListingCardProps {
   listing: Listing;
   featured?: boolean;
   priority?: boolean;
+  initialFavorited?: boolean;
+  favoriteStatusLoading?: boolean;
+  onQuickInspect?: (listing: Listing) => void;
+  nowMs?: number;
+  duplicateCount?: number;
 }
 
 function SquadPlaceholder({ ovr }: { ovr?: number }) {
@@ -81,7 +88,15 @@ function SquadPlaceholder({ ovr }: { ovr?: number }) {
   );
 }
 
-export function ListingCard({ listing, priority = false }: ListingCardProps) {
+export function ListingCard({
+  listing,
+  priority = false,
+  initialFavorited,
+  favoriteStatusLoading = false,
+  onQuickInspect,
+  nowMs,
+  duplicateCount = 0,
+}: ListingCardProps) {
   const galleryImages = useMemo(() => {
     const raw = Array.isArray(listing.images) ? [...listing.images] : [];
     return raw
@@ -94,9 +109,16 @@ export function ListingCard({ listing, priority = false }: ListingCardProps) {
   }, [listing.images]);
 
   const [imgIdx, setImgIdx] = useState(0);
-  const activeImage = galleryImages[imgIdx]?.image_url || galleryImages[0]?.image_url;
+  const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
+  const candidateImage = galleryImages[imgIdx]?.image_url || galleryImages[0]?.image_url;
+  const activeImage = candidateImage && !failedImages[candidateImage] ? candidateImage : undefined;
 
   const isAvailable = listing.status === "published";
+  const previousPrice = Number(listing.previous_price || 0);
+  const priceDropPercent =
+    isAvailable && previousPrice > Number(listing.price) && Number(listing.price) > 0
+      ? Math.round(((previousPrice - Number(listing.price)) / previousPrice) * 100)
+      : 0;
 
   const epics =
     (listing.epic_players_count || 0) + (listing.big_time_players_count || 0);
@@ -108,7 +130,18 @@ export function ListingCard({ listing, priority = false }: ListingCardProps) {
   const playstyle = getShortPlaystyleLabel(listing.primary_playstyle);
   const displayTitle = formatSmartListingTitle(listing);
   const keyPlayers = (listing.key_players_list || []).filter(Boolean).slice(0, 3);
-  const priceContext = getListingPriceContext(listing);
+  const kesPerEpic =
+    epics >= 8 && Number(listing.price || 0) > 0
+      ? Math.round(Number(listing.price) / epics)
+      : null;
+  const isRecentDrop = Boolean(
+    nowMs &&
+      listing.created_at &&
+      nowMs - Date.parse(listing.created_at) <= 72 * 3600 * 1000
+  );
+  const isUnlinkedId = listing.konami_id_status === "unlinked";
+  const viewsCount = Number(listing.views_count || 0);
+  const isHighDemand = viewsCount >= 180;
 
   const canOptimize =
     Boolean(activeImage) &&
@@ -116,42 +149,52 @@ export function ListingCard({ listing, priority = false }: ListingCardProps) {
       activeImage!.includes(".supabase.co") ||
       activeImage!.includes("images.unsplash.com"));
 
-  return (
-    <article className="group sx-card-lift relative w-full h-full flex flex-col rounded-2xl bg-sx-subtle border border-sx-border hover:border-sx-green-border overflow-hidden shadow-raised hover:shadow-floating">
-      {/* 1. Squad Screenshot + Multi-Photo Scrubber */}
-      <Link
-        href={`/listings/${listing.id}`}
-        onMouseLeave={() => setImgIdx(0)}
-        className="block relative aspect-[4/3] w-full bg-sx-stone overflow-hidden border-b border-sx-border"
-      >
-        {activeImage ? (
-          <Image
-            src={activeImage}
-            alt={displayTitle}
-            fill
-            priority={priority}
-            loading={priority ? "eager" : "lazy"}
-            sizes="(max-width: 640px) 94vw, (max-width: 1024px) 46vw, 24vw"
-            unoptimized={!canOptimize}
-            className="object-cover object-top transition-transform duration-500 ease-premium group-hover:scale-[1.03]"
-          />
-        ) : (
-          <SquadPlaceholder ovr={listing.overall_team_strength} />
-        )}
+  const handleImagePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType !== "mouse" || galleryImages.length <= 1) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const relX = Math.max(0, Math.min(0.999, (e.clientX - rect.left) / rect.width));
+    const nextIdx = Math.floor(relX * galleryImages.length);
+    if (nextIdx !== imgIdx) {
+      setImgIdx(nextIdx);
+    }
+  };
 
-        {/* Desktop Hover Scrub Zones when seller uploaded multiple screenshots */}
+  return (
+    <article className="group sx-card-lift relative w-full h-full flex flex-col rounded-2xl bg-sx-subtle border border-sx-border hover:border-sx-green-border shadow-raised hover:shadow-floating">
+      {/* 1. Squad Screenshot + Multi-Photo Hover Scrubber */}
+      <div
+        onPointerMove={handleImagePointerMove}
+        onMouseLeave={() => setImgIdx(0)}
+        className="block relative aspect-[4/3] w-full bg-sx-stone overflow-hidden rounded-t-2xl border-b border-sx-border"
+      >
+        <Link
+          href={`/listings/${listing.id}`}
+          aria-label={`Inspect ${displayTitle}`}
+          className="absolute inset-0 z-0 block"
+        >
+          {activeImage ? (
+            <Image
+              src={activeImage}
+              alt=""
+              fill
+              priority={priority}
+              loading={priority ? "eager" : "lazy"}
+              sizes="(max-width: 640px) 94vw, (max-width: 1024px) 46vw, 300px"
+              unoptimized={!canOptimize}
+              onError={() => {
+                setFailedImages((prev) => ({ ...prev, [activeImage]: true }));
+              }}
+              className="object-cover object-top transition-transform duration-500 ease-premium group-hover:scale-[1.03]"
+            />
+          ) : (
+            <SquadPlaceholder ovr={listing.overall_team_strength} />
+          )}
+        </Link>
+
+        {/* Top progress segments; the visible photo-count button below cycles images. */}
         {galleryImages.length > 1 && isAvailable && (
           <>
-            <div className="hidden md:grid absolute inset-0 z-10" style={{ gridTemplateColumns: `repeat(${galleryImages.length}, minmax(0, 1fr))` }}>
-              {galleryImages.map((img, i) => (
-                <span
-                  key={img.id || i}
-                  onMouseEnter={() => setImgIdx(i)}
-                  className="h-full w-full"
-                />
-              ))}
-            </div>
-            {/* Top Progress Segments */}
             <div className="absolute top-1.5 left-2.5 right-2.5 flex items-center gap-1 z-20 pointer-events-none opacity-80">
               {galleryImages.map((img, i) => (
                 <span
@@ -184,10 +227,23 @@ export function ListingCard({ listing, priority = false }: ListingCardProps) {
             <span className="px-2 py-0.5 rounded-md bg-black/75 border border-white/15 text-[10.5px] font-bold text-white uppercase tracking-wide">
               {getShortPlatformLabel(listing.platform)}
             </span>
+            {isRecentDrop && (
+              <span className="px-2 py-0.5 rounded-md bg-emerald-600/95 text-[10px] font-bold text-white uppercase tracking-wide">
+                New
+              </span>
+            )}
             {listing.allows_swap && (
-              <span className="px-2 py-0.5 rounded-md bg-indigo-600/90 text-[10px] font-bold text-white inline-flex items-center gap-1">
+              <span
+                title="Historical preference only — new swaps and top-ups are paused"
+                className="px-2 py-0.5 rounded-md bg-amber-700/95 text-[10px] font-bold text-white inline-flex items-center gap-1"
+              >
                 <Repeat2 className="w-2.5 h-2.5" />
-                <span>Swap</span>
+                <span>Swap Paused</span>
+              </span>
+            )}
+            {duplicateCount > 0 && (
+              <span className="px-2 py-0.5 rounded-md bg-black/75 border border-white/15 text-[10px] font-semibold text-white">
+                +{duplicateCount} copy
               </span>
             )}
           </div>
@@ -215,8 +271,9 @@ export function ListingCard({ listing, priority = false }: ListingCardProps) {
                   e.stopPropagation();
                   setImgIdx((prev) => (prev + 1) % galleryImages.length);
                 }}
+                aria-label={`Next squad screenshot (${imgIdx + 1} of ${galleryImages.length})`}
                 title="Tap to cycle squad screenshots"
-                className="pointer-events-auto px-1.5 py-0.5 rounded-md bg-black/75 border border-white/15 text-[10px] font-mono font-bold text-white inline-flex items-center gap-1 cursor-pointer"
+                className="pointer-events-auto h-7 px-2 rounded-md bg-black/80 border border-white/15 text-[10px] font-mono font-bold text-white inline-flex items-center gap-1 cursor-pointer"
               >
                 <Images className="w-2.5 h-2.5 text-emerald-300" />
                 <span>
@@ -231,13 +288,15 @@ export function ListingCard({ listing, priority = false }: ListingCardProps) {
               <CompareButton listing={listing} variant="icon" />
               <FavoriteButton
                 listingId={listing.id}
+                initialFavorited={initialFavorited}
                 initialCount={listing.favorites_count || 0}
+                statusLoading={favoriteStatusLoading}
                 variant="icon"
               />
             </div>
           )}
         </div>
-      </Link>
+      </div>
 
       {/* 2. Key Comparable Details + One Clear Price */}
       <div className="p-3.5 sm:p-4 flex-1 flex flex-col justify-between gap-3">
@@ -283,6 +342,44 @@ export function ListingCard({ listing, priority = false }: ListingCardProps) {
                 {formatCompactNumber(gp)} GP
               </span>
             )}
+
+            {isUnlinkedId && (
+              <span
+                title="Seller reports Konami ID is not yet linked so you can bind your own email."
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sx-canvas border border-sx-green-border text-sx-green-text text-[10.5px] font-semibold"
+              >
+                <ShieldCheck className="w-2.5 h-2.5 shrink-0" />
+                <span>Unlinked ID</span>
+              </span>
+            )}
+
+            {kesPerEpic !== null && (
+              <span
+                title={`Asking price divided by ${epics} Epic/Big Time cards`}
+                className="inline-flex items-center px-2 py-0.5 rounded-md bg-sx-canvas border border-sx-border text-sx-muted text-[10.5px] font-mono font-semibold"
+              >
+                ~KES {kesPerEpic.toLocaleString("en-KE")}/Epic
+              </span>
+            )}
+
+            {listing.screenshot_verified && (
+              <span
+                title="Screenshot passed unique perceptual-fingerprint screening against stolen or recycled squad photos."
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sx-canvas border border-sx-green-border text-sx-green-text text-[10.5px] font-semibold"
+              >
+                <ShieldCheck className="w-2.5 h-2.5 shrink-0" />
+                <span>Original Photos</span>
+              </span>
+            )}
+            {isHighDemand && (
+              <span
+                title={`${viewsCount.toLocaleString("en-KE")} buyer views recorded on this squad`}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sx-amber-tint border border-sx-amber-border text-sx-amber-text text-[10.5px] font-semibold"
+              >
+                <Flame className="w-2.5 h-2.5 shrink-0" />
+                <span>Hot &middot; {formatCompactNumber(viewsCount)} views</span>
+              </span>
+            )}
           </div>
 
           {/* Notable Players */}
@@ -297,24 +394,41 @@ export function ListingCard({ listing, priority = false }: ListingCardProps) {
         {/* One Clear Price + Single Clear Seller Badge */}
         <div className="space-y-2.5 pt-2.5 border-t border-sx-border">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-baseline gap-2 min-w-0">
+            <div className="flex items-baseline gap-2 min-w-0 flex-wrap">
               <span className="text-lg sm:text-[19px] font-extrabold text-sx-ink font-display tracking-tight leading-none font-mono">
                 {formatCurrency(listing.price, listing.currency)}
               </span>
-              {isAvailable && priceContext.tier === "great_deal" && (
-                <span className="px-1.5 py-0.5 rounded bg-sx-green-tint border border-sx-green-border text-[10px] font-bold text-sx-green-text shrink-0">
-                  Great Value
+              {priceDropPercent >= 5 && (
+                <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-sx-green text-white text-[10px] font-bold">
+                  -{priceDropPercent}% Drop
                 </span>
               )}
             </div>
 
-            <Link
-              href={`/listings/${listing.id}`}
-              className="inline-flex items-center gap-1 min-h-[34px] px-3 py-1.5 rounded-lg bg-sx-canvas hover:bg-sx-green hover:text-white border border-sx-border-strong/70 hover:border-sx-green text-xs font-bold text-sx-ink transition-colors shrink-0"
-            >
-              <span>Inspect</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </Link>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {onQuickInspect && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onQuickInspect(listing);
+                  }}
+                  aria-label={`Quick peek ${displayTitle}`}
+                  title="Quick peek gallery & full player list"
+                  className="inline-flex items-center justify-center min-h-[34px] w-[34px] rounded-lg bg-sx-canvas hover:bg-sx-stone border border-sx-border-strong/70 text-sx-ink transition-colors cursor-pointer"
+                >
+                  <Eye className="w-3.5 h-3.5" />
+                </button>
+              )}
+              <Link
+                href={`/listings/${listing.id}`}
+                className="inline-flex items-center gap-1 min-h-[34px] px-3 py-1.5 rounded-lg bg-sx-canvas hover:bg-sx-green hover:text-white border border-sx-border-strong/70 hover:border-sx-green text-xs font-bold text-sx-ink transition-colors shrink-0"
+              >
+                <span>Inspect</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </Link>
+            </div>
           </div>
 
           <div className="pt-2 border-t border-sx-border/60 flex items-center justify-between gap-1.5">

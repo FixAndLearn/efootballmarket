@@ -1,5 +1,4 @@
 import type { Metadata, Viewport } from "next";
-import Script from "next/script";
 import { Inter, Space_Grotesk, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 import { Header } from "@/components/layout/Header";
@@ -8,9 +7,11 @@ import { MobileBottomNav } from "@/components/layout/MobileBottomNav";
 import { CookieConsentBanner } from "@/components/common/CookieConsentBanner";
 import { AdSenseScript } from "@/components/common/AdSenseScript";
 import { GoogleTagRouteTracker } from "@/components/common/GoogleTagRouteTracker";
+import { GoogleTagLoader } from "@/components/common/GoogleTagLoader";
 import { SupportHubWidget } from "@/components/support/SupportHubWidget";
 import { LiveNotificationManager } from "@/components/notifications/LiveNotificationManager";
 import { SquadCompareTray } from "@/components/marketplace/SquadCompareTray";
+import { GoogleProfileReminder } from "@/components/auth/GoogleProfileReminder";
 
 const inter = Inter({
   subsets: ["latin"],
@@ -182,34 +183,20 @@ export default function RootLayout({
             `,
           }}
         />
-        {/* Google Consent Mode v2 Bootstrap */}
+        {/* Consent defaults to denied; vendor scripts are only injected after opt-in. */}
         <script
           id="google-consent-mode"
           dangerouslySetInnerHTML={{
             __html: `
               window.dataLayer = window.dataLayer || [];
               function gtag(){dataLayer.push(arguments);}
-              (function() {
-                var analyticsGranted = 'denied';
-                var adsGranted = 'denied';
-                try {
-                  var saved = localStorage.getItem('efootball_cookie_consent');
-                  if (saved) {
-                    var parsed = JSON.parse(saved);
-                    if (parsed && parsed.analytics) analyticsGranted = 'granted';
-                    if (parsed && parsed.advertising) adsGranted = 'granted';
-                  }
-                } catch (e) {}
-                gtag('consent', 'default', {
-                  'analytics_storage': analyticsGranted,
-                  'ad_storage': adsGranted,
-                  'ad_user_data': adsGranted,
-                  'ad_personalization': adsGranted,
-                  'wait_for_update': 500
-                });
-              })();
-              gtag('js', new Date());
-              window.dataLayer.push({ 'gtm.start': new Date().getTime(), event: 'gtm.js' });
+              gtag('consent', 'default', {
+                'analytics_storage': 'denied',
+                'ad_storage': 'denied',
+                'ad_user_data': 'denied',
+                'ad_personalization': 'denied',
+                'wait_for_update': 500
+              });
             `,
           }}
         />
@@ -221,44 +208,8 @@ export default function RootLayout({
         >
           Skip to main content
         </a>
-        {gtmId && (
-          <Script
-            id="gtm-loader"
-            strategy="afterInteractive"
-            src={`https://www.googletagmanager.com/gtm.js?id=${gtmId}`}
-          />
-        )}
-        {gaId && (
-          <>
-            <Script
-              strategy="afterInteractive"
-              src={`https://www.googletagmanager.com/gtag/js?id=${gaId}`}
-            />
-            <Script
-              id="google-analytics"
-              strategy="afterInteractive"
-              dangerouslySetInnerHTML={{
-                __html: `
-                  window.dataLayer = window.dataLayer || [];
-                  function gtag(){dataLayer.push(arguments);}
-                  gtag('js', new Date());
-                  gtag('config', '${gaId}', { page_path: window.location.pathname });
-                `,
-              }}
-            />
-          </>
-        )}
-        {gtmId && (
-          <noscript>
-            <iframe
-              src={`https://www.googletagmanager.com/ns.html?id=${gtmId}`}
-              height="0"
-              width="0"
-              style={{ display: "none", visibility: "hidden" }}
-              title="Google Tag Manager"
-            />
-          </noscript>
-        )}
+        <GoogleProfileReminder />
+        <GoogleTagLoader gtmId={gtmId} gaId={gaId || ""} />
         <GoogleTagRouteTracker />
         <Header />
         <main id="main-content" className="flex-1 flex flex-col w-full min-w-0 max-w-full overflow-x-clip">

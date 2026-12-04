@@ -12,8 +12,21 @@ export const dynamic = "force-dynamic";
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-function getClient() {
-  return hasServiceRoleKey() ? createAdminClient() : createServerSupabaseClient();
+function escapeHtml(value: unknown): string {
+  return String(value ?? "").replace(/[&<>\"']/g, (char) => {
+    const entities: Record<string, string> = {
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '\"': "&quot;",
+      "'": "&#39;",
+    };
+    return entities[char];
+  });
+}
+
+async function getClient() {
+  return hasServiceRoleKey() ? createAdminClient() : await createServerSupabaseClient();
 }
 
 /**
@@ -38,24 +51,43 @@ export async function GET(req: NextRequest) {
     const listingId = searchParams.get("listingId");
     const adminMode = searchParams.get("admin") === "1";
 
-    const userSupabase = createServerSupabaseClient();
+    const userSupabase = await createServerSupabaseClient();
     const {
       data: { user: viewer },
     } = await userSupabase.auth.getUser();
-    const supabase = getClient();
+    const supabase = await getClient();
 
-    // 1. Single Ping Status Check (used by buyer's live phone/browser notification watcher)
+    // A ping UUID is not an authorization token. Only the buyer or seller
+    // attached to this ping (or a verified admin) may poll its response.
     if (pingId) {
       if (!UUID_REGEX.test(pingId)) {
-        return NextResponse.json({ ping: null });
+        return NextResponse.json({ error: "Not found" }, { status: 404 });
       }
       const { data: ping } = await supabase
         .from("availability_pings")
-        .select("id, listing_id, status, seller_note, responded_at, created_at")
+        .select("id, listing_id, buyer_id, seller_id, status, seller_note, responded_at, created_at")
         .eq("id", pingId)
         .maybeSingle();
+      if (!ping) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
-      return NextResponse.json({ ping: ping || null });
+      let authorized = Boolean(viewer && (ping.buyer_id === viewer.id || ping.seller_id === viewer.id));
+      if (viewer && !authorized) {
+        const { data: rpcRow } = await userSupabase.rpc("get_my_profile");
+        const profile = Array.isArray(rpcRow) ? rpcRow[0] ?? null : rpcRow ?? null;
+        authorized = Boolean(profile && isUserAdmin(viewer.email, profile.role, profile.is_suspended));
+      }
+
+      // Guests need the status for the existing anonymous notification watcher,
+      // but do not receive private seller notes or listing/user identifiers.
+      return NextResponse.json({
+        ping: {
+          id: ping.id,
+          status: ping.status,
+          ...(authorized && ping.buyer_id === viewer?.id ? { seller_note: ping.seller_note } : {}),
+          responded_at: ping.responded_at,
+          created_at: ping.created_at,
+        },
+      });
     }
 
     // 2. Public quick check: was this listing confirmed available by the seller within the last 6 hours?
@@ -83,15 +115,15 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ pings: [] }, { status: 401 });
     }
 
-    let viewerIsAdmin = isUserAdmin(viewer.email);
-    if (!viewerIsAdmin) {
-      const { data: prof } = await supabase
-        .from("profiles")
-        .select("role, is_suspended")
-        .eq("id", viewer.id)
-        .maybeSingle();
-      viewerIsAdmin = isUserAdmin(viewer.email, prof?.role, prof?.is_suspended);
-    }
+    const { data: viewerRpcRow, error: viewerProfileError } = await userSupabase.rpc("get_my_profile");
+    const viewerProfile = Array.isArray(viewerRpcRow)
+      ? viewerRpcRow[0] ?? null
+      : viewerRpcRow ?? null;
+    const viewerIsAdmin = Boolean(
+      !viewerProfileError &&
+        viewerProfile &&
+        isUserAdmin(viewer.email, viewerProfile.role, viewerProfile.is_suspended)
+    );
 
     // 3. Admin View: full unredacted Seller & Buyer phones for direct WhatsApp outreach
     if (adminMode) {
@@ -150,12 +182,12 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Valid squad listing ID required." }, { status: 400 });
     }
 
-    const userSupabase = createServerSupabaseClient();
+    const userSupabase = await createServerSupabaseClient();
     const {
       data: { user },
     } = await userSupabase.auth.getUser();
 
-    const adminSupabase = getClient();
+    const adminSupabase = await getClient();
 
     // Fetch listing + seller contact info
     const { data: listing, error: listingErr } = await adminSupabase
@@ -300,7 +332,7 @@ export async function POST(req: NextRequest) {
           <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 520px; margin: 0 auto; padding: 24px; background: #0b1120; color: #f8fafc; border-radius: 16px;">
             <h2 style="margin: 0 0 12px; color: #10b981; font-size: 18px;">Buyer Checking Squad Availability</h2>
             <p style="font-size: 14px; line-height: 1.6; color: #cbd5e1; margin: 0 0 16px;">
-              <strong>${resolvedBuyerName}</strong> wants to purchase <strong>${listing.title}</strong> for <strong>${priceLabel}</strong> through eFootballMarket marketplace checkout (M-Pesa Till 1572931) and tapped to check if the account is ready for handover.
+              <strong>${escapeHtml(resolvedBuyerName)}</strong> wants to purchase <strong>${escapeHtml(listing.title)}</strong> for <strong>${escapeHtml(priceLabel)}</strong> through eFootballMarket marketplace checkout (M-Pesa Till 1572931) and tapped to check if the account is ready for handover.
             </p>
             <a href="${sellerHubUrl}" style="display: inline-block; background: #059669; color: #ffffff; text-decoration: none; font-weight: 700; font-size: 14px; padding: 12px 22px; border-radius: 10px;">
               Tap to Confirm Available or Mark Sold &rarr;
@@ -364,7 +396,7 @@ export async function POST(req: NextRequest) {
 
 export async function PATCH(req: NextRequest) {
   try {
-    const userSupabase = createServerSupabaseClient();
+    const userSupabase = await createServerSupabaseClient();
     const {
       data: { user },
     } = await userSupabase.auth.getUser();
@@ -380,14 +412,18 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: "Invalid availability update." }, { status: 400 });
     }
 
-    const adminSupabase = getClient();
-    const { data: callerProf } = await adminSupabase
+    const adminSupabase = await getClient();
+    const { data: callerProf, error: callerProfileError } = await adminSupabase
       .from("profiles")
       .select("role, is_suspended")
       .eq("id", user.id)
       .maybeSingle();
 
-    const callerIsAdmin = isUserAdmin(user.email, callerProf?.role, callerProf?.is_suspended);
+    const callerIsAdmin = Boolean(
+      !callerProfileError &&
+        callerProf &&
+        isUserAdmin(user.email, callerProf.role, callerProf.is_suspended)
+    );
 
     const { data: existingPing } = await adminSupabase
       .from("availability_pings")

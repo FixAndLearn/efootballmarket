@@ -11,6 +11,7 @@ import { dispatchAdminWhatsAppAlert } from "@/lib/notifications/adminAlert";
 import { checkRateLimit } from "@/lib/security/rateLimiter";
 import {
   getClientIp,
+  isValidUuid,
   maskPhoneNumber,
   sanitizeTransactionId,
 } from "@/lib/security/guards";
@@ -44,18 +45,36 @@ export async function GET(req: NextRequest) {
 
     const { searchParams } = new URL(req.url);
     const checkoutRequestId = sanitizeTransactionId(searchParams.get("checkoutRequestId"));
-    const tournamentId = searchParams.get("tournamentId");
+    const rawTournamentId = searchParams.get("tournamentId");
+    const tournamentId = rawTournamentId && isValidUuid(rawTournamentId) ? rawTournamentId : null;
     const userId = searchParams.get("userId");
     const phoneNumber = searchParams.get("phone") || searchParams.get("phoneNumber");
     const forceCheck = searchParams.get("forceCheck") === "true";
 
-    const supabase = createServerSupabaseClient();
+    if (rawTournamentId && !tournamentId) {
+      return NextResponse.json(
+        { error: "Invalid tournament ID." },
+        { status: 400, headers: NO_CACHE_HEADERS }
+      );
+    }
+
+    const supabase = await createServerSupabaseClient();
     const {
       data: { user: authUser },
     } = await supabase.auth.getUser();
 
     const sanitizeParticipant = (p: any) =>
-      p ? { ...p, phone_number: maskPhoneNumber(p.phone_number) } : p;
+      p
+        ? {
+            gamer_tag: p.gamer_tag,
+            friend_id: p.friend_id,
+            phone_number: maskPhoneNumber(p.phone_number),
+            payment_status: p.payment_status,
+            payment_method: p.payment_method,
+            amount_paid: p.amount_paid,
+            seed: p.seed,
+          }
+        : null;
 
     // 1. Resolve payment record
     let payment = checkoutRequestId ? await TournamentService.getTournamentPayment(checkoutRequestId) : null;
@@ -66,6 +85,22 @@ export async function GET(req: NextRequest) {
         tournamentId,
         safeUserId,
         phoneNumber ? mpesaClient.normalizePhoneNumber(phoneNumber) : undefined
+      );
+    }
+
+    const isPaymentOwner = Boolean(
+      authUser && payment?.user_id && payment.user_id === authUser.id
+    );
+    if (payment && authUser && payment.user_id && payment.user_id !== authUser.id) {
+      return NextResponse.json(
+        { error: "This payment request belongs to another account." },
+        { status: 403, headers: NO_CACHE_HEADERS }
+      );
+    }
+    if (payment && forceCheck && !isPaymentOwner) {
+      return NextResponse.json(
+        { error: "Sign in to the account that started this payment before confirming a failed prompt." },
+        { status: 403, headers: NO_CACHE_HEADERS }
       );
     }
 
@@ -97,7 +132,7 @@ export async function GET(req: NextRequest) {
         );
       }
 
-      const tourney = await TournamentService.getTournamentById(payment.tournament_id);
+      const tourney = await TournamentService.getAuthoritativeTournamentForPayment(payment.tournament_id);
       const participant = (tourney?.participants || []).find(
         (p) =>
           String(p.friend_id || "").trim().toLowerCase() ===
@@ -118,7 +153,7 @@ export async function GET(req: NextRequest) {
         );
       }
 
-      const safeReceipt = authUser
+      const safeReceipt = isPaymentOwner
         ? receipt
         : `${receipt.slice(0, 3)}****${receipt.slice(-2)}`;
 
@@ -150,12 +185,25 @@ export async function GET(req: NextRequest) {
     const idToPoll = sanitizeTransactionId(
       payment?.checkout_request_id || payment?.merchant_request_id
     );
-    if (payment && idToPoll && mpesaClient.isUnifiedPay()) {
-      const liveStatus = await mpesaClient.checkUnifiedPayStatus(idToPoll);
+    // A v3 UUID with no merchant reference is our pre-provider reservation,
+    // not a provider transaction ID. An unknown provider response cannot be
+    // resolved by querying that local UUID or by sending another prompt.
+    const isUnlinkedIntent = Boolean(payment && !payment.merchant_request_id &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(payment.checkout_request_id || "")));
+    if (isUnlinkedIntent) {
+      return NextResponse.json({ status: "pending", needsReconciliation: true,
+        ...(isPaymentOwner ? { hasPriorAttempt: true, checkoutRequestId: payment!.checkout_request_id } : {}),
+        resultDesc: "The payment reference is not linked. Do not pay again; contact support." }, { headers: NO_CACHE_HEADERS });
+    }
+    if (payment && idToPoll && mpesaClient.supportsIncomingStatusChecks()) {
+      const liveStatus = await mpesaClient.checkIncomingPaymentStatus(
+        idToPoll,
+        payment.merchant_request_id || undefined
+      );
       const expectedAmt = normalizePositiveAmount(payment.amount);
       const settledAmt = normalizePositiveAmount(liveStatus?.amount);
       const receipt = normalizeMpesaReceiptNumber(liveStatus?.receiptNumber);
-      const tournament = await TournamentService.getTournamentById(payment.tournament_id);
+      const tournament = await TournamentService.getAuthoritativeTournamentForPayment(payment.tournament_id);
 
       if (
         liveStatus?.isSuccess &&
@@ -167,7 +215,7 @@ export async function GET(req: NextRequest) {
         amountsMatch(settledAmt, expectedAmt)
       ) {
         const settlement: VerifiedMpesaSettlement = {
-          provider: "unifiedpay",
+          provider: mpesaClient.getIncomingPaymentProvider(),
           verificationMethod: "provider_status_query",
           providerStatus: "completed",
           transactionId: idToPoll,
@@ -183,7 +231,17 @@ export async function GET(req: NextRequest) {
         );
         if (!confirmResult.success) {
           return NextResponse.json(
-            { status: "pending", resultCode: 100, resultDesc: "Payment confirmation is pending." },
+            {
+              status: "pending",
+              needsReconciliation: true,
+              ...(isPaymentOwner ? { hasPriorAttempt: true } : {}),
+              ...(isPaymentOwner && payment.checkout_request_id
+                ? { checkoutRequestId: payment.checkout_request_id }
+                : {}),
+              resultCode: 100,
+              resultDesc:
+                "The provider reports a payment, but the entry could not be recorded. Do not pay again; contact support with your receipt for reconciliation.",
+            },
             { headers: NO_CACHE_HEADERS }
           );
         }
@@ -200,7 +258,9 @@ export async function GET(req: NextRequest) {
         return NextResponse.json(
           {
             status: "completed",
-            receiptNumber: authUser ? receipt : `${String(receipt).slice(0, 3)}****`,
+            receiptNumber: isPaymentOwner
+              ? receipt
+              : `${String(receipt).slice(0, 3)}****`,
             resultCode: 0,
             resultDesc: "Payment verified by the provider",
             participant: sanitizeParticipant(confirmResult.participant),
@@ -209,9 +269,11 @@ export async function GET(req: NextRequest) {
         );
       }
 
-      // Check for genuine cancellation (ONLY if NOT pending)
+      // A negative response, cancellation or timeout is not evidence that
+      // funds were NOT collected. Never write 'failed' or invite a second
+      // payment from a status query; retain the intent for reconciliation.
       const descLower = String(liveStatus?.resultDesc || "").toLowerCase();
-      const isGenuineFailure =
+      const providerReportedFailure = Boolean(
         liveStatus &&
         !liveStatus.isSuccess &&
         !descLower.includes("pending") &&
@@ -219,31 +281,40 @@ export async function GET(req: NextRequest) {
           descLower.includes("cancelled") ||
           descLower.includes("cancel") ||
           descLower.includes("rule limited") ||
-          descLower.includes("timeout"));
-
-      if (isGenuineFailure && forceCheck) {
-        await TournamentService.failTournamentPayment(
-          idToPoll,
-          liveStatus.resultDesc || "Transaction cancelled"
-        );
-
+          descLower.includes("timeout"))
+      );
+      if (providerReportedFailure) {
         return NextResponse.json(
           {
-            status: "failed",
-            resultCode: liveStatus.resultCode || 1032,
-            resultDesc: liveStatus.resultDesc || "Transaction was cancelled.",
+            status: "pending",
+            needsReconciliation: true,
+            ...(isPaymentOwner ? { hasPriorAttempt: true } : {}),
+            resultCode: 100,
+            resultDesc:
+              "The provider did not confirm this prompt. Check your M-Pesa statement and contact support before any other payment; a timeout is not proof funds were not collected.",
+            ...(isPaymentOwner && payment.checkout_request_id
+              ? { checkoutRequestId: payment.checkout_request_id }
+              : {}),
           },
           { headers: NO_CACHE_HEADERS }
         );
       }
     }
 
-    // 4. Default state: Still waiting for PIN confirmation
+    // 4. Default state: an older 'failed' row can still settle on a later
+    // provider success. No new STK prompt or wallet debit may replace it.
     return NextResponse.json(
       {
         status: "pending",
         resultCode: 100,
-        resultDesc: "Waiting for M-Pesa PIN confirmation...",
+        resultDesc: payment
+          ? "Payment has not been confirmed. Check your M-Pesa statement or contact support before another payment."
+          : "No tournament M-Pesa payment record was found.",
+        ...(payment?.status === "failed" ? { needsReconciliation: true } : {}),
+        ...(isPaymentOwner ? { hasPriorAttempt: true } : {}),
+        ...(isPaymentOwner && payment?.checkout_request_id
+          ? { checkoutRequestId: payment.checkout_request_id }
+          : {}),
       },
       { headers: NO_CACHE_HEADERS }
     );

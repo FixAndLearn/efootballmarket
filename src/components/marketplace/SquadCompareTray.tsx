@@ -1,18 +1,38 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname } from "next/navigation";
-import { ArrowRight, ChevronDown, ChevronUp, Scale, Trash2, X } from "lucide-react";
+import { ArrowRight, BellRing, ChevronDown, ChevronUp, Scale, Trash2, X } from "lucide-react";
 import { useCompareSquads, MAX_COMPARE_SQUADS } from "@/lib/compare/compareStore";
 import { isStandaloneDocPath } from "@/components/legal/StandaloneDocLayout";
 import { formatCurrency } from "@/lib/utils";
+import { normalizeAppPathname } from "@/lib/layout/footerVisibility";
 
 export function SquadCompareTray() {
-  const pathname = usePathname() || "/";
+  const pathname = normalizeAppPathname(usePathname()) || "/";
   const { items, count, remove, clear } = useCompareSquads();
   const [minimized, setMinimized] = useState(true);
+  const [savedAlertCount, setSavedAlertCount] = useState(0);
+
+  useEffect(() => {
+    if (count === 0) return;
+    const controller = new AbortController();
+    fetch("/api/saved-searches", { cache: "no-store", signal: controller.signal })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.authenticated && Array.isArray(data.savedSearches)) {
+          setSavedAlertCount(data.savedSearches.length);
+        } else {
+          setSavedAlertCount(0);
+        }
+      })
+      .catch(() => {
+        // Non-blocking UI badge
+      });
+    return () => controller.abort();
+  }, [count]);
 
   if (
     count === 0 ||
@@ -38,10 +58,15 @@ export function SquadCompareTray() {
           onClick={() => setMinimized(false)}
           className="h-11 px-4 rounded-full bg-sx-contrast text-sx-contrast-fg shadow-xl border border-sx-border-strong inline-flex items-center gap-2 text-xs font-bold cursor-pointer"
         >
-          <Scale className="w-4 h-4 text-emerald-400" />
+          <Scale className="w-4 h-4 text-emerald-500" />
           <span>
             Compare ({count}/{MAX_COMPARE_SQUADS})
           </span>
+          {savedAlertCount > 0 && (
+            <span className="px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-mono">
+              {savedAlertCount} alert{savedAlertCount === 1 ? "" : "s"}
+            </span>
+          )}
           <ChevronUp className="w-3.5 h-3.5" />
         </button>
       ) : (
@@ -116,9 +141,21 @@ export function SquadCompareTray() {
           </div>
 
           <div className="flex items-center justify-between gap-2 pt-0.5">
-            <span className="text-[11px] text-sx-muted">
-              {count === 1 ? "Add 1+ more or open matrix" : "Side-by-side winner highlights"}
-            </span>
+            {savedAlertCount > 0 ? (
+              <Link
+                href="/browse"
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-sx-green-text hover:underline"
+              >
+                <BellRing className="w-3 h-3 shrink-0" />
+                <span>
+                  {savedAlertCount} drop alert{savedAlertCount === 1 ? "" : "s"} active
+                </span>
+              </Link>
+            ) : (
+              <span className="text-[11px] text-sx-muted">
+                {count === 1 ? "Add 1+ more or open matrix" : "Side-by-side winner highlights"}
+              </span>
+            )}
             <Link
               href="/compare"
               className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-full bg-sx-green hover:bg-sx-green-hover text-white text-xs font-bold transition-colors shrink-0"

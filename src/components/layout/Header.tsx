@@ -1,17 +1,18 @@
 "use client";
 
-import React, { Suspense, useEffect, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useAuth } from "@/hooks/useAuth";
-import { isSuperAdminEmail } from "@/lib/security/adminAuth";
+import { isUserAdmin } from "@/lib/security/adminAuth";
 import { getPublicStorefrontPath } from "@/lib/security/publicSanitizer";
 import { Logo } from "@/components/brand/Logo";
 import { NotificationBell } from "@/components/layout/NotificationBell";
 import { ThemeToggle } from "@/components/layout/ThemeToggle";
+import { HeaderMobileMenu } from "@/components/layout/HeaderMobileMenu";
 import { SmartSearchBar } from "@/components/marketplace/SmartSearchBar";
-import { isStandaloneDocPath } from "@/components/legal/StandaloneDocLayout";
 import { useCompareSquads } from "@/lib/compare/compareStore";
+import { normalizeAppPathname } from "@/lib/layout/footerVisibility";
 import {
   ChevronDown,
   ExternalLink,
@@ -114,67 +115,127 @@ function CategoryStripFallback({ pathname }: { pathname: string | null }) {
 }
 
 export function Header() {
-  const pathname = usePathname();
-  const { user, profile, signOut } = useAuth();
+  const pathname = normalizeAppPathname(usePathname());
+  const { user, profile, signOut, signOutError } = useAuth();
   const { count: compareCount } = useCompareSquads();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
+  const mobileMenuToggleRef = useRef<HTMLButtonElement>(null);
+  const menuReturnFocusRef = useRef<HTMLElement | null>(null);
+
+  const closeMobileMenu = useCallback(() => setMobileMenuOpen(false), []);
+  const dismissMobileMenu = useCallback(() => {
+    setMobileMenuOpen(false);
+    // Wait for the dialog's inert/scroll-lock cleanup before restoring focus.
+    requestAnimationFrame(() => {
+      const trigger = menuReturnFocusRef.current;
+      (trigger?.isConnected ? trigger : mobileMenuToggleRef.current)?.focus({ preventScroll: true });
+    });
+  }, []);
+  const openMobileMenu = useCallback((trigger: HTMLElement | null) => {
+    menuReturnFocusRef.current = trigger;
+    window.dispatchEvent(new Event("efm:close-support-widget"));
+    setMobileMenuOpen(true);
+  }, []);
 
   useEffect(() => {
-    setMobileMenuOpen(false);
+    closeMobileMenu();
     setProfileDropdownOpen(false);
-  }, [pathname]);
+  }, [pathname, closeMobileMenu]);
 
-  if (isStandaloneDocPath(pathname)) {
-    return null;
-  }
+  // Keep every entry point (including the compact shortcut on pages without
+  // the bottom bar) in sync with the one viewport-level dialog.
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent("efm:mobile-menu-state", {
+      detail: { open: mobileMenuOpen },
+    }));
+  }, [mobileMenuOpen]);
 
-  const isSeller = profile?.role === "seller" || profile?.role === "admin";
-  const isAdmin = profile?.role === "admin" || isSuperAdminEmail(user?.email);
+  useEffect(() => {
+    const onOpen = (event: Event) => {
+      const trigger = (event as CustomEvent<{ trigger: HTMLElement }>).detail?.trigger;
+      openMobileMenu(trigger?.isConnected ? trigger : mobileMenuToggleRef.current);
+    };
+    window.addEventListener("efm:open-mobile-menu", onOpen);
+    window.addEventListener("efm:close-mobile-menu", closeMobileMenu);
+    return () => {
+      window.removeEventListener("efm:open-mobile-menu", onOpen);
+      window.removeEventListener("efm:close-mobile-menu", closeMobileMenu);
+    };
+  }, [openMobileMenu, closeMobileMenu]);
+
+  const toggleMobileMenu = () => {
+    if (mobileMenuOpen) dismissMobileMenu();
+    else openMobileMenu(mobileMenuToggleRef.current);
+  };
+
+  const isAdminRoute = Boolean(pathname?.startsWith("/admin"));
+  const isAdmin = isUserAdmin(user?.email, profile?.role, profile?.is_suspended);
+  const isSeller =
+    !profile?.is_suspended &&
+    (profile?.role === "seller" || profile?.role === "admin" || isAdmin);
 
   return (
     <header className="sticky top-0 z-50 w-full max-w-full bg-sx-canvas/95 backdrop-blur-md border-b border-sx-border">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex items-center justify-between gap-2 sm:gap-4 lg:gap-6 h-14 sm:h-16 min-w-0">
-          <div className="min-w-0 shrink">
-            <div className="sm:hidden">
-              <Logo size="sm" />
+        <div className={`flex items-center justify-between gap-2 sm:gap-4 lg:gap-6 ${isAdminRoute ? "h-14" : "h-14 sm:h-16"} min-w-0`}>
+          <div className="flex items-center gap-3 min-w-0 shrink">
+            <div className="min-w-0 shrink">
+              <div className="sm:hidden">
+                <Logo size="sm" />
+              </div>
+              <div className="hidden sm:block">
+                <Logo size="md" />
+              </div>
             </div>
-            <div className="hidden sm:block">
-              <Logo size="md" />
-            </div>
+            {isAdminRoute && (
+              <span className="hidden sm:inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-sx-amber-tint border border-sx-amber-border text-sx-amber-text">
+                Admin Operations
+              </span>
+            )}
           </div>
 
-          <div className="hidden lg:block flex-1 max-w-md xl:max-w-lg min-w-0">
-            <SmartSearchBar variant="header" />
-          </div>
+          {!isAdminRoute && (
+            <div className="hidden lg:block flex-1 max-w-md xl:max-w-lg min-w-0">
+              <SmartSearchBar variant="header" />
+            </div>
+          )}
 
           <div className="hidden lg:flex items-center gap-3 xl:gap-5 shrink-0">
-            <nav
-              aria-label="Primary"
-              className="hidden xl:flex items-center gap-5 text-[13px] font-medium text-sx-muted"
-            >
-              <Link
-                href="/browse"
-                className="text-sx-ink font-semibold hover:text-sx-green-text transition-colors"
+            {!isAdminRoute ? (
+              <nav
+                aria-label="Primary"
+                className="hidden xl:flex items-center gap-5 text-[13px] font-medium text-sx-muted"
               >
-                Browse Squads
-              </Link>
-              <Link
-                href="/escrow-guarantee"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="hover:text-sx-ink transition-colors"
-              >
-                How Escrow Works ↗
-              </Link>
-              <Link href="/news" className="hover:text-sx-ink transition-colors">
-                Guides
-              </Link>
-            </nav>
+                <Link
+                  href="/browse"
+                  className="text-sx-ink font-semibold hover:text-sx-green-text transition-colors"
+                >
+                  Browse Squads
+                </Link>
+                <Link
+                  href="/escrow-guarantee"
+                  className="hover:text-sx-ink transition-colors"
+                >
+                  How Escrow Works
+                </Link>
+                <Link href="/news" className="hover:text-sx-ink transition-colors">
+                  Guides
+                </Link>
+              </nav>
+            ) : (
+              <nav aria-label="Admin Shortcuts" className="flex items-center gap-4 text-xs font-semibold text-sx-muted">
+                <Link href="/browse" className="hover:text-sx-ink transition-colors">
+                  Marketplace
+                </Link>
+                <Link href="/tournaments" className="hover:text-sx-ink transition-colors">
+                  Tournaments
+                </Link>
+              </nav>
+            )}
 
             <div className="flex items-center gap-2">
-              {compareCount > 0 && (
+              {!isAdminRoute && compareCount > 0 && (
                 <Link
                   href="/compare"
                   className="inline-flex items-center gap-1.5 h-9 px-3 rounded-full bg-sx-green-tint border border-sx-green-border text-xs font-bold text-sx-green-text transition-colors"
@@ -187,16 +248,18 @@ export function Header() {
 
               <ThemeToggle />
 
-              <Link
-                href="/seller/create-listing"
-                className="inline-flex items-center justify-center h-9 px-4 rounded-full bg-sx-green hover:bg-sx-green-hover text-xs font-bold text-white transition-colors"
-              >
-                Sell Your Squad
-              </Link>
+              {!isAdminRoute && (
+                <Link
+                  href="/seller/create-listing"
+                  className="inline-flex items-center justify-center h-9 px-4 rounded-full bg-sx-green hover:bg-sx-green-hover text-xs font-bold text-white transition-colors"
+                >
+                  Sell Your Squad
+                </Link>
+              )}
 
               {user ? (
                 <>
-                  <NotificationBell />
+                  <NotificationBell userId={user.id} />
                   <div className="relative">
                     <button
                       type="button"
@@ -339,187 +402,58 @@ export function Header() {
             </div>
           </div>
 
-          {/* Mobile & Tablet (< lg) Top Right Controls */}
-          <div className="flex items-center gap-1.5 sm:gap-2 lg:hidden shrink-0">
-            <ThemeToggle compact />
-            {user ? (
-              <>
-                <NotificationBell />
-                <Link
-                  href="/dashboard/buyer"
-                  aria-label="Open Buyer Account Dashboard"
-                  className="hidden min-[390px]:inline-flex items-center justify-center gap-1.5 w-8 h-8 sm:w-auto sm:h-9 sm:px-2.5 rounded-full bg-sx-stone border border-sx-border text-xs font-semibold text-sx-ink shrink-0"
-                >
-                  <span className="w-6 h-6 sm:w-5 sm:h-5 rounded-full bg-sx-green flex items-center justify-center text-white font-mono font-bold text-[10px] shrink-0">
-                    {profile?.username
-                      ? profile.username.slice(0, 2).toUpperCase()
-                      : "ME"}
-                  </span>
-                  <span className="hidden sm:inline max-w-[84px] truncate">
-                    {profile?.username || "Account"}
-                  </span>
-                </Link>
-              </>
-            ) : (
-              <Link
-                href="/login"
-                className="inline-flex items-center justify-center h-8 sm:h-9 px-2.5 sm:px-3 rounded-full border border-sx-border-strong text-xs font-semibold text-sx-ink active:bg-sx-stone whitespace-nowrap"
-              >
-                Log In
-              </Link>
-            )}
+          {/* Keep the mobile masthead calm: inbox + menu only. Account, theme,
+              and sign-in controls are grouped in the drawer below. */}
+          <div className="flex items-center gap-2 lg:hidden shrink-0">
+            {user && <NotificationBell userId={user.id} />}
             <button
+              ref={mobileMenuToggleRef}
               type="button"
-              onClick={() => setMobileMenuOpen((prev) => !prev)}
-              className="w-8 h-8 sm:w-9 sm:h-9 inline-flex items-center justify-center rounded-full bg-sx-stone hover:bg-sx-elevated border border-sx-border text-sx-ink transition-colors shrink-0"
-              aria-label="Toggle menu"
+              onClick={toggleMobileMenu}
+              className="w-10 h-10 inline-flex items-center justify-center rounded-xl bg-sx-stone hover:bg-sx-elevated border border-sx-border text-sx-ink transition-colors shrink-0"
+              aria-label={mobileMenuOpen ? "Close menu" : "Open menu"}
+              aria-controls="mobile-site-menu"
+              aria-haspopup="dialog"
               aria-expanded={mobileMenuOpen}
             >
-              {mobileMenuOpen ? <X className="w-4 h-4 sm:w-5 sm:h-5" /> : <Menu className="w-4 h-4 sm:w-5 sm:h-5" />}
+              {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
             </button>
           </div>
         </div>
       </div>
 
-      {/* Category Strip with Accurate Active Route/Param Highlight */}
-      <div className="hidden md:block border-t border-sx-border bg-sx-subtle">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <nav
-            aria-label="Product Categories"
-            className="flex items-center lg:justify-between gap-6 lg:gap-4 h-10 overflow-x-auto no-scrollbar"
-          >
-            <Suspense fallback={<CategoryStripFallback pathname={pathname} />}>
-              <CategoryStripLinks pathname={pathname} />
-            </Suspense>
-          </nav>
+      {/* Category Strip with Accurate Active Route/Param Highlight (hidden inside /admin) */}
+      {!isAdminRoute && (
+        <div className="hidden md:block border-t border-sx-border bg-sx-subtle">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <nav
+              aria-label="Product Categories"
+              className="flex items-center lg:justify-between gap-6 lg:gap-4 h-10 overflow-x-auto no-scrollbar"
+            >
+              <Suspense fallback={<CategoryStripFallback pathname={pathname} />}>
+                <CategoryStripLinks pathname={pathname} />
+              </Suspense>
+            </nav>
+          </div>
         </div>
-      </div>
+      )}
+
+      {signOutError && (
+        <div role="alert" className="mx-auto max-w-7xl px-4 py-2 text-xs font-semibold text-sx-red-text bg-sx-red-tint border-t border-sx-red-border">
+          {signOutError}
+        </div>
+      )}
 
       {/* Mobile & Tablet (< lg) Drawer Menu */}
       {mobileMenuOpen && (
-        <div className="lg:hidden bg-sx-canvas border-t border-sx-border px-4 pt-3 pb-5 space-y-3.5 shadow-lg">
-          {/* Account & Theme Bar at Top of Mobile Drawer */}
-          <div className="flex items-center justify-between gap-3 px-3 py-2 rounded-xl bg-sx-subtle border border-sx-border">
-            {user ? (
-              <Link
-                href="/dashboard/buyer"
-                onClick={() => setMobileMenuOpen(false)}
-                className="flex items-center gap-2.5 min-w-0"
-              >
-                <span className="w-7 h-7 rounded-full bg-sx-green flex items-center justify-center text-white font-mono font-bold text-[11px] shrink-0">
-                  {profile?.username
-                    ? profile.username.slice(0, 2).toUpperCase()
-                    : "ME"}
-                </span>
-                <div className="min-w-0">
-                  <p className="text-xs font-bold text-sx-ink truncate">
-                    {profile?.username || user.email}
-                  </p>
-                  <p className="text-[10.5px] text-sx-muted capitalize truncate">
-                    {isAdmin ? "Administrator" : "Verified Member · Tap for Orders"}
-                  </p>
-                </div>
-              </Link>
-            ) : (
-              <span className="text-xs font-semibold text-sx-ink-soft">
-                Display Theme
-              </span>
-            )}
-            <div className="flex items-center gap-2 shrink-0">
-              <span className="text-[11px] text-sx-muted sm:hidden">Theme</span>
-              <ThemeToggle compact />
-            </div>
-          </div>
-
-          <SmartSearchBar
-            variant="mobile"
-            onNavigate={() => setMobileMenuOpen(false)}
-          />
-
-          <div className="grid grid-cols-2 gap-2">
-            {[
-              { name: "Browse Market", href: "/browse", newTab: false },
-              { name: "Sell Your Squad", href: "/seller/create-listing", newTab: false },
-              { name: "Blog & Guides", href: "/news", newTab: false },
-              { name: "Scammer Check", href: "/scammer-check", newTab: false },
-              { name: "1v1 Tournaments", href: "/tournaments", newTab: false },
-              { name: "Buyer Wanted Board", href: "/wanted", newTab: false },
-              { name: "Compare Squads", href: "/compare", newTab: false },
-              { name: "How Escrow Works ↗", href: "/escrow-guarantee", newTab: true },
-            ].map((link) => (
-              <Link
-                key={link.href}
-                href={link.href}
-                target={link.newTab ? "_blank" : undefined}
-                rel={link.newTab ? "noopener noreferrer" : undefined}
-                onClick={() => setMobileMenuOpen(false)}
-                className="px-3 py-2.5 rounded-md bg-sx-stone text-xs font-semibold text-sx-ink hover:bg-sx-elevated"
-              >
-                {link.name}
-              </Link>
-            ))}
-          </div>
-
-          <div className="pt-2 border-t border-sx-border">
-            {user ? (
-              <div className="space-y-2">
-                <div className="grid grid-cols-2 gap-2">
-                  <Link
-                    href="/dashboard/buyer"
-                    onClick={() => setMobileMenuOpen(false)}
-                    className="inline-flex items-center justify-center min-h-[42px] px-4 rounded-full border border-sx-border-strong bg-sx-canvas text-sx-ink text-xs font-semibold"
-                  >
-                    My Orders
-                  </Link>
-                  <Link
-                    href="/dashboard/seller"
-                    onClick={() => setMobileMenuOpen(false)}
-                    className="inline-flex items-center justify-center min-h-[42px] px-4 rounded-full bg-sx-contrast text-sx-contrast-fg text-xs font-semibold"
-                  >
-                    Selling Hub
-                  </Link>
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <Link
-                    href="/profile"
-                    onClick={() => setMobileMenuOpen(false)}
-                    className="inline-flex items-center justify-center min-h-[38px] px-3 rounded-full bg-sx-stone text-sx-ink text-xs font-semibold"
-                  >
-                    Profile Settings
-                  </Link>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileMenuOpen(false);
-                      signOut();
-                    }}
-                    className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 rounded-full bg-sx-red-tint border border-sx-red-border text-sx-red-text text-xs font-semibold"
-                  >
-                    <LogOut className="w-3.5 h-3.5" />
-                    <span>Log Out</span>
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div className="grid grid-cols-2 gap-2">
-                <Link
-                  href="/login"
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-full border border-sx-border-strong bg-sx-canvas text-sx-ink text-xs font-bold active:bg-sx-stone"
-                >
-                  Log In
-                </Link>
-                <Link
-                  href="/register"
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-full bg-sx-green text-white text-xs font-bold active:bg-sx-green-hover"
-                >
-                  Sign Up
-                </Link>
-              </div>
-            )}
-          </div>
-        </div>
+        <HeaderMobileMenu
+          user={user}
+          profile={profile}
+          isAdmin={isAdmin}
+          onClose={closeMobileMenu}
+          onDismiss={dismissMobileMenu}
+          onSignOut={signOut}
+        />
       )}
     </header>
   );

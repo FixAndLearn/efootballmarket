@@ -1,6 +1,6 @@
 import { Button } from "@/components/ui/Button";
 import { SmartSearchBar } from "@/components/marketplace/SmartSearchBar";
-import { SearchX, Phone } from "lucide-react";
+import { SearchX, Phone, Store, Target, Trophy, ShieldAlert } from "lucide-react";
 import Link from "next/link";
 
 export default function NotFound() {
@@ -14,7 +14,7 @@ export default function NotFound() {
           Page or Squad Not Found
         </h1>
         <p className="text-sm text-sx-muted leading-relaxed">
-          The listing, order, or URL you requested does not exist or has already been sold and settled under escrow.
+          This link may be mistyped, unavailable, or point to a listing that has been removed. You can search the live catalogue below.
         </p>
       </div>
 
@@ -39,19 +39,38 @@ export default function NotFound() {
         ))}
       </div>
 
+      <div className="grid grid-cols-2 gap-2.5 w-full text-left pt-1">
+        {[
+          { icon: Store, title: "Live Squads", desc: "Browse verified listings", href: "/browse" },
+          { icon: Target, title: "Wanted Board", desc: "Post your budget & Epics", href: "/wanted" },
+          { icon: Trophy, title: "Tournaments", desc: "1v1 duels & cup brackets", href: "/tournaments" },
+          { icon: ShieldAlert, title: "Scammer Check", desc: "Check 07.../01... numbers", href: "/scammer-check" },
+        ].map((card) => {
+          const Icon = card.icon;
+          return (
+            <Link
+              key={card.href}
+              href={card.href}
+              className="p-3.5 rounded-xl bg-sx-subtle hover:bg-sx-stone border border-sx-border hover:border-sx-green-border transition-colors flex items-start gap-2.5"
+            >
+              <Icon className="w-4 h-4 text-sx-green-text shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <span className="block text-xs font-bold text-sx-ink">{card.title}</span>
+                <span className="block text-[11px] text-sx-muted truncate">{card.desc}</span>
+              </div>
+            </Link>
+          );
+        })}
+      </div>
+
       <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
-        <Link href="/browse">
-          <Button variant="primary" size="md">
-            Browse Squads
-          </Button>
-        </Link>
-        <Link href="/wanted">
+        <Link href="/dashboard/buyer">
           <Button variant="outline" size="md">
-            Request Custom Squad
+            My Orders
           </Button>
         </Link>
         <Link href="/">
-          <Button variant="ghost" size="md">
+          <Button variant="primary" size="md">
             Return Home
           </Button>
         </Link>

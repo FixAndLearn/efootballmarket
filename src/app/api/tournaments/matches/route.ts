@@ -4,7 +4,7 @@ import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { isUserAdmin } from "@/lib/security/adminAuth";
 import { checkRateLimit } from "@/lib/security/rateLimiter";
-import { getClientIp } from "@/lib/security/guards";
+import { getClientIp, isValidUuid } from "@/lib/security/guards";
 import { NextRequest, NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
@@ -12,7 +12,7 @@ export const dynamic = "force-dynamic";
 export async function POST(req: NextRequest) {
   try {
     const ip = getClientIp(req);
-    const supabase = createServerSupabaseClient();
+    const supabase = await createServerSupabaseClient();
     const {
       data: { user },
     } = await supabase.auth.getUser();
@@ -42,6 +42,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (!isValidUuid(String(tournament_id)) || !isValidUuid(String(match_id))) {
+      return NextResponse.json({ error: "Invalid tournament or match ID." }, { status: 400 });
+    }
+
     const safeScore1 = Number(score1);
     const safeScore2 = Number(score2);
     if (
@@ -61,15 +65,22 @@ export async function POST(req: NextRequest) {
     }
 
     const client = hasServiceRoleKey() ? createAdminClient() : supabase;
-    const { data: callerProfile } = await client
+    const { data: callerProfile, error: callerProfileError } = await client
       .from("profiles")
       .select("role, is_suspended")
       .eq("id", user.id)
       .maybeSingle();
 
+    if (callerProfileError || !callerProfile) {
+      return NextResponse.json(
+        { error: "Could not verify account status." },
+        { status: 503 }
+      );
+    }
     const isHostOrAdmin =
-      !callerProfile?.is_suspended &&
-      (existingTourney.created_by === user.id || isUserAdmin(user.email, callerProfile?.role));
+      !callerProfile.is_suspended &&
+      (existingTourney.created_by === user.id ||
+        isUserAdmin(user.email, callerProfile.role, callerProfile.is_suspended));
 
     if (!isHostOrAdmin) {
       return NextResponse.json(
@@ -104,6 +115,18 @@ export async function POST(req: NextRequest) {
               (participant) => participant.friend_id === result.runnerUpFriendId
             )
           : undefined;
+        const championPhone =
+          champion?.phone_number ||
+          (await TournamentService.getParticipantPhoneForAdminAlert(
+            tourney.id,
+            result.championFriendId
+          ));
+        const runnerUpPhone =
+          runnerUp?.phone_number ||
+          (await TournamentService.getParticipantPhoneForAdminAlert(
+            tourney.id,
+            result.runnerUpFriendId
+          ));
         const runnerUpPrize = result.runnerUpName
           ? ` Runner-up ${result.runnerUpName}: KES ${tourney.second_place_kes}.`
           : "";
@@ -112,8 +135,8 @@ export async function POST(req: NextRequest) {
           eventType: "TOURNAMENT_WINNER_CROWNED",
           listingTitle: tourney.title,
           username: result.championName,
-          buyerPhone: champion?.phone_number,
-          sellerPhone: runnerUp?.phone_number,
+          buyerPhone: championPhone,
+          sellerPhone: runnerUpPhone,
           amount: tourney.first_place_kes,
           details: `Final result recorded. Manually review and arrange first-place prize KES ${tourney.first_place_kes} for ${result.championName}.${runnerUpPrize}`,
         }).catch(() => console.warn("Tournament prize review alert failed."));
@@ -133,5 +156,120 @@ export async function POST(req: NextRequest) {
   } catch (err: any) {
     console.error("POST /api/tournaments/matches error:", err);
     return NextResponse.json({ error: err.message || "Internal server error" }, { status: 500 });
+  }
+}
+
+export async function PATCH(req: NextRequest) {
+  try {
+    const ip = getClientIp(req);
+    const supabase = await createServerSupabaseClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+
+    if (!user) {
+      return NextResponse.json(
+        { error: "Unauthorized. Sign in to set a match room code." },
+        { status: 401 }
+      );
+    }
+
+    const rate = await checkRateLimit(`tourney_room:${user.id}:${ip}`, 20, 60000);
+    if (!rate.success) {
+      return NextResponse.json(
+        { error: "Too many room updates. Please wait a moment." },
+        { status: 429 }
+      );
+    }
+
+    const body = await req.json();
+    const { tournament_id, match_id, match_code } = body;
+
+    if (!tournament_id || !match_id || typeof match_code !== "string") {
+      return NextResponse.json(
+        { error: "tournament_id, match_id, and match_code are required." },
+        { status: 400 }
+      );
+    }
+
+    if (!isValidUuid(String(tournament_id)) || !isValidUuid(String(match_id))) {
+      return NextResponse.json(
+        { error: "Invalid tournament or match ID." },
+        { status: 400 }
+      );
+    }
+
+    const existingTourney = await TournamentService.getTournamentById(
+      String(tournament_id)
+    );
+    if (!existingTourney) {
+      return NextResponse.json({ error: "Tournament not found." }, { status: 404 });
+    }
+
+    const targetMatch = (existingTourney.matches || []).find(
+      (m) => m.id === String(match_id)
+    );
+    if (!targetMatch) {
+      return NextResponse.json({ error: "Match not found." }, { status: 404 });
+    }
+
+    const client = hasServiceRoleKey() ? createAdminClient() : supabase;
+    const { data: callerProfile, error: callerProfileError } = await client
+      .from("profiles")
+      .select("role, is_suspended")
+      .eq("id", user.id)
+      .maybeSingle();
+
+    if (callerProfileError || !callerProfile) {
+      return NextResponse.json(
+        { error: "Could not verify account status." },
+        { status: 503 }
+      );
+    }
+    if (callerProfile.is_suspended) {
+      return NextResponse.json(
+        { error: "Forbidden: Account is suspended." },
+        { status: 403 }
+      );
+    }
+
+    const isMatchPlayer =
+      targetMatch.player1_user_id === user.id ||
+      targetMatch.player2_user_id === user.id;
+    const isHostOrAdmin =
+      existingTourney.created_by === user.id ||
+      isUserAdmin(user.email, callerProfile.role, callerProfile.is_suspended);
+
+    if (!isMatchPlayer && !isHostOrAdmin) {
+      return NextResponse.json(
+        {
+          error:
+            "Forbidden: Only match players, the tournament host, or an administrator can set the room code.",
+        },
+        { status: 403 }
+      );
+    }
+
+    const result = await TournamentService.setMatchRoomCode({
+      tournament_id: String(tournament_id),
+      match_id: String(match_id),
+      match_code,
+    });
+
+    if (!result.success) {
+      return NextResponse.json({ error: result.error }, { status: 400 });
+    }
+
+    return NextResponse.json({
+      success: true,
+      tournament: result.tournament,
+      message: "Match room code updated.",
+    });
+  } catch (err: any) {
+    console.error("PATCH /api/tournaments/matches error:", err);
+    return NextResponse.json(
+      { error: err.message || "Internal server error" },
+      { status: 500 }
+    );
   }
 }

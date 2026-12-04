@@ -1,61 +1,85 @@
 import { Skeleton } from "@/components/ui/Skeleton";
 
+function ListingCardSkeleton() {
+  return (
+    <div className="overflow-hidden rounded-2xl border border-sx-border bg-sx-subtle p-3.5 space-y-3">
+      <Skeleton className="aspect-[4/3] w-full rounded-xl" />
+      <div className="space-y-2">
+        <Skeleton className="h-4 w-4/5" />
+        <div className="flex gap-1.5">
+          <Skeleton className="h-5 w-14 rounded-md" />
+          <Skeleton className="h-5 w-20 rounded-md" />
+          <Skeleton className="h-5 w-16 rounded-md" />
+        </div>
+      </div>
+      <div className="flex items-center justify-between border-t border-sx-border pt-3">
+        <Skeleton className="h-6 w-24" />
+        <Skeleton className="h-9 w-20 rounded-lg" />
+      </div>
+    </div>
+  );
+}
+
 export default function BrowseLoading() {
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 w-full animate-in fade-in duration-300">
-      {/* Header Skeleton */}
-      <div className="mb-6 space-y-2">
-        <Skeleton className="h-8 w-64" />
-        <Skeleton className="h-4 w-40" />
+    <div
+      role="status"
+      aria-label="Loading squad catalogue"
+      className="mx-auto w-full max-w-7xl animate-in fade-in duration-300 px-4 py-6 sm:px-6 sm:py-8"
+    >
+      <span className="sr-only">Loading squads…</span>
+      <div className="mb-6 flex flex-col gap-3 border-b border-sx-border pb-5 sm:flex-row sm:items-end sm:justify-between">
+        <div className="space-y-2">
+          <Skeleton className="h-8 w-56" />
+          <Skeleton className="h-4 w-80 max-w-full" />
+        </div>
+        <div className="hidden gap-2 sm:flex">
+          <Skeleton className="h-9 w-32 rounded-full" />
+          <Skeleton className="h-9 w-36 rounded-full" />
+        </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-4 gap-8 items-start">
-        {/* Sidebar Filter Skeleton */}
-        <div className="lg:col-span-1 p-5 rounded-2xl bg-pitch-surface border border-pitch-border space-y-5">
-          <Skeleton className="h-5 w-24" />
-          <div className="space-y-4">
-            <Skeleton className="h-10 w-full rounded-xl" />
-            <Skeleton className="h-10 w-full rounded-xl" />
-            <Skeleton className="h-10 w-full rounded-xl" />
-            <Skeleton className="h-10 w-full rounded-xl" />
+      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12 lg:gap-7">
+        <aside className="hidden lg:sticky lg:top-[116px] lg:col-span-3 lg:block">
+          <div className="space-y-5 rounded-xl border border-sx-border bg-sx-subtle p-5">
+            <Skeleton className="h-5 w-32" />
+            <Skeleton className="h-10 w-full rounded-lg" />
+            <Skeleton className="h-10 w-full rounded-lg" />
+            <Skeleton className="h-16 w-full rounded-lg" />
+            <Skeleton className="h-10 w-full rounded-lg" />
+            <Skeleton className="h-10 w-full rounded-lg" />
+            <Skeleton className="h-10 w-full rounded-full" />
           </div>
-        </div>
+        </aside>
 
-        {/* Listings Cards Grid Skeleton */}
-        <div className="lg:col-span-3">
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-6">
-            {[1, 2, 3, 4, 5, 6].map((i) => (
-              <div
-                key={i}
-                className="rounded-2xl border border-pitch-border bg-pitch-card overflow-hidden p-3 space-y-3"
-              >
-                {/* Screenshot thumbnail skeleton */}
-                <Skeleton className="w-full aspect-[16/9] rounded-xl" />
+        <section className="min-w-0 lg:col-span-9" aria-hidden="true">
+          <div className="sticky top-[57px] sm:top-[65px] md:top-[106px] z-20 mb-4 space-y-2.5 border-b border-sx-border bg-sx-canvas/95 py-2.5 backdrop-blur-md lg:hidden">
+            <div className="flex gap-2">
+              <Skeleton className="h-11 flex-1 rounded-xl" />
+              <Skeleton className="h-11 w-24 rounded-xl" />
+            </div>
+            <div className="flex gap-1.5 overflow-hidden">
+              {[72, 62, 80, 96, 76].map((width, index) => (
+                <Skeleton key={index} className="h-8 shrink-0 rounded-full" style={{ width }} />
+              ))}
+            </div>
+          </div>
 
-                {/* Title & badge */}
-                <div className="space-y-2">
-                  <div className="flex justify-between items-center">
-                    <Skeleton className="h-5 w-3/5" />
-                    <Skeleton className="h-4 w-12 rounded-full" />
-                  </div>
-                  <Skeleton className="h-3.5 w-4/5" />
-                </div>
-
-                {/* Stats row */}
-                <div className="flex gap-2 pt-1">
-                  <Skeleton className="h-6 w-16 rounded-md" />
-                  <Skeleton className="h-6 w-20 rounded-md" />
-                </div>
-
-                {/* Price and CTA */}
-                <div className="border-t border-pitch-border/60 pt-3 flex justify-between items-center">
-                  <Skeleton className="h-6 w-24" />
-                  <Skeleton className="h-8 w-20 rounded-lg" />
-                </div>
-              </div>
+          <div className="mb-4 hidden lg:flex items-center justify-between border-b border-sx-border pb-3">
+            <Skeleton className="h-4 w-36" />
+            <div className="flex gap-1.5">
+              <Skeleton className="h-8 w-20 rounded-full" />
+              <Skeleton className="h-8 w-24 rounded-full" />
+              <Skeleton className="h-8 w-20 rounded-full" />
+              <Skeleton className="h-8 w-24 rounded-full" />
+            </div>
+          </div>
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+            {Array.from({ length: 6 }, (_, index) => (
+              <ListingCardSkeleton key={index} />
             ))}
           </div>
-        </div>
+        </section>
       </div>
     </div>
   );

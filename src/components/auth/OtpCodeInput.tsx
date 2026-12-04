@@ -109,8 +109,10 @@ export function OtpCodeInput({
     inputRefs.current[targetFocus]?.focus();
   };
 
+  // Mobile one-time-code autofill may enter all digits in the first field;
+  // handleChange distributes them across the inputs.
   return (
-    <div className="grid grid-cols-8 gap-1 sm:gap-2 w-full max-w-sm mx-auto">
+    <div role="group" aria-label={`${length}-digit verification code`} className="grid grid-cols-8 gap-1 sm:gap-2 w-full max-w-sm mx-auto">
       {digits.map((digit, idx) => (
         <input
           key={idx}
@@ -119,9 +121,10 @@ export function OtpCodeInput({
           }}
           type="text"
           inputMode="numeric"
+          aria-label={`Digit ${idx + 1} of ${length}`}
           autoComplete={idx === 0 ? "one-time-code" : "off"}
           pattern="[0-9]*"
-          maxLength={1}
+          maxLength={idx === 0 ? length : 1}
           value={digit}
           disabled={disabled}
           onChange={(e) => handleChange(idx, e.target.value)}

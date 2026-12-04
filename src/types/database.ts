@@ -98,6 +98,8 @@ export interface Profile {
   bio: string | null;
   role?: UserRole;
   is_verified_seller: boolean;
+  is_efm_trust_verified?: boolean;
+  efm_trust_verified_at?: string | null;
   seller_tier?: 'new' | 'established' | 'trusted' | 'restricted';
   confirmed_recall_count?: number;
   recall_claims_count?: number;
@@ -201,6 +203,9 @@ export interface Listing {
   is_featured: boolean;
   allows_swap?: boolean;
   swap_preferences?: string | null;
+  previous_price?: number | null;
+  price_dropped_at?: string | null;
+  screenshot_verified?: boolean;
   created_at: string;
   updated_at: string;
   deleted_at: string | null;
@@ -229,10 +234,15 @@ export interface Order {
   seller_net_amount: number;
   currency: string;
   status: OrderStatus;
+  order_type?: 'purchase' | 'swap';
+  swap_offer_id?: string | null;
+  swap_summary?: string | null;
+  swap_buyer_listing_id?: string | null;
   created_at: string;
   updated_at: string;
   // Joined relations
   listing?: Listing;
+  swap_buyer_listing?: Listing;
   buyer?: Profile;
   seller?: Profile;
   escrow?: EscrowAccount;
@@ -253,6 +263,13 @@ export interface EscrowAccount {
   completed_at: string | null;
   released_at: string | null;
   refunded_at: string | null;
+  initial_release_amount?: number | null;
+  held_amount?: number | null;
+  recall_deadline?: string | null;
+  initial_released_at?: string | null;
+  swap_buyer_delivered_at?: string | null;
+  swap_seller_confirmed_at?: string | null;
+  swap_buyer_confirmed_at?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -260,6 +277,7 @@ export interface EscrowAccount {
 export interface AccountDelivery {
   id: string;
   order_id: string;
+  delivery_side?: 'seller' | 'buyer';
   encrypted_konami_email: string;
   encrypted_konami_password: string;
   encrypted_backup_codes: string | null;

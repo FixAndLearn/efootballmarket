@@ -1,6 +1,6 @@
 import crypto from "crypto";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { formatWhatsAppPhone } from "@/lib/utils/phone";
+import { formatWhatsAppPhone, normalizePhoneNumber } from "@/lib/utils/phone";
 import { sendWhatsAppMessage } from "@/lib/whatsapp/cloudApi";
 import { dispatchAdminWhatsAppAlert } from "@/lib/notifications/adminAlert";
 import { checkRateLimit } from "@/lib/security/rateLimiter";
@@ -42,8 +42,15 @@ export async function POST(req: NextRequest) {
 
     const rawText = await req.text();
 
-    // Verify the X-Hub-Signature-256 HMAC when WHATSAPP_APP_SECRET is configured
+    // Verify the X-Hub-Signature-256 HMAC. Fail closed in production when unset.
     const appSecret = process.env.WHATSAPP_APP_SECRET?.trim();
+    if (!appSecret && process.env.NODE_ENV === "production") {
+      console.error("[Security] WHATSAPP_APP_SECRET is unset in production; rejecting webhook.");
+      return NextResponse.json(
+        { error: "Webhook verification secret is not configured." },
+        { status: 503 }
+      );
+    }
     if (appSecret) {
       const sigHeader = req.headers.get("x-hub-signature-256");
       const expectedSig =
@@ -149,11 +156,20 @@ export async function POST(req: NextRequest) {
       // Require exact order_number match so partial substrings cannot enumerate orders
       const { data: order } = await supabase
         .from("orders")
-        .select("order_number, status")
+        .select("order_number, status, buyer:profiles!buyer_id(phone_number), seller:profiles!seller_id(phone_number)")
         .eq("order_number", orderRef)
         .maybeSingle();
 
-      if (order) {
+      const senderDigits = normalizePhoneNumber(cleanSender).digits;
+      const relatedPhones = [
+        ...(Array.isArray(order?.buyer) ? order.buyer : order?.buyer ? [order.buyer] : []),
+        ...(Array.isArray(order?.seller) ? order.seller : order?.seller ? [order.seller] : []),
+      ].map((profile: any) => normalizePhoneNumber(String(profile?.phone_number || "")).digits);
+      const senderOwnsOrder = Boolean(
+        senderDigits && relatedPhones.some((phone) => phone && phone === senderDigits)
+      );
+
+      if (order && senderOwnsOrder) {
         const orderReply =
           `*ORDER #${order.order_number} STATUS*\n\n` +
           `*Status:* *${order.status.toUpperCase().replace(/_/g, " ")}*\n\n` +
@@ -163,8 +179,8 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ status: sent.success ? "replied_order" : "reply_not_delivered_order" });
       } else {
         const notFoundReply =
-          `Order *"${orderRef}"* not found.\n\n` +
-          `Please provide your full order number (e.g. *EFM-XXXX-123*). You can find this on your email receipt or order page.`;
+          `We could not verify this order for the WhatsApp number you are messaging from.\n\n` +
+          `For privacy, order status is shared only with a number listed on the order. Sign in to view your full order details or contact support if your number has changed.`;
 
         const sent = await sendWhatsAppMessage({ toPhone: cleanSender, message: notFoundReply });
         return NextResponse.json({ status: sent.success ? "replied_order" : "reply_not_delivered_order_not_found" });

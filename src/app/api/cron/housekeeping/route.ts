@@ -1,28 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
-import { EscrowService } from "@/services/escrowService";
+import { getPlatformSettings } from "@/lib/settings/platformSettings";
 
 export const dynamic = "force-dynamic";
 
-/**
- * Automated Daily Housekeeping Cron Route (`/api/cron/housekeeping`)
- * Triggered daily at 02:00 UTC via Vercel Cron (`vercel.json`).
- * Protected strictly by `Authorization: Bearer <CRON_SECRET>`.
- *
- * Responsibilities:
- * 1. Auto-release escrow funds for `seller_delivered` orders where the 24-hour buyer inspection window has elapsed without dispute.
- * 2. Expire stale pending `listing_offers` older than 48 hours.
- * 3. Cancel abandoned `payment_pending` orders (>24 hours without completed payment or buyer receipt) and unlock un-funded `in_escrow` squads.
- */
+/** Daily service-only job. All money and listing-ownership decisions are
+ * deferred for operator reconciliation until their provider and deadline
+ * evidence can be checked atomically at the DB write boundary. An offline
+ * Manual Till transfer may exist without any payment row or receipt claim.
+ * Exact counts detect PostgREST row caps instead of reporting partial work. */
 export async function GET(req: NextRequest) {
   try {
-    const authHeader = req.headers.get("authorization");
     const cronSecret = process.env.CRON_SECRET?.trim();
-
-    if (!cronSecret || authHeader !== `Bearer ${cronSecret}`) {
+    if (!cronSecret || req.headers.get("authorization") !== `Bearer ${cronSecret}`) {
       return NextResponse.json({ error: "Unauthorized cron invocation" }, { status: 401 });
     }
-
     if (!hasServiceRoleKey()) {
       return NextResponse.json(
         { error: "Secure housekeeping operations are unavailable without the server-only service role key." },
@@ -31,263 +23,203 @@ export async function GET(req: NextRequest) {
     }
 
     const supabase = createAdminClient();
-    const escrowService = new EscrowService(supabase);
+    const platformSettings = await getPlatformSettings(supabase, { fresh: true });
     const now = new Date();
-
-
+    const nowIso = now.toISOString();
     const results = {
       auto_released_orders: 0,
+      inspection_orders_deferred: 0,
       expired_offers: 0,
       stale_orders_cancelled: 0,
+      stale_orders_deferred: 0,
       unlocked_listings: 0,
+      locked_listings_deferred: 0,
       recall_remainders_released: 0,
+      recall_remainders_deferred: 0,
       runtime_state_pruned: 0,
       errors: [] as string[],
     };
+    const reportError = (message: string) => {
+      results.errors.push(message);
+      console.error("[housekeeping]", message);
+    };
 
-    // 0. Prune unbounded runtime state. api_rate_limit_buckets and
-    // api_idempotency_records previously grew forever; nothing deleted
-    // expired rows.
+    // Prune expired rate-limit and idempotency records independently of money actions.
     try {
-      const { data: pruneData, error: pruneError } = await supabase.rpc("prune_runtime_state");
-      if (pruneError) {
-        results.errors.push(`Runtime state pruning skipped: ${pruneError.message}`);
-        console.error("[housekeeping]", `Runtime state pruning skipped: ${pruneError.message}`);
-      } else {
-        const raw = (pruneData ?? {}) as Record<string, unknown>;
-        const buckets = Number(raw.rate_limit_buckets_pruned || 0);
-        const idem = Number(raw.idempotency_records_pruned || 0);
-        results.runtime_state_pruned = buckets + idem;
-      }
-    } catch (pruneErr: any) {
-      results.errors.push(`Runtime state pruning error: ${pruneErr?.message}`);
-        console.error("[housekeeping]", `Runtime state pruning error: ${pruneErr?.message}`);
+      const { data, error } = await supabase.rpc("prune_runtime_state");
+      if (error) throw error;
+      const raw = (data ?? {}) as Record<string, unknown>;
+      results.runtime_state_pruned =
+        Number(raw.rate_limit_buckets_pruned || 0) + Number(raw.idempotency_records_pruned || 0);
+    } catch (error: any) {
+      reportError(`Runtime state pruning error: ${error?.message || "unknown"}`);
     }
 
-
-    // 1. Auto-release orders in `seller_delivered` where the 24h inspection
-    //    window elapsed without an open dispute.
-    //
-    //    BUG FIXED: this step previously selected `orders.inspection_deadline_at`
-    //    and embedded `account_deliveries(delivered_at)`, but neither exists.
-    //    `orders` has only 12 columns and the deadline lives on
-    //    `escrow_accounts.inspection_deadline`. PostgREST therefore rejected the
-    //    whole query with 42703 "column does not exist" on EVERY run, the error
-    //    was swallowed into results.errors, and escrow was never auto-released.
-    try {
-      const twentyFourHoursAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
-
-      const { data: deliveredOrders, error: deliveredErr } = await supabase
-        .from("orders")
-        .select("id, buyer_id, seller_id, order_number")
-        .eq("status", "seller_delivered");
-
-      if (deliveredErr) {
-        results.errors.push(`Step 1 order fetch error: ${deliveredErr.message}`);
-        console.error("[housekeeping]", `Step 1 order fetch error: ${deliveredErr.message}`);
-      }
-
-      if (deliveredOrders && deliveredOrders.length > 0) {
-        const orderIds = deliveredOrders.map((o: any) => o.id);
-        const { data: escrowRows, error: escrowErr } = await supabase
-          .from("escrow_accounts")
-          .select("order_id, inspection_deadline, delivered_at, escrow_state")
-          .in("order_id", orderIds);
-
-        if (escrowErr) {
-          results.errors.push(`Step 1 escrow fetch error: ${escrowErr.message}`);
-        console.error("[housekeeping]", `Step 1 escrow fetch error: ${escrowErr.message}`);
+    // Never use the fallback 24h default to release real money: the configured
+    // inspection window can be longer when the system_settings read is down.
+    if (platformSettings.source !== "database") {
+      reportError("Step 1 skipped: inspection settings could not be read from the database");
+    } else {
+      try {
+        const { data: orders, error: orderError, count: orderCount } = await supabase
+          .from("orders")
+          .select("id, status, order_type", { count: "exact" })
+          .in("status", ["seller_delivered", "buyer_reviewing"]);
+        if (orderError || !Array.isArray(orders) || orderCount !== orders.length) {
+          throw new Error(`order fetch incomplete: ${orderError?.message || "row count mismatch"}`);
         }
 
-        const escrowByOrder = new Map<string, any>();
-        for (const row of escrowRows || []) {
-          escrowByOrder.set((row as any).order_id, row);
-        }
-
-        for (const order of deliveredOrders) {
-          const escrow = escrowByOrder.get(order.id);
-          if (!escrow) continue;
-
-          // Prefer the explicit deadline; otherwise fall back to 24h after
-          // delivery was recorded.
-          const deadline: string | null = escrow.inspection_deadline || null;
-          const deliveredAt: string | null = escrow.delivered_at || null;
-
-          const deadlinePassed = deadline
-            ? deadline < now.toISOString()
-            : Boolean(deliveredAt && deliveredAt < twentyFourHoursAgo);
-
-          if (!deadlinePassed) continue;
-
-          // Ensure no open dispute exists. `disputes_status_check` only allows
-          // open | under_review | resolved_buyer_refund |
-          // resolved_seller_release | closed_dismissed -- "investigating" is not
-          // a valid dispute status and made this filter fail with 22P02.
-          const { data: openDispute } = await supabase
-            .from("disputes")
-            .select("id")
-            .eq("order_id", order.id)
-            .in("status", ["open", "under_review"])
-            .maybeSingle();
-
-          if (!openDispute) {
-            try {
-              await escrowService.confirmAndRelease(order.id, order.buyer_id);
-              results.auto_released_orders += 1;
-            } catch (relErr: any) {
-              results.errors.push(`Order ${order.id} auto-release error: ${relErr?.message}`);
-        console.error("[housekeeping]", `Order ${order.id} auto-release error: ${relErr?.message}`);
+        if (orders.length > 0) {
+          const { data: escrows, error: escrowError, count: escrowCount } = await supabase
+            .from("escrow_accounts")
+            .select("order_id, inspection_deadline, delivered_at, escrow_state", { count: "exact" })
+            .in("order_id", orders.map((order) => order.id));
+          if (escrowError || !Array.isArray(escrows) || escrowCount !== escrows.length) {
+            throw new Error(`escrow fetch incomplete: ${escrowError?.message || "row count mismatch"}`);
+          }
+          const byOrder = new Map(escrows.map((row) => [row.order_id, row]));
+          for (const order of orders) {
+            // Swap top-up funds need both sides' explicit confirmations. The
+            // inspection timer for the seller's squad cannot replace that.
+            if (order.order_type === "swap") continue;
+            if (order.order_type !== "purchase") {
+              reportError(`Step 1 order ${order.id}: unknown order type; release deferred`);
+              continue;
             }
+            const escrow = byOrder.get(order.id);
+            if (!escrow || escrow.escrow_state !== order.status) {
+              reportError(`Step 1 order ${order.id}: escrow is missing or in a different state`);
+              continue;
+            }
+
+            const deliveredAt = Date.parse(escrow.delivered_at || "");
+            const recordedDeadline = Date.parse(escrow.inspection_deadline || "");
+            if (!Number.isFinite(deliveredAt) || !Number.isFinite(recordedDeadline) ||
+                recordedDeadline < deliveredAt) {
+              reportError(`Step 1 order ${order.id}: delivery or inspection deadline is missing or invalid`);
+              continue;
+            }
+            // Do not shorten a deadline when policy is extended after handover;
+            // do not shorten a longer original deadline when policy is reduced.
+            const earliestRelease = Math.max(recordedDeadline,
+              deliveredAt + platformSettings.escrowInspectionHours * 60 * 60 * 1000);
+            if (earliestRelease > now.getTime()) continue;
+
+            const { data: dispute, error: disputeError } = await supabase
+              .from("disputes")
+              .select("id")
+              .eq("order_id", order.id)
+              .in("status", ["open", "under_review"])
+              .maybeSingle();
+            if (disputeError) {
+              reportError(`Step 1 order ${order.id}: dispute lookup failed: ${disputeError.message}`);
+              continue;
+            }
+            if (dispute) continue;
+
+            // Re-delivery may replace the vault between this read and the
+            // legacy release RPC. That RPC does not recheck the inspection
+            // deadline under its own lock. Queue for a statement-backed
+            // decision until the current vault/deadline/dispute proof can be
+            // made atomic in a separately rehearsed migration.
+            results.inspection_orders_deferred += 1;
+            reportError(`Step 1 order ${order.id}: inspection elapsed; release deferred for operator reconciliation`);
           }
         }
+      } catch (error: any) {
+        reportError(`Step 1 failed: ${error?.message || "unknown"}`);
       }
-    } catch (step1Err: any) {
-      results.errors.push(`Step 1 error: ${step1Err?.message}`);
-        console.error("[housekeeping]", `Step 1 error: ${step1Err?.message}`);
     }
 
-    // 2. Expire stale pending offers (>48 hours or past expires_at)
+    // Pending offers expire by age OR their explicit expiry, whichever is first.
     try {
       const fortyEightHoursAgo = new Date(now.getTime() - 48 * 60 * 60 * 1000).toISOString();
-
-      const { data: expiredByAge } = await supabase
+      const { data, error, count } = await supabase
         .from("listing_offers")
-        .update({ status: "expired", updated_at: now.toISOString() })
+        .update({ status: "expired", updated_at: nowIso }, { count: "exact" })
         .eq("status", "pending")
-        .lt("created_at", fortyEightHoursAgo)
+        .or(`created_at.lt.${fortyEightHoursAgo},expires_at.lt.${nowIso}`)
         .select("id");
-
-      results.expired_offers += expiredByAge?.length || 0;
-    } catch (step2Err: any) {
-      results.errors.push(`Step 2 error: ${step2Err?.message}`);
-        console.error("[housekeeping]", `Step 2 error: ${step2Err?.message}`);
+      if (error || !Array.isArray(data) || count !== data.length) {
+        throw new Error(error?.message || "offer expiry result may be truncated; reconcile changed rows");
+      }
+      results.expired_offers = data.length;
+    } catch (error: any) {
+      reportError(`Step 2 offer expiry failed: ${error?.message || "unknown"}`);
     }
 
-    // 3. Cancel abandoned `payment_pending` orders (>24h with no completed payment or manual receipt)
+    // An offline Manual Till payment can happen without an STK attempt or a
+    // submitted receipt. Age and an empty payments table cannot prove that
+    // cancelling an order (or freeing its listing) is safe. Queue all stale
+    // checkouts for a statement-backed operator decision instead.
     try {
-      const staleOrderCutoff = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
-      const { data: stalePendingOrders } = await supabase
+      const staleBefore = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
+      const { data: orders, error, count } = await supabase
         .from("orders")
-        .select("id, listing_id")
+        .select("id", { count: "exact" })
         .eq("status", "payment_pending")
-        .lt("created_at", staleOrderCutoff);
-
-      if (stalePendingOrders && stalePendingOrders.length > 0) {
-        for (const staleOrd of stalePendingOrders) {
-          const { data: payments } = await supabase
-            .from("payments")
-            .select("id, status, raw_callback")
-            .eq("order_id", staleOrd.id);
-
-          const hasProtectedPayment = (payments || []).some((p: any) => {
-            if (p.status === "completed") return true;
-            const cb = p.raw_callback;
-            return cb && typeof cb === "object" && Boolean(cb.buyer_submitted_receipt);
-          });
-
-          if (!hasProtectedPayment) {
-            await supabase
-              .from("orders")
-              .update({ status: "cancelled", updated_at: now.toISOString() })
-              .eq("id", staleOrd.id);
-
-            await supabase
-              .from("escrow_accounts")
-              .update({ escrow_state: "cancelled", updated_at: now.toISOString() })
-              .eq("order_id", staleOrd.id)
-              .eq("escrow_state", "pending");
-
-            results.stale_orders_cancelled += 1;
-          }
-        }
+        .lt("created_at", staleBefore);
+      if (error || !Array.isArray(orders) || count !== orders.length) {
+        throw new Error(error?.message || "stale checkout queue is incomplete");
       }
+      results.stale_orders_deferred = orders.length;
+      if (orders.length > 0) {
+        reportError(`Step 3: ${orders.length} stale checkout(s) require operator reconciliation; none were cancelled`);
+      }
+    } catch (error: any) {
+      reportError(`Step 3 failed: ${error?.message || "unknown"}`);
+    }
 
-      // 4. Safety net: unlock any `in_escrow` listing that has zero active funded orders
-      const { data: lockedListings } = await supabase
+    // An in_escrow listing without an obviously funded order could be a
+    // partially recorded payment or manual hold. Never republish it on a
+    // background timer based only on missing database rows.
+    try {
+      const { count, error } = await supabase
         .from("listings")
-        .select("id")
+        .select("id", { count: "exact", head: true })
         .eq("status", "in_escrow")
         .is("deleted_at", null);
-
-      if (lockedListings && lockedListings.length > 0) {
-        for (const item of lockedListings) {
-          const { data: fundedOrder } = await supabase
-            .from("orders")
-            .select("id")
-            .eq("listing_id", item.id)
-            .in("status", [
-              "escrow_locked",
-              "seller_delivered",
-              "buyer_reviewing",
-              // Without this the listing never unlocks: an order sitting in the
-              // recall window is still an active, funded order.
-              "recall_window",
-              "disputed",
-              "completed",
-            ])
-            .limit(1)
-            .maybeSingle();
-
-          if (!fundedOrder) {
-            await supabase
-              .from("listings")
-              .update({ status: "published", updated_at: now.toISOString() })
-              .eq("id", item.id)
-              .eq("status", "in_escrow");
-
-            results.unlocked_listings += 1;
-          }
-        }
+      if (error || typeof count !== "number") {
+        throw new Error(error?.message || "locked listing queue count is unavailable");
       }
-    } catch (step3Err: any) {
-      results.errors.push(`Step 3 error: ${step3Err?.message}`);
-        console.error("[housekeeping]", `Step 3 error: ${step3Err?.message}`);
+      // Most in-escrow listings are correctly held for funded orders. Count
+      // them for visibility, but do not turn a normal funded sale into a cron
+      // failure or imply that every locked listing is orphaned.
+      results.locked_listings_deferred = count;
+    } catch (error: any) {
+      reportError(`Step 4 failed: ${error?.message || "unknown"}`);
     }
 
-    // 5. Release held remainders whose recall window closed with no upheld claim.
-    //
-    // Confirmation now pays the seller 80% and holds the rest for a week, so
-    // without this step that money would sit in escrow forever. The RPC itself
-    // refuses while a claim is open and is idempotent, so a double run is safe.
+    // The legacy remainder RPC permits scheduled callers to release before
+    // its deadline and cannot atomically prove the current inspection/claim
+    // history from this separate HTTP read. Report due rows for review; never
+    // call it automatically until the deadline proof is enforced in the RPC.
     try {
-      const { data: windowedOrders } = await supabase
+      const { data: escrows, error, count } = await supabase
         .from("escrow_accounts")
-        .select("order_id, recall_deadline, held_amount")
+        .select("order_id, recall_deadline, held_amount", { count: "exact" })
         .eq("escrow_state", "recall_window")
         .not("recall_deadline", "is", null)
-        .lte("recall_deadline", now.toISOString());
-
-      for (const row of windowedOrders ?? []) {
-        try {
-          await escrowService.releaseRemainder(row.order_id, null);
-          results.recall_remainders_released += 1;
-        } catch (releaseErr: any) {
-          // An open claim makes this raise on purpose; that is a normal state,
-          // not an error worth failing the whole cron for.
-          const msg = String(releaseErr?.message || "");
-          if (!/claim is open|disputed/i.test(msg)) {
-            results.errors.push(`Recall remainder ${row.order_id}: ${msg}`);
-          }
-        }
+        .lte("recall_deadline", nowIso);
+      if (error || !Array.isArray(escrows) || count !== escrows.length) {
+        throw new Error(error?.message || "recall queue is incomplete");
       }
-    } catch (step5Err: any) {
-      results.errors.push(`Step 5 error: ${step5Err?.message}`);
-      console.error("[housekeeping]", `Step 5 error: ${step5Err?.message}`);
+      results.recall_remainders_deferred = escrows.length;
+      if (escrows.length > 0) {
+        reportError(`Step 5: ${escrows.length} recall remainder(s) due for operator reconciliation; none were released`);
+      }
+    } catch (error: any) {
+      reportError(`Step 5 failed: ${error?.message || "unknown"}`);
     }
 
-    // Report non-200 when a step failed: the previous version always returned
-    // success:true, so a permanently broken step (like the escrow auto-release
-    // 42703 above) looked healthy forever in the Vercel cron logs.
+    // Non-200 status makes partial failures visible to Vercel rather than
+    // implying that unverified cancellations/releases succeeded.
     return NextResponse.json(
-      {
-        success: results.errors.length === 0,
-        ran_at: now.toISOString(),
-        ...results,
-      },
+      { success: results.errors.length === 0, ran_at: nowIso, ...results },
       { status: results.errors.length === 0 ? 200 : 500 }
     );
-  } catch (err: any) {
-    console.error("Housekeeping cron error:", err);
+  } catch (error: any) {
+    console.error("Housekeeping cron error:", error);
     return NextResponse.json({ error: "Housekeeping job failed" }, { status: 500 });
   }
 }

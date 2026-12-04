@@ -1,6 +1,9 @@
 import { Metadata } from "next";
 import Link from "next/link";
 import { WhatsAppIcon } from "@/components/support/WhatsAppSupport";
+import { SupportMessageBuilder } from "@/components/support/SupportMessageBuilder";
+import { buildSupportWhatsAppUrl, SUPPORT_EMAIL, SUPPORT_WHATSAPP_CHANNEL_URL } from "@/lib/constants/support";
+import { getPlatformSettings } from "@/lib/settings/platformSettings";
 import {
   Mail,
   MessageCircle,
@@ -17,31 +20,34 @@ import {
 export const metadata: Metadata = {
   title: "Marketplace Help & Support Kenya",
   description:
-    "Get help with active marketplace orders, custom squad requests, marketplace swap proposals, tournaments, and buyer protection for eligible marketplace checkout orders from eFootballMarket Kenya.",
+    "Get help with active marketplace orders, existing swap-order reconciliation, custom squad requests, tournaments, and buyer protection for eligible marketplace checkout orders from eFootballMarket Kenya.",
   alternates: {
     canonical: "https://www.efootballmarket.co.ke/contact",
   },
 };
 
-export default function ContactPage() {
+export const revalidate = 60;
+
+export default async function ContactPage() {
+  const { escrowInspectionHours } = await getPlatformSettings();
   const serviceLaunchers = [
     {
       icon: Target,
       title: "Custom Squad Sourcing (3150+ OVR)",
       desc: "Tell our desk the exact Epics, Boosters, platform, and KES budget you want to find in seller-listed Kenyan squads. Listing details are seller-provided; any protected purchase must be placed from a published listing and paid through marketplace checkout.",
       actionLabel: "Request on WhatsApp",
-      href: `https://wa.me/254105472373?text=${encodeURIComponent(
-        "Hello Brian / eFootballMarket Desk, I want help finding a seller-listed Clean Konami ID squad. My platform, target OVR/Epics, and KES budget are:"
-      )}`,
+      href: buildSupportWhatsAppUrl(
+        "Hello eFootballMarket Desk, I want help finding a seller-listed Clean Konami ID squad. My platform, target OVR/Epics, and KES budget are:"
+      ),
       external: true,
     },
     {
       icon: ArrowLeftRight,
-      title: "Marketplace Swap Offers",
-      desc: "Browse squads marked open to swaps and send a proposal from a listing page. Proposals do not hold funds; buyer protection applies only to orders paid through marketplace checkout.",
-      actionLabel: "Browse Swap-Open Squads",
-      href: "/browse?swap=1",
-      external: false,
+      title: "Existing Swap Orders (Paused)",
+      desc: "New swap proposals, top-ups, and credential handovers are paused. If you already paid or shared credentials on a swap order, contact the Escrow Desk with the order number and any receipt for two-listing reconciliation.",
+      actionLabel: "Contact Escrow Desk",
+      href: buildSupportWhatsAppUrl("Hello eFootballMarket Escrow Desk, I need help with an existing swap order. My order number and any M-Pesa receipt are:"),
+      external: true,
     },
     {
       icon: Trophy,
@@ -64,9 +70,12 @@ export default function ContactPage() {
           Direct Services &amp; Support
         </h1>
         <p className="text-sm sm:text-base text-sx-muted leading-relaxed max-w-2xl">
-          Reach <strong>eFootballMarket support</strong> for active marketplace orders, M-Pesa Till <strong>1572931</strong> verification, custom squad requests, swap proposals, or scammer reports.
+          Reach <strong>eFootballMarket support</strong> for active marketplace orders, M-Pesa Till <strong>1572931</strong> verification, custom squad requests, existing swap-order reconciliation, or scammer reports.
         </p>
       </header>
+
+      {/* Interactive Support Builder + Quick Answers FAQ */}
+      <SupportMessageBuilder inspectionHours={escrowInspectionHours} />
 
       {/* Direct Concierge & Escrow Services Grid */}
       <section className="space-y-4">
@@ -135,7 +144,7 @@ export default function ContactPage() {
             </div>
             <div>
               <a
-                href="https://wa.me/254105472373"
+                href={buildSupportWhatsAppUrl()}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center justify-center gap-1.5 h-9 px-4 rounded-full bg-sx-green hover:bg-sx-green-hover text-white text-xs font-bold transition-colors"
@@ -144,7 +153,7 @@ export default function ContactPage() {
                 <span>Chat with support on WhatsApp</span>
               </a>
               <a
-                href="https://whatsapp.com/channel/0029VbE0fut1yT2AtW2Fr50h"
+                href={SUPPORT_WHATSAPP_CHANNEL_URL}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="mt-2 w-full inline-flex items-center justify-center gap-1.5 h-9 px-4 rounded-full border border-sx-green-border bg-sx-green-tint text-sx-green-text hover:brightness-[0.98] text-xs font-bold transition-all"
@@ -167,10 +176,10 @@ export default function ContactPage() {
             </div>
             <div>
               <a
-                href="mailto:support@efootballmarket.co.ke"
+                href={`mailto:${SUPPORT_EMAIL}`}
                 className="inline-flex items-center justify-center gap-1.5 h-9 px-4 rounded-full bg-sx-stone hover:bg-sx-elevated border border-sx-border text-sx-ink text-xs font-bold transition-colors"
               >
-                <span>support@efootballmarket.co.ke</span>
+                <span>{SUPPORT_EMAIL}</span>
               </a>
             </div>
           </div>
@@ -204,7 +213,7 @@ export default function ContactPage() {
             <span>Active Order Disputes &amp; Official Payment Rule</span>
           </h2>
           <p className="text-sx-muted leading-relaxed">
-            If an order is in its 24-hour inspection window, tap <strong>Open Dispute</strong> inside your{" "}
+            If an order is in its {escrowInspectionHours}-hour inspection window, tap <strong>Open Dispute</strong> inside your{" "}
             <Link href="/dashboard/buyer" className="text-sx-green-text hover:underline font-semibold">
               Buyer Order Room
             </Link>{" "}

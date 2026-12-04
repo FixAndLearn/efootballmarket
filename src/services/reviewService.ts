@@ -31,7 +31,7 @@ export async function getVerifiedSellerReviews(
   try {
     const client = hasServiceRoleKey()
       ? createAdminClient()
-      : createServerSupabaseClient();
+      : await createServerSupabaseClient();
 
     const byOrder = new Map<string, VerifiedSellerReview>();
 
@@ -68,13 +68,13 @@ export async function getVerifiedSellerReviews(
     if (buyerIds.length > 0) {
       const { data: buyers } = await client
         .from("profiles")
-        .select("id, username, first_name")
+        .select("id, username")
         .in("id", buyerIds);
 
       for (const b of buyers || []) {
         buyerMap.set(
           b.id,
-          maskBuyerHandle(b.username || b.first_name || "Buyer")
+          maskBuyerHandle(b.username || "Buyer")
         );
       }
     }

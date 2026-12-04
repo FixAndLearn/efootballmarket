@@ -16,23 +16,14 @@ import {
 } from "lucide-react";
 import { OtpCodeInput } from "@/components/auth/OtpCodeInput";
 import { GoogleSignInButton } from "@/components/auth/GoogleSignInButton";
-import { normalizePhoneNumber } from "@/lib/utils/phone";
+import { AuthBenefitsPanel } from "@/components/auth/AuthBenefitsPanel";
+import { isKenyanMobileNumber, normalizePhoneNumber } from "@/lib/utils/phone";
+import { evaluatePasswordPolicy } from "@/lib/security/passwordPolicy";
+import { getPostAuthPath, getSafeRedirectPath, isCompleteEmailCode, isSessionForEmail } from "@/lib/auth/flow";
+import { isEmailDerivedUsername, isReservedUsername } from "@/lib/profile/username";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useState, useEffect } from "react";
-
-function getSafeRedirectPath(raw: string | null): string {
-  const cleaned = (raw || "").trim();
-  if (
-    cleaned &&
-    cleaned.startsWith("/") &&
-    !cleaned.startsWith("//") &&
-    !cleaned.includes("\\")
-  ) {
-    return cleaned;
-  }
-  return "/dashboard/buyer";
-}
 
 function getCurrentAppOrigin(): string {
   if (typeof window !== "undefined" && window.location?.origin) {
@@ -44,7 +35,14 @@ function getCurrentAppOrigin(): string {
 function RegisterForm() {
   const searchParams = useSearchParams();
   const redirect = getSafeRedirectPath(searchParams.get("redirect"));
-  const refParam = searchParams.get("ref");
+  const rawRef = searchParams.get("ref") || "";
+  const refParam = /^[a-z0-9_-]{3,50}$/i.test(rawRef) ? rawRef : "";
+  const messageParam = searchParams.get("message");
+  const [referral, setReferral] = useState<{ code: string; state: "checking" | "verified" | "error"; name: string; message: string } | null>(null);
+  // A client-side query-param change must not reuse a verified result (or a
+  // signed cookie promise) from a different inviter while its fetch is pending.
+  const activeReferral = rawRef && refParam && referral?.code === refParam ? referral : null;
+  const referralState = !rawRef ? null : !refParam ? "error" : activeReferral?.state || "checking";
 
   const [fullName, setFullName] = useState("");
   const [username, setUsername] = useState("");
@@ -52,9 +50,22 @@ function RegisterForm() {
   const [phoneNumber, setPhoneNumber] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [termsAccepted, setTermsAccepted] = useState(true);
+  const [termsAccepted, setTermsAccepted] = useState(false);
+  const [ageConfirmed, setAgeConfirmed] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(
+    messageParam === "auth-callback-failed"
+      ? "Google sign-up could not complete. Please try again, or register with email."
+      : messageParam === "google-consent-required"
+      ? "Please confirm the Terms and that you are 18 or older before finishing Google sign-up."
+      : messageParam === "google-account-not-found"
+      ? "No eFootballMarket profile is set up for that Google account yet. Please use Sign up with Google to finish creating your account."
+      : messageParam === "google-profile-check-failed"
+      ? "We couldn’t verify your eFootballMarket profile. Please try signing up with Google again in a moment."
+      : messageParam === "google-profile-setup-failed"
+      ? "Google verified your account, but profile setup did not finish. Please try Sign up with Google again to complete registration."
+      : ""
+  );
   const [emailConfirmationSent, setEmailConfirmationSent] = useState(false);
 
   const [code, setCode] = useState("");
@@ -62,6 +73,28 @@ function RegisterForm() {
   const [resendCooldown, setResendCooldown] = useState(45);
   const [resending, setResending] = useState(false);
   const [resendMessage, setResendMessage] = useState("");
+
+  // Resolve the inviter and set a signed, HttpOnly first-signup cookie BEFORE
+  // email signup or the offsite Google redirect. An arbitrary ?ref= is never
+  // presented as a confirmed inviter.
+  useEffect(() => {
+    if (!rawRef) return;
+    if (!refParam) { setReferral({ code: rawRef, state: "error", name: "", message: "This invitation code is invalid." }); return; }
+    const controller = new AbortController();
+    setReferral({ code: refParam, state: "checking", name: "", message: "" });
+    fetch("/api/invite/capture", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: refParam }), signal: controller.signal,
+    }).then(async (response) => {
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || "Could not verify this invitation.");
+      if (!result.valid || !result.inviterName) throw new Error("Invalid invitation response.");
+      if (!controller.signal.aborted) setReferral({ code: refParam, state: "verified", name: result.inviterName, message: "" });
+    }).catch((error) => {
+      if (!controller.signal.aborted) setReferral({ code: refParam, state: "error", name: "", message: error instanceof Error ? error.message : "Invite verification failed." });
+    });
+    return () => controller.abort();
+  }, [rawRef, refParam]);
 
   // Restore pending OTP state if mobile browser reloaded the tab while user checked Gmail
   useEffect(() => {
@@ -100,26 +133,42 @@ function RegisterForm() {
   }) => {
     try {
       sessionStorage.removeItem("efm_pending_signup");
-      await fetch("/api/auth/sync-profile", {
+    } catch {
+      // Storage is optional; keep profile sync going.
+    }
+
+    let needsProfileCompletion: boolean | null = null;
+    try {
+      const response = await fetch("/api/auth/sync-profile", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload || {}),
-      }).catch(() => {});
+      });
+      const result = await response.json().catch(() => ({}));
+      if (response.ok && result.success === true && typeof result.needsProfileCompletion === "boolean") {
+        needsProfileCompletion = result.needsProfileCompletion;
+      }
     } catch {
-      // Non-blocking
+      // The signed-in user can retry setup from Profile rather than bypassing it.
     }
-    window.location.assign(redirect);
+
+    window.location.assign(getPostAuthPath(redirect, needsProfileCompletion));
   };
 
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (rawRef && referralState !== "verified") {
+      setError("Verify this invitation first, or register without a referral link.");
+      return;
+    }
     setLoading(true);
     setError("");
 
     const normalizedEmail = email.trim().toLowerCase();
 
-    if (password.length < 8) {
-      setError("Password must be at least 8 characters.");
+    const passwordCheck = evaluatePasswordPolicy(password);
+    if (!passwordCheck.isValid) {
+      setError(passwordCheck.firstError || "Please choose a stronger password.");
       setLoading(false);
       return;
     }
@@ -130,20 +179,35 @@ function RegisterForm() {
       return;
     }
 
+    if (!ageConfirmed) {
+      setError("You must confirm that you are 18 or older to create an account.");
+      setLoading(false);
+      return;
+    }
+
     const normalized = normalizePhoneNumber(phoneNumber);
-    if (!normalized.isValid) {
+    if (!isKenyanMobileNumber(phoneNumber)) {
       setError("Please enter a valid Kenyan number (e.g. 0712345678 or +254712345678).");
       setLoading(false);
       return;
     }
 
     const nameParts = fullName.trim().split(/\s+/);
-    const firstName = nameParts[0] || "Trader";
-    const lastName = nameParts.slice(1).join(" ") || "";
-    const cleanUsername = username.toLowerCase().trim().replace(/[^a-z0-9_-]/g, "");
-
-    if (cleanUsername.length < 3) {
-      setError("Username must be at least 3 characters (letters, numbers, underscores).");
+    const firstName = nameParts[0] || "";
+    const lastName = nameParts.slice(1).join(" ");
+    if (!firstName || firstName.length > 60 || lastName.length > 60) {
+      setError("Please enter your name (up to 60 characters for each part).");
+      setLoading(false);
+      return;
+    }
+    const cleanUsername = username.toLowerCase().trim();
+    if (!/^[a-z0-9_-]{3,24}$/.test(cleanUsername)) {
+      setError("Username must be 3–24 characters using letters, numbers, underscores or hyphens.");
+      setLoading(false);
+      return;
+    }
+    if (isReservedUsername(cleanUsername) || isEmailDerivedUsername(cleanUsername, normalizedEmail)) {
+      setError("Choose a different public username; staff names and your email address are not allowed.");
       setLoading(false);
       return;
     }
@@ -165,6 +229,8 @@ function RegisterForm() {
             last_name: lastName,
             username: cleanUsername,
             phone_number: internationalPhone,
+            terms_accepted_at: new Date().toISOString(),
+            age_confirmed_at: new Date().toISOString(),
           },
         },
       });
@@ -191,22 +257,11 @@ function RegisterForm() {
         return;
       }
 
-      try {
-        fetch("/api/auth/register-alert", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            username: cleanUsername,
-            email: normalizedEmail,
-            phoneNumber: internationalPhone,
-          }),
-        }).catch(() => {});
-      } catch {
-        // Non-blocking
-      }
-
       // Case A: Supabase returned an active session immediately (email auto-confirm enabled)
       if (authData.session) {
+        if (!isSessionForEmail(authData.session, normalizedEmail)) {
+          throw new Error("Registration returned a session for a different email. Please sign in again.");
+        }
         await syncProfileAndNavigate({
           username: cleanUsername,
           firstName,
@@ -241,8 +296,8 @@ function RegisterForm() {
 
   const handleVerifyCode = async (codeToVerify?: string) => {
     const token = (codeToVerify || code).trim();
-    if (token.length < 6 || token.length > 8) {
-      setError("Please enter the complete verification code from your email.");
+    if (!isCompleteEmailCode(token)) {
+      setError("Please enter the complete 8-digit code from your email.");
       return;
     }
 
@@ -271,9 +326,27 @@ function RegisterForm() {
       if (verifyErr) {
         throw new Error(verifyErr.message || "Invalid or expired verification code.");
       }
+      if (data?.session && !isSessionForEmail(data.session, normalizedEmail)) {
+        throw new Error("The verification session does not match this email. Please sign in again.");
+      }
 
       if (!data?.session && password) {
-        await supabase.auth.signInWithPassword({ email: normalizedEmail, password });
+        const { data: signInData, error: passwordSignInError } = await supabase.auth.signInWithPassword({
+          email: normalizedEmail,
+          password,
+        });
+        if (passwordSignInError || !isSessionForEmail(signInData.session, normalizedEmail)) {
+          throw new Error(
+            "Your email was verified, but automatic sign-in failed. Please return to Sign In and use your password."
+          );
+        }
+      }
+
+      const { data: verifiedUser, error: userError } = await supabase.auth.getUser();
+      if (userError || verifiedUser.user?.email?.trim().toLowerCase() !== normalizedEmail) {
+        throw new Error(
+          "Your email was verified, but no matching sign-in session was created. Please use Sign In to continue."
+        );
       }
 
       const nameParts = fullName.trim().split(/\s+/);
@@ -375,7 +448,7 @@ function RegisterForm() {
           size="lg"
           onClick={() => handleVerifyCode()}
           isLoading={verifying}
-          disabled={code.length < 6 || verifying}
+          disabled={!isCompleteEmailCode(code) || verifying}
           className="w-full font-bold"
         >
           Verify &amp; Start Trading
@@ -448,14 +521,25 @@ function RegisterForm() {
         </div>
       )}
 
-      {refParam && (
-        <div className="p-3 rounded-xl bg-sx-green-tint border border-sx-green-border text-xs text-sx-green-text">
-          Invited by <strong className="font-bold">@{refParam}</strong>
+      {rawRef && (
+        <div role={referralState === "error" ? "alert" : "status"} className={`rounded-xl border p-3 text-xs ${referralState === "error" ? "border-sx-red-border bg-sx-red-tint text-sx-red-text" : "border-sx-green-border bg-sx-green-tint text-sx-green-text"}`}>
+          {referralState === "checking" ? "Verifying invitation…" : referralState === "verified" ? <>Invited by <strong>@{activeReferral?.name}</strong>. Credit is recorded only after a new account verifies its email.</> : <>{activeReferral?.message || "This invitation code is invalid."} <button type="button" className="font-bold underline" onClick={() => window.location.reload()}>Retry</button> or <Link href="/register" className="font-bold underline">register without using this link</Link>.</>}
         </div>
       )}
 
       {/* 1-Tap Google Registration */}
-      <GoogleSignInButton redirect={redirect} label="Sign up with Google" />
+      <GoogleSignInButton
+        redirect={redirect}
+        label="Sign up with Google"
+        intent="signup"
+        consentConfirmed={termsAccepted && ageConfirmed}
+        disabled={!termsAccepted || !ageConfirmed || Boolean(rawRef && referralState !== "verified")}
+      />
+      {(!termsAccepted || !ageConfirmed) && (
+        <p className="text-center text-[11px] text-sx-muted">
+          Accept the Terms and confirm you are 18 or older below to continue with Google.
+        </p>
+      )}
 
       <div className="relative flex items-center justify-center">
         <div className="border-t border-sx-border w-full" />
@@ -534,12 +618,15 @@ function RegisterForm() {
             id="register-password"
             type={showPassword ? "text" : "password"}
             autoComplete="new-password"
-            placeholder="Create strong password"
+            placeholder="8+ chars, A-Z, a-z, 0-9, symbol"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             leftIcon={<Lock className="w-4 h-4" />}
             required
           />
+          <p className="text-[11px] text-sx-muted mt-1">
+            Must be 8+ characters with uppercase, lowercase, a number, and a symbol (e.g. @, !, #).
+          </p>
         </div>
 
         <label className="flex items-start gap-2.5 pt-1 cursor-pointer">
@@ -572,7 +659,19 @@ function RegisterForm() {
           </span>
         </label>
 
-        <Button type="submit" variant="primary" size="lg" className="w-full font-bold" isLoading={loading}>
+        <label className="flex items-start gap-2.5 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={ageConfirmed}
+            onChange={(e) => setAgeConfirmed(e.target.checked)}
+            className="mt-0.5 w-4 h-4 shrink-0 rounded bg-sx-canvas border-sx-border-strong text-sx-green focus:ring-sx-green"
+          />
+          <span className="text-xs text-sx-muted leading-relaxed">
+            I confirm that I am 18 years of age or older.
+          </span>
+        </label>
+
+        <Button type="submit" variant="primary" size="lg" className="w-full font-bold" isLoading={loading} disabled={Boolean(rawRef && referralState !== "verified")}>
           Create Account
         </Button>
       </form>
@@ -595,9 +694,16 @@ function RegisterForm() {
 export default function RegisterPage() {
   return (
     <div className="flex-1 w-full flex items-center justify-center px-4 py-8 sm:py-12">
-      <Suspense fallback={<div className="text-sx-muted text-sm py-12">Loading registration...</div>}>
-        <RegisterForm />
-      </Suspense>
+      <div className="w-full max-w-5xl grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+        <div className="lg:col-span-6 flex justify-center">
+          <Suspense fallback={<div className="text-sx-muted text-sm py-12">Loading registration...</div>}>
+            <RegisterForm />
+          </Suspense>
+        </div>
+        <div className="lg:col-span-6">
+          <AuthBenefitsPanel mode="register" />
+        </div>
+      </div>
     </div>
   );
 }

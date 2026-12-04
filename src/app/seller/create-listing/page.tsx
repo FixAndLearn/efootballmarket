@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/Button";
@@ -8,8 +8,20 @@ import { DetailTabLink } from "@/components/ui/DetailTabLink";
 import { Input } from "@/components/ui/Input";
 import { useAuth } from "@/hooks/useAuth";
 import { watermarkSquadImage } from "@/lib/utils/watermark";
-import { calculateEscrowCommission } from "@/lib/utils/commission";
+import { calculateEscrowCommission, formatCommissionSchedule } from "@/lib/utils/commission";
 import { getShortPlatformLabel, getShortPlaystyleLabel } from "@/lib/utils";
+import {
+  computeCanvasImageFingerprint,
+  parseEfootballSquadText,
+} from "@/lib/marketplace/screenshotAnalyzer";
+import { FairValueMeter } from "@/components/marketplace/FairValueMeter";
+import { ShareStatusCardButton } from "@/components/marketplace/ShareStatusCardButton";
+import {
+  POPULAR_META_MANAGERS,
+  POPULAR_META_PLAYERS,
+  POPULAR_SWAP_PRESETS,
+  suggestCanonicalListingText,
+} from "@/lib/marketplace/listingFilters";
 import {
   ArrowLeft,
   ShieldCheck,
@@ -21,8 +33,8 @@ import {
   Star,
   CheckCircle2,
   Sparkles,
-  TrendingUp,
   Repeat2,
+  Lock,
 } from "lucide-react";
 
 interface UploadedImage {
@@ -66,40 +78,20 @@ const PHOTO_SLOT_LABELS = [
   },
 ];
 
-function estimateKenyanSquadRange(opts: {
-  ovr: number;
-  epics: number;
-  coins: number;
-}): { low: number; mid: number; high: number } | null {
-  const { ovr, epics, coins } = opts;
-  if (!ovr || ovr < 2000) return null;
-
-  let base = 900;
-  if (ovr >= 3250) base = 6500;
-  else if (ovr >= 3220) base = 4800;
-  else if (ovr >= 3190) base = 3600;
-  else if (ovr >= 3150) base = 2600;
-  else if (ovr >= 3100) base = 1800;
-  else if (ovr >= 3050) base = 1300;
-
-  const epicValue = Math.min(epics, 35) * 320;
-  const coinValue = Math.floor(Math.min(coins, 25000) * 0.65);
-
-  const midRaw = base + epicValue + coinValue;
-  const mid = Math.round(midRaw / 100) * 100;
-  const low = Math.max(500, Math.round((mid * 0.82) / 100) * 100);
-  const high = Math.round((mid * 1.2) / 100) * 100;
-
-  return { low, mid, high };
-}
-
 export default function CreateListingPage() {
   const router = useRouter();
   const { isAuthenticated, loading: authLoading, displayName } = useAuth();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [loading, setLoading] = useState(false);
+  const [savingDraft, setSavingDraft] = useState(false);
   const [error, setError] = useState("");
+  const [submissionResult, setSubmissionResult] = useState<{
+    id: string;
+    status: "pending_review" | "draft";
+    notificationCreated: boolean;
+  } | null>(null);
+  const [platformFeePercent, setPlatformFeePercent] = useState(5);
 
   const [title, setTitle] = useState("");
   const [price, setPrice] = useState("");
@@ -114,7 +106,26 @@ export default function CreateListingPage() {
   const [sellerNotes, setSellerNotes] = useState("");
   const [allowsSwap, setAllowsSwap] = useState(false);
   const [swapPreferences, setSwapPreferences] = useState("");
+  const [konamiStatus, setKonamiStatus] = useState<"unlinked" | "linked_changeable">("unlinked");
   const [cleanIdConfirmed, setCleanIdConfirmed] = useState(true);
+  const [draftHydrated, setDraftHydrated] = useState(false);
+
+  const DRAFT_STORAGE_KEY = "efm_create_listing_draft_v1";
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/settings/public")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && data && typeof data.platformFeePercent === "number") {
+          setPlatformFeePercent(data.platformFeePercent);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -124,6 +135,40 @@ export default function CreateListingPage() {
     const qpEpics = params.get("epics");
     const qpCoins = params.get("coins");
     const qpPlatform = params.get("platform");
+    const hasQueryOverrides = Boolean(qpPrice || qpOvr || qpEpics || qpCoins || qpPlatform);
+
+    if (!hasQueryOverrides) {
+      try {
+        const rawDraft = window.sessionStorage.getItem(DRAFT_STORAGE_KEY);
+        if (rawDraft) {
+          const parsed = JSON.parse(rawDraft);
+          if (parsed && typeof parsed === "object") {
+            if (typeof parsed.title === "string") setTitle(parsed.title);
+            if (typeof parsed.price === "string") setPrice(parsed.price);
+            if (typeof parsed.platform === "string" && PLATFORMS.some((p) => p.id === parsed.platform)) {
+              setPlatform(parsed.platform);
+            }
+            if (typeof parsed.overallStrength === "string") setOverallStrength(parsed.overallStrength);
+            if (typeof parsed.epicCount === "string") setEpicCount(parsed.epicCount);
+            if (typeof parsed.coinBalance === "string") setCoinBalance(parsed.coinBalance);
+            if (typeof parsed.managerName === "string") setManagerName(parsed.managerName);
+            if (typeof parsed.formation === "string") setFormation(parsed.formation);
+            if (typeof parsed.playstyle === "string") setPlaystyle(parsed.playstyle);
+            if (typeof parsed.keyPlayersInput === "string") setKeyPlayersInput(parsed.keyPlayersInput);
+            if (typeof parsed.sellerNotes === "string") setSellerNotes(parsed.sellerNotes);
+            // Old saved drafts may advertise swaps. New proposals are paused;
+            // do not restore that preference into a purchase-only listing.
+            setAllowsSwap(false);
+            if (typeof parsed.swapPreferences === "string") setSwapPreferences(parsed.swapPreferences);
+            if (parsed.konamiStatus === "unlinked" || parsed.konamiStatus === "linked_changeable") {
+              setKonamiStatus(parsed.konamiStatus);
+            }
+          }
+        }
+      } catch {
+        // Ignore storage errors
+      }
+    }
 
     if (qpPrice && /^\d+$/.test(qpPrice)) setPrice(qpPrice);
     if (qpOvr && /^\d+$/.test(qpOvr)) setOverallStrength(qpOvr);
@@ -135,26 +180,128 @@ export default function CreateListingPage() {
     ) {
       setPlatform(qpPlatform);
     }
+    setDraftHydrated(true);
   }, []);
+
+  useEffect(() => {
+    if (!draftHydrated || submissionResult || typeof window === "undefined") return;
+    try {
+      window.sessionStorage.setItem(
+        DRAFT_STORAGE_KEY,
+        JSON.stringify({
+          title,
+          price,
+          platform,
+          overallStrength,
+          epicCount,
+          coinBalance,
+          managerName,
+          formation,
+          playstyle,
+          keyPlayersInput,
+          sellerNotes,
+          allowsSwap,
+          swapPreferences,
+          konamiStatus,
+        })
+      );
+    } catch {
+      // Ignore quota/private-mode storage issues
+    }
+  }, [
+    draftHydrated,
+    submissionResult,
+    title,
+    price,
+    platform,
+    overallStrength,
+    epicCount,
+    coinBalance,
+    managerName,
+    formation,
+    playstyle,
+    keyPlayersInput,
+    sellerNotes,
+    allowsSwap,
+    swapPreferences,
+    konamiStatus,
+  ]);
 
   const [images, setImages] = useState<UploadedImage[]>([]);
   const [uploadingImages, setUploadingImages] = useState(false);
   const [uploadError, setUploadError] = useState("");
   const [isDragOver, setIsDragOver] = useState(false);
+  const [ocrAutoFilledFields, setOcrAutoFilledFields] = useState<string[]>([]);
+  const [linkDataAutoVerified, setLinkDataAutoVerified] = useState(false);
+  const [pastePanelOpen, setPastePanelOpen] = useState(false);
+  const [pasteText, setPasteText] = useState("");
+
+  const applyExtractedSquadFacts = (
+    facts: ReturnType<typeof parseEfootballSquadText>,
+    overwriteTyped = false
+  ) => {
+    const filled: string[] = [];
+
+    if (facts.overallTeamStrength && (overwriteTyped || !overallStrength)) {
+      setOverallStrength(String(facts.overallTeamStrength));
+      filled.push(`${facts.overallTeamStrength} OVR`);
+    }
+    if (facts.epicPlayersCount && (overwriteTyped || !epicCount)) {
+      setEpicCount(String(facts.epicPlayersCount));
+      filled.push(`${facts.epicPlayersCount} Epics`);
+    }
+    if (facts.coinBalance && (overwriteTyped || !coinBalance)) {
+      setCoinBalance(String(facts.coinBalance));
+      filled.push(`${facts.coinBalance.toLocaleString()} Coins`);
+    }
+    if (facts.priceKes && (overwriteTyped || !price)) {
+      setPrice(String(facts.priceKes));
+      filled.push(`KES ${facts.priceKes.toLocaleString()}`);
+    }
+    if (facts.platform && overwriteTyped) {
+      setPlatform(facts.platform);
+      filled.push(getShortPlatformLabel(facts.platform));
+    }
+    if (facts.playstyle) {
+      setPlaystyle(facts.playstyle);
+      const playstyleLabel = getShortPlaystyleLabel(facts.playstyle);
+      if (playstyleLabel) filled.push(playstyleLabel);
+    }
+    if (facts.formation) {
+      setFormation(facts.formation);
+      filled.push(facts.formation);
+    }
+    if (facts.managerName && (overwriteTyped || !managerName)) {
+      setManagerName(facts.managerName);
+      filled.push(facts.managerName);
+    }
+    if (facts.konamiIdStatus) {
+      setKonamiStatus(facts.konamiIdStatus);
+      if (facts.linkVerifiedNotLinked) {
+        setLinkDataAutoVerified(true);
+        filled.push("Link Data = Not Linked");
+      }
+    }
+    if (facts.keyPlayers.length > 0) {
+      const existing = keyPlayersInput
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const merged = Array.from(new Set([...existing, ...facts.keyPlayers]));
+      if (merged.length > existing.length) {
+        setKeyPlayersInput(merged.join(", "));
+        filled.push(`${facts.keyPlayers.slice(0, 3).join(", ")}`);
+      }
+    }
+
+    if (filled.length > 0) {
+      setOcrAutoFilledFields((prev) => Array.from(new Set([...prev, ...filled])));
+    }
+  };
 
   const numericPrice = Number(price) || 0;
-  const platformFee = numericPrice >= 100 ? calculateEscrowCommission(numericPrice) : 0;
+  const platformFee = numericPrice >= 100 ? calculateEscrowCommission(numericPrice, platformFeePercent) : 0;
   const sellerNet = Math.max(0, numericPrice - platformFee);
-
-  const valuationHint = useMemo(
-    () =>
-      estimateKenyanSquadRange({
-        ovr: Number(overallStrength) || 0,
-        epics: Number(epicCount) || 0,
-        coins: Number(coinBalance) || 0,
-      }),
-    [overallStrength, epicCount, coinBalance]
-  );
 
   const buildSuggestedHeadline = () => {
     const ovr = Number(overallStrength) || 3150;
@@ -192,6 +339,25 @@ export default function CreateListingPage() {
     (/^\d{3,4}(\s*\+?\s*(ovr|strength))?$/i.test(title.trim()) ||
       title.trim().length <= 5);
 
+  const selectedPlayerList = keyPlayersInput
+    .split(",")
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const selectedPlayerSet = new Set(selectedPlayerList.map((p) => p.toLowerCase()));
+  const playersTypoSuggestion = suggestCanonicalListingText(keyPlayersInput);
+  const managerTypoSuggestion = suggestCanonicalListingText(managerName);
+
+  const toggleQuickPlayer = (player: string) => {
+    const lower = player.toLowerCase();
+    if (selectedPlayerSet.has(lower)) {
+      const next = selectedPlayerList.filter((p) => p.toLowerCase() !== lower);
+      setKeyPlayersInput(next.join(", "));
+    } else {
+      const next = [...selectedPlayerList, player];
+      setKeyPlayersInput(next.join(", "));
+    }
+  };
+
   const handleFilesUpload = async (fileList: FileList | File[]) => {
     if (!fileList || fileList.length === 0) return;
     setUploadError("");
@@ -209,13 +375,17 @@ export default function CreateListingPage() {
       const validTypes = ["image/jpeg", "image/png", "image/webp", "image/jpg"];
       const newUploaded: UploadedImage[] = [];
 
-      for (const file of filesToUpload) {
+      for (let i = 0; i < filesToUpload.length; i++) {
+        const file = filesToUpload[i];
         if (!validTypes.includes(file.type.toLowerCase())) {
           throw new Error(`"${file.name}" is unsupported. Upload PNG, JPG, or WebP.`);
         }
         if (file.size > 10 * 1024 * 1024) {
           throw new Error(`"${file.name}" exceeds the 10MB limit.`);
         }
+
+        // Compute pre-watermark perceptual dHash fingerprint before upload
+        const fp = await computeCanvasImageFingerprint(file).catch(() => null);
 
         let processedFile = file;
         try {
@@ -229,6 +399,9 @@ export default function CreateListingPage() {
 
         const formData = new FormData();
         formData.append("file", processedFile);
+        if (fp?.dhashBits) formData.append("dhashBits", fp.dhashBits);
+        if (fp?.width) formData.append("width", String(fp.width));
+        if (fp?.height) formData.append("height", String(fp.height));
 
         const res = await fetch("/api/upload", {
           method: "POST",
@@ -272,8 +445,7 @@ export default function CreateListingPage() {
     });
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitListing = async (targetStatus: "pending_review" | "draft") => {
     setError("");
 
     const ovr = Number(overallStrength);
@@ -297,19 +469,25 @@ export default function CreateListingPage() {
       return;
     }
 
-    if (!cleanIdConfirmed) {
-      setError(
-        "Confirm that your squad uses a Clean Konami ID with Google Play / Apple Game Center unlinked."
-      );
-      return;
+    if (targetStatus === "pending_review") {
+      if (!cleanIdConfirmed) {
+        setError(
+          "Confirm that your squad uses a Clean Konami ID with Google Play / Apple Game Center unlinked."
+        );
+        return;
+      }
+
+      if (images.length < 3) {
+        setError("Upload all 3 requested in-game screenshots so buyers can review the squad and account-link status, or save as a Draft first.");
+        return;
+      }
     }
 
-    if (images.length < 3) {
-      setError("Upload all 3 requested in-game screenshots so buyers can review the squad and account-link status.");
-      return;
+    if (targetStatus === "draft") {
+      setSavingDraft(true);
+    } else {
+      setLoading(true);
     }
-
-    setLoading(true);
 
     try {
       const keyPlayersArray = keyPlayersInput
@@ -348,18 +526,39 @@ export default function CreateListingPage() {
           formation: formation.trim() || null,
           manager_name: managerName.trim() || null,
           key_players_list: keyPlayersArray,
-          konami_id_status: "unlinked",
-          linked_email_status: "transferable_full_access",
-          allows_swap: allowsSwap,
-          swap_preferences: allowsSwap ? swapPreferences.trim() || null : null,
-          status: "published",
+          konami_id_status: konamiStatus,
+          linked_email_status:
+            konamiStatus === "unlinked"
+              ? "buyer_email_bindable"
+              : "transferable_full_access",
+          allows_swap: false,
+          swap_preferences: null,
+          status: targetStatus,
           image_urls: images.map((img) => img.url),
         }),
       });
 
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.error || "Failed to publish listing");
+        throw new Error(data.error || "Failed to save listing");
+      }
+
+      if (typeof window !== "undefined") {
+        try {
+          window.sessionStorage.removeItem(DRAFT_STORAGE_KEY);
+        } catch {
+          // ignore
+        }
+      }
+
+      if (data.listing?.id && (data.listing.status === "pending_review" || data.listing.status === "draft")) {
+        setSubmissionResult({
+          id: data.listing.id,
+          status: data.listing.status,
+          notificationCreated: data.reviewNotificationCreated === true,
+        });
+        router.refresh();
+        return;
       }
 
       if (data.listing?.id) {
@@ -372,7 +571,13 @@ export default function CreateListingPage() {
       setError(err.message || "Something went wrong while publishing.");
     } finally {
       setLoading(false);
+      setSavingDraft(false);
     }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitListing("pending_review");
   };
 
   if (authLoading) {
@@ -393,7 +598,7 @@ export default function CreateListingPage() {
           Sign in to List Your Squad
         </h1>
         <p className="text-sm text-sx-muted leading-relaxed">
-          Create a free account in 20 seconds. After the buyer confirms release or an uncontested inspection ends, net sale proceeds are credited to your available balance. You can submit a separate M-Pesa withdrawal request; it is reviewed manually and processing time varies. Track its status in Seller Earnings or contact support.
+          Create a free account to draft your squad. For an eligible purchase, a verified buyer confirmation without an open dispute can credit 80% of net seller proceeds to the available balance; the remaining 20% stays held for recovery review. An inspection timer alone does not release funds. New M-Pesa withdrawal requests are paused while payout reconciliation is reviewed. A balance credit is not an M-Pesa transfer; see Seller Earnings or contact the Escrow Desk.
         </p>
         <div className="flex flex-col sm:flex-row gap-3 justify-center pt-2">
           <Link
@@ -409,6 +614,77 @@ export default function CreateListingPage() {
             Create Free Account
           </Link>
         </div>
+      </div>
+    );
+  }
+
+  if (submissionResult) {
+    const isDraftSaved = submissionResult.status === "draft";
+    return (
+      <div className="max-w-2xl mx-auto px-4 sm:px-6 py-10 sm:py-14 w-full">
+        <section className="rounded-3xl border border-sx-green-border bg-sx-subtle p-6 sm:p-8 space-y-5">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-sx-green-border bg-sx-green-tint text-sx-green-text">
+            <CheckCircle2 className="h-7 w-7" />
+          </div>
+          <div className="text-center space-y-2">
+            <p className="text-xs font-bold uppercase tracking-wider text-sx-green-text">
+              {isDraftSaved ? "Draft saved" : "Submission received"}
+            </p>
+            <h1 className="text-2xl sm:text-3xl font-extrabold text-sx-ink font-display">
+              {isDraftSaved ? "Your squad draft is saved" : "Your squad is under review"}
+            </h1>
+            <p className="text-sm leading-relaxed text-sx-muted">
+              {isDraftSaved
+                ? "Your listing is saved privately as a draft in your Seller Hub. Upload all 3 screenshots and submit it for review whenever you are ready."
+                : "Your listing is not visible in Browse yet. An admin will review it. We'll add a notification to your inbox when it is approved and published, or if changes are needed."}
+            </p>
+          </div>
+
+          <div className="rounded-2xl border border-sx-border bg-sx-canvas p-4 text-sm leading-relaxed text-sx-ink-soft">
+            {isDraftSaved ? (
+              <p>Open Edit Listing anytime to attach screenshots and submit this squad to the moderation queue.</p>
+            ) : submissionResult.notificationCreated ? (
+              <p>Your review update will appear in the Notifications Center. Browser pop-ups also work if you enabled them and the site is open in your browser.</p>
+            ) : (
+              <p>Your listing is queued. We couldn&apos;t save the initial inbox notice this time, so check your Seller Hub for its review status.</p>
+            )}
+            <p className="mt-2 text-xs text-sx-muted">Listing reference: <span className="font-mono">{submissionResult.id}</span></p>
+          </div>
+
+          <div className="rounded-2xl border border-sx-green-border bg-sx-green-tint/70 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <p className="text-xs font-bold text-sx-green-text uppercase tracking-wider">
+                Stand out to M-Pesa buyers
+              </p>
+              <p className="text-xs text-sx-ink-soft">
+                Verified sellers display the ID &amp; Phone Checked badge on every squad card. Takes ~2 minutes.
+              </p>
+            </div>
+            <Link
+              href="/seller/verification"
+              className="inline-flex min-h-10 shrink-0 items-center justify-center rounded-xl bg-sx-green px-4 text-xs font-bold text-white hover:bg-sx-green-hover"
+            >
+              Verify Seller ID &rarr;
+            </Link>
+          </div>
+
+          <div className="flex flex-col sm:flex-row justify-center gap-3 flex-wrap">
+            <ShareStatusCardButton
+              listingId={submissionResult.id}
+              squadLabel={buildSuggestedHeadline()}
+              variant="primary"
+            />
+            <Link href="/notifications" className="inline-flex min-h-11 items-center justify-center rounded-xl border border-sx-border-strong bg-sx-canvas px-5 text-sm font-bold text-sx-ink hover:bg-sx-stone">
+              Open Notifications
+            </Link>
+            <Link href="/dashboard/seller" className="inline-flex min-h-11 items-center justify-center rounded-xl border border-sx-border-strong bg-sx-canvas px-5 text-sm font-bold text-sx-ink hover:bg-sx-stone">
+              Go to Seller Hub
+            </Link>
+            <Link href={`/seller/edit-listing/${submissionResult.id}`} className="inline-flex min-h-11 items-center justify-center rounded-xl border border-sx-border bg-sx-canvas px-5 text-sm font-semibold text-sx-ink-soft hover:text-sx-ink">
+              Edit Listing
+            </Link>
+          </div>
+        </section>
       </div>
     );
   }
@@ -561,6 +837,62 @@ export default function CreateListingPage() {
             <p className="text-xs text-sx-red-text font-medium">{uploadError}</p>
           )}
 
+          {(ocrAutoFilledFields.length > 0 || linkDataAutoVerified) && (
+            <div className="rounded-lg bg-sx-green-tint border border-sx-green-border px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-sx-green-text font-semibold">
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  Auto-detected from caption:{" "}
+                  <strong className="text-sx-ink">{ocrAutoFilledFields.join(" · ")}</strong>
+                </span>
+              </div>
+              {linkDataAutoVerified && (
+                <span className="px-2 py-0.5 rounded-full bg-sx-green text-white text-[10px] font-bold">
+                  Link Data = Not Linked ✓
+                </span>
+              )}
+            </div>
+          )}
+
+          <div className="rounded-lg bg-sx-canvas border border-sx-border p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-sx-ink flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-sx-green-text" />
+                <span>Already wrote a WhatsApp or TikTok squad caption?</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setPastePanelOpen((prev) => !prev)}
+                className="text-xs font-bold text-sx-green-text hover:underline cursor-pointer"
+              >
+                {pastePanelOpen ? "Hide" : "Smart-Paste Caption →"}
+              </button>
+            </div>
+            {pastePanelOpen && (
+              <div className="space-y-2 pt-1">
+                <textarea
+                  rows={2}
+                  value={pasteText}
+                  onChange={(e) => setPasteText(e.target.value)}
+                  placeholder="e.g. 3225 OVR Quick Counter Android, 18 Epics (Gullit, Vieira, Maldini), 950 coins, Xabi Alonso, Not Linked, KES 3,500"
+                  className="w-full rounded-md bg-sx-subtle border border-sx-border-strong p-2.5 text-xs text-sx-ink placeholder:text-sx-muted focus:outline-none focus:border-sx-green"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const facts = parseEfootballSquadText(pasteText);
+                    applyExtractedSquadFacts(facts, true);
+                    setPastePanelOpen(false);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sx-green hover:bg-sx-green-hover text-white text-xs font-bold cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Extract Specs &amp; Fill Form</span>
+                </button>
+              </div>
+            )}
+          </div>
+
           {images.length > 0 && (
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 pt-1">
               {images.map((img, idx) => (
@@ -615,7 +947,7 @@ export default function CreateListingPage() {
           )}
         </section>
 
-        {/* Step 2: Squad Specs First (Powers Smart Title + KES Valuation) */}
+        {/* Step 2: Squad Specs First (also builds the optional title suggestion) */}
         <section className="rounded-xl bg-sx-subtle border border-sx-border p-5 sm:p-6 space-y-5">
           <div>
             <h2 className="text-base font-bold text-sx-ink font-display">
@@ -708,23 +1040,86 @@ export default function CreateListingPage() {
                 )}
               </select>
             </div>
-            <Input
-              label="Booster Manager (Optional)"
-              placeholder="e.g. Xabi Alonso 88"
-              value={managerName}
-              onChange={(e) => setManagerName(e.target.value)}
-            />
+            <div className="space-y-1.5">
+              <Input
+                label="Booster Manager (Optional)"
+                placeholder="e.g. Xabi Alonso 88"
+                value={managerName}
+                onChange={(e) => setManagerName(e.target.value)}
+              />
+              <div className="flex flex-wrap gap-1">
+                {POPULAR_META_MANAGERS.slice(0, 4).map((mgr) => (
+                  <button
+                    key={mgr}
+                    type="button"
+                    onClick={() => setManagerName(mgr)}
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border transition-colors cursor-pointer ${
+                      managerName.trim().toLowerCase() === mgr.toLowerCase()
+                        ? "bg-sx-green text-white border-sx-green"
+                        : "bg-sx-canvas border-sx-border text-sx-ink-soft hover:border-sx-green-border"
+                    }`}
+                  >
+                    {mgr}
+                  </button>
+                ))}
+              </div>
+              {managerTypoSuggestion && (
+                <button
+                  type="button"
+                  onClick={() => setManagerName(managerTypoSuggestion)}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-sx-amber-tint border border-sx-amber-border text-[11px] font-semibold text-sx-amber-text cursor-pointer"
+                >
+                  <Sparkles className="w-3 h-3" />
+                  <span>Fix spelling to &ldquo;{managerTypoSuggestion}&rdquo;</span>
+                </button>
+              )}
+            </div>
           </div>
 
-          <div>
+          <div className="space-y-2">
             <Input
               label="Notable Players (seller-reported; comma-separated)"
               placeholder="e.g. Double Booster Gullit, Vieira, Blitz Curler Salah, Maldini"
               value={keyPlayersInput}
               onChange={(e) => setKeyPlayersInput(e.target.value)}
             />
-            <p className="mt-1.5 text-[11px] leading-relaxed text-sx-muted">
-              Check each spelling and card name against your in-game roster or screenshots before publishing. These player claims are not independently pre-audited; buyers should confirm them in-game.
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-semibold text-sx-muted">
+                Quick-add stars:
+              </span>
+              {POPULAR_META_PLAYERS.map((player) => {
+                const active = selectedPlayerSet.has(player.toLowerCase());
+                return (
+                  <button
+                    key={player}
+                    type="button"
+                    onClick={() => toggleQuickPlayer(player)}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer ${
+                      active
+                        ? "bg-sx-green text-white border-sx-green"
+                        : "bg-sx-canvas border-sx-border text-sx-ink-soft hover:border-sx-green-border hover:text-sx-ink"
+                    }`}
+                  >
+                    {active ? "✓ " : "+ "}
+                    {player}
+                  </button>
+                );
+              })}
+            </div>
+            {playersTypoSuggestion && (
+              <button
+                type="button"
+                onClick={() => setKeyPlayersInput(playersTypoSuggestion)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-sx-amber-tint border border-sx-amber-border text-[11px] font-semibold text-sx-amber-text cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  Typo check: apply &ldquo;{playersTypoSuggestion}&rdquo; so player search finds your squad
+                </span>
+              </button>
+            )}
+            <p className="text-[11px] leading-relaxed text-sx-muted">
+              Check each spelling and card name against your in-game roster or screenshots before submitting. Adding your top players helps buyers find your squad in search filters.
             </p>
           </div>
 
@@ -780,41 +1175,25 @@ export default function CreateListingPage() {
           </div>
         </section>
 
-        {/* Step 3: Pricing + Live KES Valuation Hint + Swap Option */}
+        {/* Step 3: Fair Value Meter, Ask Price & Swap Option */}
         <section className="rounded-xl bg-sx-subtle border border-sx-border p-5 sm:p-6 space-y-4">
           <h2 className="text-base font-bold text-sx-ink font-display">
-            3. Ask Price, Swap Option &amp; M-Pesa Payout
+            3. Fair Value Meter, Ask Price &amp; M-Pesa Payout
           </h2>
+          <p className="text-xs text-sx-muted leading-relaxed">
+            Live Kenyan market comps update as you fill in OVR, Epics, Coins, and Konami Link status — pick a 1-tap Fast-Sale or Fair Market price below or set your own ask.
+          </p>
 
-          {/* Live Kenyan KES Market Valuation Hint */}
-          {valuationHint && (
-            <div className="p-3.5 rounded-xl bg-sx-canvas border border-sx-green-border flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="space-y-0.5">
-                <div className="flex items-center gap-1.5 text-xs font-bold text-sx-green-text">
-                  <TrendingUp className="w-3.5 h-3.5" />
-                  <span>
-                    Estimated Kenyan Market Value: KES {valuationHint.low.toLocaleString()} – KES{" "}
-                    {valuationHint.high.toLocaleString()}
-                  </span>
-                </div>
-                <p className="text-[11px] text-sx-muted">
-                  Based on {overallStrength} OVR
-                  {Number(epicCount) > 0 ? `, ${epicCount} Epic/Big Time cards` : ""}
-                  {Number(coinBalance) > 0
-                    ? `, & ${Number(coinBalance).toLocaleString()} Coins`
-                    : ""}
-                  . Squads priced near midpoint sell fastest.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPrice(String(valuationHint.mid))}
-                className="px-3 py-1.5 rounded-lg bg-sx-green-tint border border-sx-green-border text-sx-green-text text-xs font-bold shrink-0 hover:opacity-90 transition-opacity cursor-pointer"
-              >
-                Use KES {valuationHint.mid.toLocaleString()}
-              </button>
-            </div>
-          )}
+          <FairValueMeter
+            ovr={Number(overallStrength) || 3100}
+            epics={Number(epicCount) || 0}
+            coins={Number(coinBalance) || 0}
+            platform={platform}
+            konamiStatus={konamiStatus}
+            askingPrice={numericPrice}
+            onSelectPrice={(val) => setPrice(String(val))}
+            mode="seller"
+          />
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
             <Input
@@ -834,13 +1213,13 @@ export default function CreateListingPage() {
                 </span>
               </div>
               <div className="flex items-center justify-between text-sx-muted">
-                <span>Seller Service Fee (5%, min 50 / max 500)</span>
+                <span>Seller Service Fee ({formatCommissionSchedule(platformFeePercent)})</span>
                 <span className="font-mono">
                   {numericPrice >= 100 ? `- KES ${platformFee.toLocaleString()}` : "—"}
                 </span>
               </div>
               <div className="flex items-center justify-between font-bold text-sm text-sx-ink pt-1 border-t border-sx-border">
-                <span>Your Net M-Pesa Payout</span>
+                <span>Estimated Net Seller Proceeds (not an M-Pesa payout)</span>
                 <span className="font-mono text-sx-green-text">
                   {numericPrice >= 100 ? `KES ${sellerNet.toLocaleString()}` : "KES 0"}
                 </span>
@@ -850,30 +1229,90 @@ export default function CreateListingPage() {
 
           {/* Squad Swap + Cash Top-Up Toggle */}
           <div className="p-3.5 rounded-lg bg-sx-canvas border border-sx-border space-y-3">
-            <label className="flex items-start gap-3 cursor-pointer">
+            <label className="flex items-start gap-3 cursor-not-allowed">
               <input
                 type="checkbox"
-                checked={allowsSwap}
-                onChange={(e) => setAllowsSwap(e.target.checked)}
-                className="mt-0.5 w-4 h-4 accent-emerald-500 cursor-pointer"
+                checked={false}
+                disabled
+                className="mt-0.5 w-4 h-4 accent-emerald-500 cursor-not-allowed"
               />
               <span className="text-xs text-sx-ink leading-relaxed">
                 <strong className="inline-flex items-center gap-1.5">
                   <Repeat2 className="w-3.5 h-3.5 text-sx-green-text" />
-                  <span>Open to Squad Swap + Cash Top-Up</span>
+                  <span>Squad Swap + Cash Top-Up (Paused)</span>
                 </strong>{" "}
-                — Allow signed-in buyers to propose trading their squad plus an M-Pesa Till 1572931 cash top-up.
+                — New swap proposals are unavailable until two-listing settlement and delivery can be protected atomically. Publish as a purchase listing instead.
               </span>
             </label>
 
             {allowsSwap && (
-              <Input
-                label="What kind of Swap + Top-Up do you prefer? (Optional)"
-                placeholder="e.g. 3150+ OVR Android squad + KES 1,500 cash top-up"
-                value={swapPreferences}
-                onChange={(e) => setSwapPreferences(e.target.value)}
-              />
+              <div className="space-y-2">
+                <Input
+                  label="What kind of Swap + Top-Up do you prefer? (Optional)"
+                  placeholder="e.g. 3150+ OVR Android squad + KES 1,500 cash top-up"
+                  value={swapPreferences}
+                  onChange={(e) => setSwapPreferences(e.target.value)}
+                />
+                <div className="flex flex-wrap gap-1.5">
+                  {POPULAR_SWAP_PRESETS.map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setSwapPreferences(preset)}
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer ${
+                        swapPreferences.trim() === preset
+                          ? "bg-sx-green text-white border-sx-green"
+                          : "bg-sx-subtle border-sx-border text-sx-ink-soft hover:border-sx-green-border"
+                      }`}
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
+              </div>
             )}
+          </div>
+
+          {/* Konami Link Status Selector */}
+          <div className="p-3.5 rounded-lg bg-sx-canvas border border-sx-border space-y-2.5">
+            <label className="text-xs font-semibold text-sx-ink flex items-center gap-1.5">
+              <Lock className="w-3.5 h-3.5 text-sx-green-text" />
+              <span>Konami ID &amp; Platform Link Status</span>
+            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setKonamiStatus("unlinked")}
+                className={`p-3 rounded-lg border text-left transition-colors cursor-pointer ${
+                  konamiStatus === "unlinked"
+                    ? "bg-sx-green-tint border-sx-green-border text-sx-ink"
+                    : "bg-sx-subtle border-sx-border text-sx-ink-soft hover:border-sx-border-strong"
+                }`}
+              >
+                <span className="block text-xs font-bold text-sx-green-text">
+                  Unlinked · Clean ID (Recommended)
+                </span>
+                <span className="block text-[11px] text-sx-muted mt-0.5">
+                  Google Play / Apple Game Center = Not Linked. Buyer binds their own email.
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setKonamiStatus("linked_changeable")}
+                className={`p-3 rounded-lg border text-left transition-colors cursor-pointer ${
+                  konamiStatus === "linked_changeable"
+                    ? "bg-sx-green-tint border-sx-green-border text-sx-ink"
+                    : "bg-sx-subtle border-sx-border text-sx-ink-soft hover:border-sx-border-strong"
+                }`}
+              >
+                <span className="block text-xs font-bold text-sx-ink">
+                  Linked · Changeable Email
+                </span>
+                <span className="block text-[11px] text-sx-muted mt-0.5">
+                  Konami ID email is changeable via OTP code during escrow handover.
+                </span>
+              </button>
+            </div>
           </div>
 
           {/* Clean Konami ID Confirmation */}
@@ -885,8 +1324,14 @@ export default function CreateListingPage() {
               className="mt-0.5 w-4 h-4 accent-emerald-600 cursor-pointer"
             />
             <span className="text-xs text-sx-ink leading-relaxed">
-              <strong>Clean Konami ID Confirmed:</strong> Google Play Games and Apple Game Center are{" "}
-              <strong>Not Linked</strong>, and I can submit the login + email-change OTP within 12 hours once the buyer pays into Till 1572931.{" "}
+              <strong>
+                {konamiStatus === "unlinked"
+                  ? "Clean Konami ID Confirmed:"
+                  : "Changeable Email Handover Confirmed:"}
+              </strong>{" "}
+              {konamiStatus === "unlinked"
+                ? "Google Play Games and Apple Game Center are Not Linked, and I can submit the login + email-change OTP within 12 hours once the buyer pays into Till 1572931."
+                : "The registered Konami ID email can receive the OTP code so the buyer can rebind it to their own email within 12 hours after payment into Till 1572931."}{" "}
               <Link
                 href="/news/how-to-verify-clean-konami-id-before-releasing-escrow"
                 className="text-sx-green-text underline font-semibold"
@@ -906,18 +1351,31 @@ export default function CreateListingPage() {
         <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-1">
           <p className="text-xs text-sx-muted flex items-center gap-1.5">
             <CheckCircle2 className="w-4 h-4 text-sx-green-text shrink-0" />
-            <span>Goes live immediately · Protected by Till 1572931 Escrow</span>
+            <span>Submitted for quick admin review · Protected by Till 1572931 Escrow</span>
           </p>
-          <Button
-            type="submit"
-            variant="primary"
-            size="lg"
-            isLoading={loading}
-            disabled={uploadingImages}
-            className="w-full sm:w-auto min-w-[220px]"
-          >
-            Publish Squad Now
-          </Button>
+          <div className="flex flex-col sm:flex-row items-center gap-2.5 w-full sm:w-auto">
+            <Button
+              type="button"
+              variant="secondary"
+              size="lg"
+              isLoading={savingDraft}
+              disabled={loading || uploadingImages}
+              onClick={() => void submitListing("draft")}
+              className="w-full sm:w-auto"
+            >
+              Save Draft
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              size="lg"
+              isLoading={loading}
+              disabled={savingDraft || uploadingImages}
+              className="w-full sm:w-auto min-w-[220px]"
+            >
+              Submit Squad for Review
+            </Button>
+          </div>
         </div>
       </form>
     </div>

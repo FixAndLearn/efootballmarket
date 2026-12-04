@@ -13,7 +13,7 @@ import { redirect } from "next/navigation";
 export const revalidate = 0;
 
 export default async function SellerEarningsPage() {
-  const supabase = createServerSupabaseClient();
+  const supabase = await createServerSupabaseClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
@@ -26,26 +26,33 @@ export default async function SellerEarningsPage() {
   const serviceRoleConfigured = hasServiceRoleKey();
   const primaryClient = serviceRoleConfigured ? adminSupabase : supabase;
 
-  // Fetch seller profile balances
-  const { data: profile } = await primaryClient
-    .from("profiles")
-    .select("available_balance, escrow_balance, completed_sales_count, phone_number")
-    .eq("id", user.id)
-    .single();
+  // Show existing balances and historical withdrawal records without reserving new funds.
+  const profilePromise = serviceRoleConfigured
+    ? primaryClient
+        .from("profiles")
+        .select("available_balance, escrow_balance, completed_sales_count, phone_number")
+        .eq("id", user.id)
+        .maybeSingle()
+    : supabase.rpc("get_my_profile").then(({ data, error }) => ({
+        data: Array.isArray(data) ? data[0] ?? null : data ?? null,
+        error,
+      }));
 
-  // Fetch past withdrawals
-  const { data: withdrawals } = await primaryClient
-    .from("seller_withdrawals")
-    .select("*")
-    .eq("seller_id", user.id)
-    .order("created_at", { ascending: false });
+  const [{ data: profile }, { data: withdrawals }] = await Promise.all([
+    profilePromise,
+    primaryClient
+      .from("seller_withdrawals")
+      .select("*")
+      .eq("seller_id", user.id)
+      .order("created_at", { ascending: false }),
+  ]);
 
   const availableBalance = Number(profile?.available_balance || 0);
   const escrowBalance = Number(profile?.escrow_balance || 0);
   const completedSales = profile?.completed_sales_count || 0;
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 w-full space-y-8">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 pb-24 md:pb-12 w-full space-y-8">
       <div>
         <Link
           href="/dashboard/seller"
@@ -60,7 +67,7 @@ export default async function SellerEarningsPage() {
               Seller Earnings &amp; M-Pesa Withdrawals
             </h1>
             <p className="text-xs sm:text-sm text-sx-muted mt-1">
-              Withdrawal requests are reviewed and arranged manually; processing time varies.
+              New withdrawal requests and payouts are paused while provider transfers are reconciled.
             </p>
           </div>
           <Link href="/dashboard/seller">
@@ -87,7 +94,7 @@ export default async function SellerEarningsPage() {
             {formatCurrency(availableBalance)}
           </span>
           <p className="text-[11px] text-sx-muted mt-2">
-            Cleared funds available to request for M-Pesa payout. Requests are processed manually; timing varies.
+            Recorded seller balance. New requests are paused and this page does not reserve funds or send M-Pesa transfers.
           </p>
         </div>
 
@@ -116,36 +123,14 @@ export default async function SellerEarningsPage() {
         </div>
       </div>
 
-      {/* Clear Explanation: What does "Pending" mean? */}
-      <div className="p-5 rounded-2xl bg-pitch-surface border border-sx-amber-border shadow-xl space-y-3">
+      <div role="status" className="p-5 rounded-2xl bg-pitch-surface border border-sx-amber-border shadow-xl space-y-2">
         <div className="flex items-center gap-2 text-sx-amber-text font-bold text-sm">
           <Clock className="w-4 h-4" />
-          <span>Understanding Withdrawal Status &amp; Processing</span>
+          <span>Existing withdrawal requests need reconciliation</span>
         </div>
         <p className="text-xs text-sx-ink-soft leading-relaxed">
-          When you submit a withdrawal, it is marked <strong className="text-sx-amber-text">PENDING</strong> and placed in a manual review queue. Submitting a request does not itself send an M-Pesa transfer; the status changes after an administrator records the outcome.
+          Earlier pending requests may already have a balance reserved; processing requests may have reached M-Pesa even if no provider ID was saved. A timeout or rejection is not proof that funds were never sent. We will not retry a transfer, release a reserved balance or record a new payout without statement-backed review. Contact the Escrow Desk with the withdrawal ID and any M-Pesa receipt.
         </p>
-
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 text-xs">
-          <div className="p-3 rounded-xl bg-pitch-card border border-pitch-border space-y-1">
-            <span className="font-bold text-sx-ink-soft block text-[11px]">1. Balance Reserved</span>
-            <p className="text-[11px] text-sx-muted leading-normal">
-              Your available balance is deducted instantly to prevent double-spending.
-            </p>
-          </div>
-          <div className="p-3 rounded-xl bg-pitch-card border border-pitch-border space-y-1">
-            <span className="font-bold text-sx-amber-text block text-[11px]">2. Payout Queued (Pending)</span>
-            <p className="text-[11px] text-sx-muted leading-normal">
-              An administrator reviews the request and arranges any M-Pesa disbursement manually. Timing varies; follow the status shown in this list.
-            </p>
-          </div>
-          <div className="p-3 rounded-xl bg-pitch-card border border-pitch-border space-y-1">
-            <span className="font-bold text-sx-green-text block text-[11px]">3. Status Completed</span>
-            <p className="text-[11px] text-sx-muted leading-normal">
-              An administrator marks a request paid after arranging the transfer manually. This platform does not independently verify M-Pesa completion; check your provider receipt or SMS. A rejection restores the reserved amount to your available balance.
-            </p>
-          </div>
-        </div>
       </div>
 
       {/* Withdrawal History Table */}
@@ -155,12 +140,13 @@ export default async function SellerEarningsPage() {
         </h2>
 
         {withdrawals && withdrawals.length > 0 ? (
-          <div className="divide-y divide-pitch-border/60">
+          <div className="divide-y divide-sx-border">
             {withdrawals.map((w: any) => {
               const isPending = w.status === "pending" || w.status === "processing";
               const isProcessing = w.status === "processing";
               const isCompleted = w.status === "completed";
               const isRejected = w.status === "rejected";
+              const isFailed = w.status === "failed";
 
               return (
                 <div key={w.id} className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -171,17 +157,17 @@ export default async function SellerEarningsPage() {
                       </span>
                       {isPending && (
                         <Badge variant="warning" size="sm" className="font-bold">
-                          {isProcessing ? "PROCESSING · MANUAL REVIEW" : "PENDING REVIEW"}
+                          {isProcessing ? "PROCESSING · RECONCILIATION" : "PENDING · RECONCILIATION"}
                         </Badge>
                       )}
                       {isCompleted && (
                         <Badge variant="success" size="sm" className="font-bold">
-                          MARKED PAID · MANUAL CONFIRMATION
+                          RECORDED PAID · CHECK M-PESA RECEIPT
                         </Badge>
                       )}
-                      {isRejected && (
+                      {(isRejected || isFailed) && (
                         <Badge variant="danger" size="sm" className="font-bold">
-                          REJECTED
+                          {isFailed ? "PAYOUT FAILED" : "REJECTED"}
                         </Badge>
                       )}
                     </div>
@@ -191,17 +177,21 @@ export default async function SellerEarningsPage() {
                       <span>/</span>
                       {isPending && (
                         <span className="text-sx-amber-text/90 font-medium">
-                          {isProcessing ? "Being reviewed or arranged manually; timing varies" : "Awaiting manual review; timing varies"}
+                          {isProcessing ? "Provider transfer may be in flight; no retries" : "Reserved amount may be held; no new payout"}
                         </span>
                       )}
                       {isCompleted && (
                         <span className="text-sx-green-text/90 font-medium">
-                          Admin marked it paid; this system does not verify provider transfer
+                          Recorded as paid; confirm against your M-Pesa SMS or statement
                         </span>
                       )}
-                      {isRejected && (
-                        <span className="text-sx-red-text/90 font-medium">
-                          {w.failure_reason ? `Reason: ${w.failure_reason}` : "Check available balance; contact support if it is not restored"}
+                      {(isRejected || isFailed) && (
+                        <span className="text-sx-red-text/90 font-medium break-words">
+                          {w.failure_reason
+                            ? `Reason: ${w.failure_reason}`
+                            : isFailed
+                              ? "Historical failure recorded; do not assume no transfer occurred. Contact support."
+                              : "Historical rejection recorded; compare your balance and M-Pesa statement with support."}
                         </span>
                       )}
                     </div>
