@@ -35,6 +35,11 @@
   offers a "Complete Payment" path. Active/receipted/ambiguous/manual-intent and
   legacy-order blocks are preserved. Stale pause copy corrected. Suite 148/148,
   typecheck/lint/build clean. See `docs/reopen-money-flows-2026-12-04.md`.
+- **Listing-page resume for the viewer's own checkout (PR #5, merged `f684e80`).**
+  The listing page no longer shows the buyer their own pending reservation as
+  "Prior Checkout Under Reconciliation"; it offers Continue to Checkout / Open My
+  Order Room (and Resume Checkout in the sticky bar). Production
+  `dpl_Mh2NfXBLTJpBxc2CRmfhcEJNLwc1` READY/PROMOTED. Other viewers still see the block.
 
 ---
 
