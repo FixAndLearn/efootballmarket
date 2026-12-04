@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { requireAdminContext } from "@/lib/security/adminApi";
+import { requireAdminContext, writeAdminAuditLog } from "@/lib/security/adminApi";
 
 export const dynamic = "force-dynamic";
 
@@ -229,13 +229,45 @@ export async function POST(req: NextRequest) {
     }
 
     if (payload.action === "release_expired_escrow") {
-      // release_escrow_funds would pay 100%, bypassing the 80/20 recall hold;
-      // release_escrow_remainder lets admins bypass the recall deadline. A UI
-      // timestamp is not an atomic, current proof of eligibility. Do not call
-      // either legacy RPC on the order monitor's staff shortcut.
+      // Reopened 2026-12-04 for the held remainder only. The atomic
+      // release_escrow_remainder RPC plus the guard_escrow_release_proof trigger
+      // require a recall_window order whose deadline has elapsed with no open
+      // claim or dispute, so this shortcut can no longer pay 100% early or
+      // bypass the 80/20 recall hold. Earlier stages release via buyer confirmation.
+      const { data: order } = await admin
+        .from("orders")
+        .select("id, order_number, status")
+        .eq("id", payload.orderId)
+        .maybeSingle();
+      if (!order) {
+        return NextResponse.json({ error: "Order not found." }, { status: 404 });
+      }
+      if (order.status !== "recall_window") {
+        return NextResponse.json(
+          { error: `Order #${order.order_number} is in ${order.status}. Only the held remainder of a recall_window order can be released here; earlier stages release through buyer confirmation.` },
+          { status: 409 }
+        );
+      }
+      const { error: remErr } = await admin.rpc("release_escrow_remainder", {
+        p_order_id: order.id,
+        p_performed_by: user.id,
+      });
+      if (remErr) {
+        return NextResponse.json({ error: remErr.message }, { status: 409 });
+      }
+      await writeAdminAuditLog(admin, {
+        actorId: user.id,
+        actorEmail: user.email,
+        action: "ADMIN_ESCROW_RELEASE",
+        resourceType: "orders",
+        resourceId: order.id,
+        changes: { order_number: order.order_number, previous_status: order.status },
+        req,
+      });
       return NextResponse.json({
-        error: "Manual escrow release is paused. Reconcile the current inspection/recall deadline, latest delivery, and disputes before a statement-backed release.",
-      }, { status: 409 });
+        success: true,
+        message: `Held remainder released for Order #${order.order_number}.`,
+      });
     }
 
     return NextResponse.json({ error: "Unsupported action" }, { status: 400 });

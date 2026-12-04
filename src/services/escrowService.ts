@@ -614,9 +614,23 @@ export class EscrowService {
     return data as string;
   }
 
-  /** The legacy RPC permits early staff/cron release; keep this fail-closed
-   * until an atomic, statement-backed remainder protocol has been rehearsed. */
-  async releaseRemainder(_orderId: string, _performedBy: string | null): Promise<void> {
-    throw new Error("Held remainder release is paused pending Escrow Desk reconciliation.");
+  /**
+   * Release the held remainder after the account-recovery window closes clean.
+   *
+   * Reopened 2026-12-04. The atomic release_escrow_remainder RPC locks the order
+   * and escrow, refuses disputed orders and open recall claims, and credits the
+   * seller ledger in one transaction. The guard_escrow_release_proof trigger
+   * additionally requires the recall deadline to have elapsed and the RPC's
+   * internal-ledger marker, so neither staff nor the scheduled job can release
+   * early or bypass the hold. Swap remainders stay gated separately.
+   */
+  async releaseRemainder(orderId: string, performedBy: string | null): Promise<void> {
+    const { error } = await this.supabase.rpc("release_escrow_remainder", {
+      p_order_id: orderId,
+      p_performed_by: performedBy,
+    });
+    if (error) {
+      throw new Error(error.message || "Could not release held funds.");
+    }
   }
 }

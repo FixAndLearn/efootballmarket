@@ -79,17 +79,23 @@ test("buyer cancellation is paused even without payment rows; unreadable or othe
   }
 });
 
-test("staff cancellation and premature full/remainder escrow release shortcuts are paused", async () => {
+test("staff cancellation stays paused; remainder release only admits recall_window orders", async () => {
   const db = mockDb();
   adminApi.requireAdminContext = async () => ({ user: { id: staff, email: "staff@example.invalid" }, admin: db });
   try {
     const cancel = await staffRoute.POST(post("cancel_abandoned_order"));
     assert.equal(cancel.status, 409);
     assert.match((await cancel.json()).error, /Till statement/);
+    assert.equal(db.calls.length, 0, "Cancellation remains paused without any read or write");
+
+    // The remainder shortcut now reads the order and refuses anything that is
+    // not a recall_window order; it never pays 100% early or bypasses the hold.
     const release = await staffRoute.POST(post("release_expired_escrow"));
     assert.equal(release.status, 409);
-    assert.match((await release.json()).error, /inspection\/recall deadline/);
-    assert.deepEqual(db.calls, [], "No balances, order status, listing reservation, or receipts may change");
+    assert.match((await release.json()).error, /recall_window/);
+    assert.ok(db.calls.length >= 1, "Release reads the order to check eligibility");
+    assert.ok(db.calls.every((call) => call.op === "select"),
+      "No balances, order status, listing reservation, receipts, or RPC may change for a non-recall order");
   } finally {
     adminApi.requireAdminContext = saved.context;
   }

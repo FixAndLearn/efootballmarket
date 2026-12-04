@@ -1409,10 +1409,11 @@ test("Admin Control Center overhaul (Phase 1-3 unification, RBAC & UI regression
 
   const adminWithdrawalsUiSrc = readRepoFile("src/components/admin/AdminWithdrawalsTab.tsx");
   assert.equal(adminWithdrawalsUiSrc.includes("confirm("), false);
-  assert.equal(adminWithdrawalsUiSrc.includes("New withdrawal requests, B2C dispatches"), true);
+  assert.equal(adminWithdrawalsUiSrc.includes("New withdrawal requests, B2C dispatches"), false);
   assert.equal(adminWithdrawalsUiSrc.includes("b2cConfigured"), true);
-  assert.equal(adminWithdrawalsUiSrc.includes("rejectModalTarget"), false);
-  assert.equal(adminWithdrawalsUiSrc.includes("manualReference"), false);
+  assert.equal(adminWithdrawalsUiSrc.includes("rejectModalTarget"), true);
+  assert.equal(adminWithdrawalsUiSrc.includes("manualReference"), true);
+  assert.equal(adminWithdrawalsUiSrc.includes("Record Paid"), true);
   assert.equal(adminWithdrawalsUiSrc.includes("animate-pulse"), false);
 
   const adminDisputesUiSrc = readRepoFile("src/components/admin/AdminDisputesTab.tsx");
@@ -1467,10 +1468,11 @@ test("Security, RLS, system_settings wiring, and payment hygiene audit regressio
   }
 
   const sellerWithdrawalRoute = readRepoFile("src/app/api/withdrawals/route.ts");
-  assert.equal(sellerWithdrawalRoute.includes("New withdrawal requests are paused"), true);
-  assert.equal(sellerWithdrawalRoute.includes('rpc("request_seller_withdrawal"'), false);
+  assert.equal(sellerWithdrawalRoute.includes("New withdrawal requests are paused"), false);
+  assert.equal(sellerWithdrawalRoute.includes('"request_seller_withdrawal"'), true);
   const earningsPage = readRepoFile("src/app/seller/earnings/page.tsx");
-  assert.equal(earningsPage.includes("New withdrawal requests and payouts are paused"), true);
+  assert.equal(earningsPage.includes("New withdrawal requests and payouts are paused"), false);
+  assert.equal(earningsPage.includes("reviewed and arranged manually"), true);
 
   const adminSettingsApi = readRepoFile("src/app/api/admin/settings/route.ts");
   assert.equal(adminSettingsApi.includes("invalidatePlatformSettingsCache"), true);
@@ -1573,9 +1575,9 @@ test("Page 8 Seller Hub, Listing Creation, Edit Listing, and Payout safeguards (
   assert.equal(flyerSrc.includes('if (event.key === "Escape") onClose()'), true);
 
   const withdrawSrc = readRepoFile("src/components/seller/WithdrawModal.tsx");
-  assert.equal(withdrawSrc.includes("New withdrawals are paused"), true);
-  assert.equal(withdrawSrc.includes('fetch("/api/withdrawals"'), false);
-  assert.equal(withdrawSrc.includes("We are not accepting new withdrawal requests"), true);
+  assert.equal(withdrawSrc.includes("New withdrawals are paused"), false);
+  assert.equal(withdrawSrc.includes('fetch("/api/withdrawals"'), true);
+  assert.equal(withdrawSrc.includes("We are not accepting new withdrawal requests"), false);
 
   const pingPanelSrc = readRepoFile("src/components/seller/SellerAvailabilityPingsPanel.tsx");
   assert.equal(pingPanelSrc.includes("animate-bounce"), false);
