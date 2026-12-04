@@ -12,6 +12,8 @@ interface ListingStickyBottomBarProps {
   listing: Listing;
   isOwner: boolean;
   checkoutBlocked: boolean;
+  /** Set when the viewer owns an in-progress checkout for this listing. */
+  resumeCheckoutHref?: string | null;
   targetElementId?: string;
 }
 
@@ -24,6 +26,7 @@ export function ListingStickyBottomBar({
   listing,
   isOwner,
   checkoutBlocked,
+  resumeCheckoutHref = null,
   targetElementId = "listing-inline-cta",
 }: ListingStickyBottomBarProps) {
   const [inlineVisible, setInlineVisible] = useState(false);
@@ -61,7 +64,7 @@ export function ListingStickyBottomBar({
       <div className="min-w-0 shrink-0">
         <div className="flex items-center gap-1.5">
           <p className="text-[9px] font-mono uppercase text-sx-muted leading-tight">
-            {checkoutBlocked ? "Checkout unavailable" : "KES 0 buyer fee"}
+            {resumeCheckoutHref ? "Your checkout" : checkoutBlocked ? "Checkout unavailable" : "KES 0 buyer fee"}
           </p>
           {listing.previous_price &&
             Number(listing.previous_price) > Number(listing.price || 0) && (
@@ -98,6 +101,10 @@ export function ListingStickyBottomBar({
           <span className="px-3 py-1.5 rounded-lg bg-sx-stone border border-sx-border text-xs font-mono text-sx-muted">
             {listing.status === "sold" ? "Sold" : "In Escrow"}
           </span>
+        ) : resumeCheckoutHref ? (
+          <Link href={resumeCheckoutHref} className="px-3 py-2 rounded-lg bg-sx-green-tint border border-sx-green-border text-xs font-semibold text-sx-ink">
+            Resume Checkout
+          </Link>
         ) : checkoutBlocked ? (
           <Link href="/contact" className="px-3 py-2 rounded-lg bg-sx-amber-tint border border-sx-amber-border text-xs font-semibold text-sx-ink">
             Contact Escrow Desk

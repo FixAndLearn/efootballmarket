@@ -144,4 +144,11 @@ test("blocked listing actions and payment guidance agree with current safety pau
   assert.match(sticky, /Contact Escrow Desk/);
   assert.match(browse, /reviewed manual M-Pesa withdrawals/);
   assert.doesNotMatch(browse, /Pay into M-Pesa Till/);
+  // The viewer's OWN in-progress checkout is a resumable reservation, not a
+  // hostile "prior checkout": the page offers Continue instead of the banner.
+  assert.match(detail, /canResumeOwnCheckout/);
+  assert.match(detail, /Your Checkout Is In Progress/);
+  assert.match(detail, /Continue to Checkout/);
+  assert.match(sticky, /resumeCheckoutHref/);
+  assert.match(sticky, /Resume Checkout/);
 });
