@@ -177,6 +177,11 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
   // button. No private order ID or payment data is sent to the public page.
   let checkoutHistoryVerified = !hasServiceRoleKey() && process.env.NODE_ENV !== "production";
   let hasPriorCheckout = false;
+  // The viewer's OWN in-progress checkout is not a hostile "prior checkout": it
+  // is a reservation they can resume. Detect it so the page offers a Continue
+  // path instead of the reconciliation banner. The checkout server re-verifies
+  // payment safety on every attempt, so this only routes the owner back to it.
+  let ownPendingOrderId: string | null = null;
   if (listing.status === "published" && hasServiceRoleKey()) {
     try {
       const admin = createAdminClient();
@@ -191,11 +196,26 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
         const { data, error } = await admin.rpc("listing_checkout_allowed_v2", { p_listing_id: listing.id });
         if (!error && typeof data === "boolean") { checkoutHistoryVerified = true; hasPriorCheckout = !data; }
       }
+      if (user) {
+        const { data: ownOrder } = await admin
+          .from("orders")
+          .select("id")
+          .eq("buyer_id", user.id)
+          .eq("listing_id", listing.id)
+          .eq("status", "payment_pending")
+          .eq("order_type", "purchase")
+          .is("swap_buyer_listing_id", null)
+          .order("created_at", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (ownOrder?.id) ownPendingOrderId = ownOrder.id;
+      }
     } catch {
       // An unavailable history check blocks the public CTA. Checkout's
       // protected RPC still owns the final, atomic decision.
     }
   }
+  const canResumeOwnCheckout = Boolean(ownPendingOrderId);
 
   let relatedListings: Listing[] = [];
   let sellerOtherListings: Listing[] = [];
@@ -1008,6 +1028,29 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
                   </Link>
                 </div>
               </div>
+            ) : canResumeOwnCheckout ? (
+              <div className="p-4 rounded-xl bg-sx-green-tint border border-sx-green-border text-center space-y-3">
+                <Clock className="w-5 h-5 text-sx-green-text mx-auto" />
+                <h3 className="text-sm font-bold text-sx-ink">
+                  Your Checkout Is In Progress
+                </h3>
+                <p className="text-xs text-sx-muted">
+                  You started a protected checkout for this squad. Continue to payment to lock escrow, or open your Order Room to check an existing attempt. No one else can buy it while your order is active.
+                </p>
+                <div className="flex flex-col items-center gap-2 pt-1">
+                  <Link href={`/pay/${listing.id}`} className="w-full">
+                    <Button variant="primary" size="md" className="w-full">
+                      Continue to Checkout
+                    </Button>
+                  </Link>
+                  <Link
+                    href={`/orders/${ownPendingOrderId}`}
+                    className="text-xs font-semibold text-sx-green-text underline"
+                  >
+                    Open My Order Room
+                  </Link>
+                </div>
+              </div>
             ) : !checkoutHistoryVerified || hasPriorCheckout || Boolean(listing.reserved_until) ? (
               <div className="p-4 rounded-xl bg-sx-amber-tint border border-sx-amber-border text-center space-y-3">
                 <Clock className="w-5 h-5 text-sx-amber-text mx-auto" />
@@ -1206,6 +1249,7 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
         listing={listing}
         isOwner={isOwner}
         checkoutBlocked={!checkoutHistoryVerified || hasPriorCheckout || Boolean(listing.reserved_until)}
+        resumeCheckoutHref={canResumeOwnCheckout ? `/pay/${listing.id}` : null}
       />
     </div>
   );
