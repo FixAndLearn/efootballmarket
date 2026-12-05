@@ -127,7 +127,7 @@ export class EscrowService {
     // Verify order exists
     const { data: order, error: orderError } = await this.supabase
       .from("orders")
-      .select("id, seller_id, buyer_id, order_number, status, total_amount, order_type, listing:listings(title)")
+      .select("id, seller_id, buyer_id, order_number, status, total_amount, order_type, listing:listings!listing_id(title)")
       .eq("id", orderId)
       .single();
 
@@ -382,7 +382,7 @@ export class EscrowService {
   async confirmAndRelease(orderId: string, buyerId: string): Promise<void> {
     const { data: order } = await this.supabase
       .from("orders")
-      .select("id, buyer_id, seller_id, order_number, listing_id, status, order_type, total_amount, seller_net_amount, listing:listings(title)")
+      .select("id, buyer_id, seller_id, order_number, listing_id, status, order_type, total_amount, seller_net_amount, listing:listings!listing_id(title)")
       .eq("id", orderId)
       .single();
 

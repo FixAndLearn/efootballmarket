@@ -13,7 +13,7 @@ export async function GET() {
     const { data: disputes, error } = await client
       .from("disputes")
       .select(
-        "*, order:orders(id, order_number, total_amount, seller_net_amount, currency, status, order_type, created_at, listing:listings(id, title, platform, overall_team_strength), buyer:profiles!buyer_id(id, username, phone_number), seller:profiles!seller_id(id, username, phone_number, available_balance, escrow_balance))"
+        "*, order:orders(id, order_number, total_amount, seller_net_amount, currency, status, order_type, created_at, listing:listings!listing_id(id, title, platform, overall_team_strength), buyer:profiles!buyer_id(id, username, phone_number), seller:profiles!seller_id(id, username, phone_number, available_balance, escrow_balance))"
       )
       .order("created_at", { ascending: false });
 

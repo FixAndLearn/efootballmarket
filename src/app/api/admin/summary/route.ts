@@ -166,7 +166,7 @@ export async function GET() {
         .limit(5),
       primaryClient
         .from("orders")
-        .select("id, order_number, total_amount, created_at, listing:listings(title)")
+        .select("id, order_number, total_amount, created_at, listing:listings!listing_id(title)")
         .eq("status", "payment_pending")
         .order("created_at", { ascending: false })
         .limit(5),

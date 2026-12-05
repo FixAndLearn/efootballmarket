@@ -36,7 +36,10 @@ export class PaymentService {
   ): Promise<{ checkoutRequestId: string; customerMessage: string }> {
     const { data: order, error: orderError } = await this.supabase
       .from("orders")
-      .select("*, listing:listings(title)")
+      // orders has two FKs to listings (listing_id and swap_buyer_listing_id);
+      // an unhinted embed is ambiguous and PostgREST errors, which surfaced as
+      // "Order not found" for an order that exists and blocked every STK prompt.
+      .select("*, listing:listings!listing_id(title)")
       .eq("id", orderId)
       .single();
 
@@ -340,7 +343,7 @@ export class PaymentService {
 
     const { data: payment, error: paymentError } = await this.supabase
       .from('payments')
-      .select('*, order:orders(*, listing:listings(title))')
+      .select('*, order:orders(*, listing:listings!listing_id(title))')
       .eq('id', paymentId)
       .maybeSingle();
 
