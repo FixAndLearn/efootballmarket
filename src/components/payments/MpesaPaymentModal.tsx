@@ -195,6 +195,15 @@ export function MpesaPaymentModal({
       const data = await res.json();
 
       if (!res.ok) {
+        // A retry-safe failure means no payment was started: the server proved
+        // the request never reached M-Pesa (or the intent could not be saved).
+        // Show its truthful, actionable message and let the buyer try again
+        // rather than the ambiguous "payment may be in flight" warning.
+        if (data?.retrySafe === true) {
+          throw new Error(
+            data.error || "No payment was started. Please try again in a moment."
+          );
+        }
         if (res.status === 503 || data?.code === "PROVIDER_NOT_CONFIGURED") {
           throw new Error(
             "STK push is temporarily unavailable. This order may already have a payment in flight; do not send a new Manual Till transfer. Contact the Escrow Desk with your order number, or submit an existing receipt below."

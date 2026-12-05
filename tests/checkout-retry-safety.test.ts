@@ -198,3 +198,67 @@ test("an unknown throw stays ambiguous and keeps the lock", async () => {
     assert.equal(data.orderId, orderId);
   });
 });
+
+// The Order Room retry path (stkpush route) must classify failures with the same
+// taxonomy so a retry-safe fault re-enables the prompt instead of the old blanket
+// "do not pay twice" 502 that hid every cause.
+const stkpush: typeof import("@/app/api/payments/mpesa/stkpush/route") = require("@/app/api/payments/mpesa/stkpush/route");
+const stkPushRequest = () => new NextRequest("https://www.efootballmarket.co.ke/api/payments/mpesa/stkpush", {
+  method: "POST", headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ orderId, phoneNumber: "0712345678" }),
+});
+
+test("stkpush returns a retry-safe flag for a definitive no-payment failure", async () => {
+  await withCheckout(async () => {
+    paymentModule.PaymentService.prototype.initiateOrderPayment = async () => {
+      throw new PaymentRetryableError("Could not create a secure payment record. No payment was started; please try again.", "INTENT_NOT_SAVED");
+    };
+    const response = await stkpush.POST(stkPushRequest());
+    assert.equal(response.status, 503);
+    const data = await response.json();
+    assert.equal(data.retrySafe, true);
+    assert.equal(data.code, "INTENT_NOT_SAVED");
+  });
+});
+
+test("stkpush keeps reconciliation failures locked with a 409", async () => {
+  await withCheckout(async () => {
+    paymentModule.PaymentService.prototype.initiateOrderPayment = async () => {
+      throw new PaymentReconciliationError("An earlier payment might still settle. Reconcile it with the Escrow Desk before starting another prompt.", "PRIOR_MAY_SETTLE");
+    };
+    const response = await stkpush.POST(stkPushRequest());
+    assert.equal(response.status, 409);
+    const data = await response.json();
+    assert.equal(data.retrySafe, false);
+    assert.equal(data.code, "PRIOR_MAY_SETTLE");
+  });
+});
+
+test("stkpush tags a pre-provider fault retry-safe without leaking provider detail", async () => {
+  await withCheckout(async () => {
+    paymentModule.PaymentService.prototype.initiateOrderPayment = async () => {
+      const providerError = new Error("https://provider.example/auth?secret=BEARER_TOKEN not configured");
+      tagRetrySafeProviderError(providerError);
+      throw providerError;
+    };
+    const response = await stkpush.POST(stkPushRequest());
+    assert.equal(response.status, 503);
+    const data = await response.json();
+    assert.equal(data.retrySafe, true);
+    assert.equal(data.code, "PROVIDER_NOT_STARTED");
+    assert.equal(String(data.error).includes("BEARER_TOKEN"), false);
+  });
+});
+
+test("stkpush keeps an unknown throw ambiguous and never marks it retry-safe", async () => {
+  await withCheckout(async () => {
+    paymentModule.PaymentService.prototype.initiateOrderPayment = async () => {
+      throw new Error("unexpected socket hang up");
+    };
+    const response = await stkpush.POST(stkPushRequest());
+    assert.equal(response.status, 502);
+    const data = await response.json();
+    assert.equal(data.retrySafe, false);
+    assert.equal(data.code, "STK_INITIATION_FAILED");
+  });
+});
