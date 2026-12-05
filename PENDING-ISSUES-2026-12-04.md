@@ -40,6 +40,24 @@
   "Prior Checkout Under Reconciliation"; it offers Continue to Checkout / Open My
   Order Room (and Resume Checkout in the sticky bar). Production
   `dpl_Mh2NfXBLTJpBxc2CRmfhcEJNLwc1` READY/PROMOTED. Other viewers still see the block.
+- **STK prompt-delivery fix (this branch).** "Prompt never arrives" was traced
+  end-to-end: every backend gate (reservation, escrow, idempotency, fee policy,
+  intent guard, credentials) is satisfied for the operator's two clean v2 orders,
+  yet no intent ever persisted. Two concrete defects were fixed: (1) the insert
+  guard `guard_new_payment_order_status` refused a second intent whenever ANY
+  payments row existed, while the app and the settlement guard already treat a
+  proven pre-provider failure as ignorable — so one pre-provider fault permanently
+  deadlocked every retry. Migration `20261205080000` aligns the insert guard with
+  the settlement guard's exact predicate (applied to production); a live/processing
+  attempt, provider ID, receipt or buyer claim still blocks. (2) The STK leg failed
+  silently: the direct-checkout ambiguous catch and the service provider catch now
+  log a sanitized, actionable reason (order id + whether the request left +
+  provider reason), the stkpush route returns the same `retrySafe`/`code` taxonomy
+  as direct-checkout, and `MpesaPaymentModal` reads `retrySafe` so a no-payment
+  fault re-enables the prompt instead of the blanket "do not pay twice" warning.
+  Suite 156/156, typecheck/lint/build clean. Note: the Paywave integration had never
+  been live-tested (`PAYWAVE_DEPLOY_STEPS.md`); the new logs capture the exact
+  Paywave response on the next attempt so a provider-side rejection is diagnosable.
 
 ---
 

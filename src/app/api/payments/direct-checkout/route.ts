@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { PaymentService } from "@/services/paymentService";
+import { mpesaClient } from "@/lib/mpesa/client";
 import { normalizePhoneNumber } from "@/lib/utils/phone";
 import { dispatchAdminWhatsAppAlert } from "@/lib/notifications/adminAlert";
 import {
@@ -559,7 +560,14 @@ export async function POST(req: NextRequest) {
         { status: 503 }
       );
     }
-    console.error("Direct checkout failed (ambiguous).");
+    // Log a sanitized, actionable reason. A provider rejection or network fault
+    // on the STK leg previously surfaced only as "ambiguous" with no cause, which
+    // is why a prompt that never arrived could not be diagnosed from the logs.
+    console.error(
+      "Direct checkout failed (ambiguous) order=%s reason=%s",
+      order?.id ?? "none",
+      mpesaClient.sanitizeProviderError(String((error as Error)?.message || error))
+    );
     return NextResponse.json(
       {
         error: "Checkout could not be confirmed. A payment may already be in flight; do not transfer again. Check your Order Room or contact the Escrow Desk with your receipt.",

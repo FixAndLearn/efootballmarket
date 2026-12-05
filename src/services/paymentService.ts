@@ -198,7 +198,14 @@ export class PaymentService {
         .select("id")
         .single();
       if (intentError || !paymentIntent) {
-        console.error("Could not create payment intent:", intentError?.message || "no row returned");
+        // The DB guard's reason (e.g. a reservation mismatch or an earlier
+        // attempt that may still settle) is safe to log and is the exact signal
+        // an operator needs when no intent row appears for a checkout.
+        console.error(
+          "[stk-init] intent insert failed order=%s reason=%s",
+          orderId,
+          mpesaClient.sanitizeProviderError(String(intentError?.message || "no row returned"))
+        );
         throw new PaymentRetryableError(
           "Could not create a secure payment record. No payment was started; please try again.",
           "INTENT_NOT_SAVED"
@@ -234,6 +241,17 @@ export class PaymentService {
           // for the operator-facing stkpush route, but tag it retry-safe.
           tagRetrySafeProviderError(providerError);
         }
+        // Record the sanitized provider reason and whether the request actually
+        // left the building. A Paywave rejection ("initiator information is
+        // invalid", an HTTP fault, a timeout) was previously invisible on the
+        // direct-checkout path, so a prompt that never arrived could not be
+        // diagnosed. Never log credentials: sanitizeProviderError redacts them.
+        console.error(
+          "[stk-init] provider leg failed order=%s started=%s reason=%s",
+          orderId,
+          providerRequestStarted ? "yes" : "no",
+          mpesaClient.sanitizeProviderError(String((providerError as Error)?.message || providerError))
+        );
         throw providerError;
       }
 

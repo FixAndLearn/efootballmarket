@@ -10,6 +10,11 @@ import {
 } from "@/lib/security/rateLimiter";
 import { z } from "zod";
 import { mpesaClient } from "@/lib/mpesa/client";
+import {
+  PaymentRetryableError,
+  PaymentReconciliationError,
+  isRetrySafePaymentError,
+} from "@/lib/mpesa/checkoutErrors";
 
 export const dynamic = "force-dynamic";
 
@@ -160,6 +165,34 @@ export async function POST(req: NextRequest) {
     const safeMessage = mpesaClient.sanitizeProviderError(rawMessage);
     console.error("[stkpush] initiation failed:", safeMessage);
 
+    // Classify the failure exactly like the direct-checkout route so the Order
+    // Room retry path can tell a definitive no-payment failure (safe to retry)
+    // from a reconciliation case (keep locked). A generic 502 "do not pay twice"
+    // for every fault misled buyers and hid retry-safe configuration faults.
+    if (error instanceof PaymentRetryableError) {
+      return NextResponse.json(
+        { error: error.message, code: error.code, retrySafe: true },
+        { status: 503 }
+      );
+    }
+    if (error instanceof PaymentReconciliationError) {
+      return NextResponse.json(
+        { error: error.message, code: error.code, retrySafe: false },
+        { status: 409 }
+      );
+    }
+    if (isRetrySafePaymentError(error)) {
+      // A tagged pre-provider fault: no request reached M-Pesa.
+      return NextResponse.json(
+        {
+          error: "M-Pesa could not be reached and no payment was started. Please try again in a moment.",
+          code: "PROVIDER_NOT_STARTED",
+          retrySafe: true,
+        },
+        { status: 503 }
+      );
+    }
+
     // Configuration faults are the operator's problem, not the buyer's, and
     // returning a generic 500 hid them. Signal 503 so monitoring and the UI can
     // tell "we are misconfigured" apart from "the customer declined".
@@ -173,6 +206,7 @@ export async function POST(req: NextRequest) {
           ? "M-Pesa payments are temporarily unavailable. Please contact support."
           : "Payment could not be confirmed. An earlier STK request may still settle; do not pay twice. Check your Order Room or contact the Escrow Desk.",
         code: isConfigFault ? "PROVIDER_NOT_CONFIGURED" : "STK_INITIATION_FAILED",
+        retrySafe: false,
       },
       { status: isConfigFault ? 503 : 502 }
     );
