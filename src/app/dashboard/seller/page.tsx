@@ -56,7 +56,7 @@ export default async function SellerDashboardPage() {
       .order("created_at", { ascending: false }),
     primaryClient
       .from("orders")
-      .select("*, listing:listings(id, title, platform, overall_team_strength)")
+      .select("*, listing:listings!listing_id(id, title, platform, overall_team_strength)")
       .eq("seller_id", user.id)
       .in("status", ["escrow_locked", "seller_delivered", "buyer_reviewing", "recall_window", "disputed"])
       .order("created_at", { ascending: false }),

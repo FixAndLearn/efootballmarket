@@ -21,7 +21,7 @@ export async function GET() {
     // This is an operator review queue, not proof that money was or was not
     // collected. Pending provider attempts must remain visible even when the
     // linked order was cancelled. Exact counts expose any capped results.
-    const orderFields = "id, order_number, status, total_amount, currency, created_at, buyer_id, seller_id, listing:listings(id, title), buyer:profiles!buyer_id(username, phone_number), seller:profiles!seller_id(username, phone_number)";
+    const orderFields = "id, order_number, status, total_amount, currency, created_at, buyer_id, seller_id, listing:listings!listing_id(id, title), buyer:profiles!buyer_id(username, phone_number), seller:profiles!seller_id(username, phone_number)";
     const [ordersResult, pendingPaymentsResult, recentPaymentsResult, receiptsResult] = await Promise.all([
       adminSupabase.from("orders").select(orderFields, { count: "exact" })
         .eq("status", "payment_pending").order("created_at", { ascending: false }).limit(50),

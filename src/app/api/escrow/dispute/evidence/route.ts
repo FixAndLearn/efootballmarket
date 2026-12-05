@@ -51,7 +51,7 @@ export async function POST(req: NextRequest) {
     // Fetch order to verify permission
     const { data: order, error: orderError } = await client
       .from("orders")
-      .select("id, order_number, buyer_id, seller_id, status, total_amount, listing:listings(title)")
+      .select("id, order_number, buyer_id, seller_id, status, total_amount, listing:listings!listing_id(title)")
       .eq("id", orderId)
       .single();
 

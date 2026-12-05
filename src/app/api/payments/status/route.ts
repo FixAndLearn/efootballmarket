@@ -315,7 +315,7 @@ export async function POST(req: NextRequest) {
     // 1. Fetch order and verify ownership
     const { data: order, error: orderErr } = await primaryClient
       .from("orders")
-      .select("*, listing:listings(id, title)")
+      .select("*, listing:listings!listing_id(id, title)")
       .eq("id", orderId)
       .single();
 

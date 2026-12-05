@@ -58,6 +58,20 @@
   Suite 156/156, typecheck/lint/build clean. Note: the Paywave integration had never
   been live-tested (`PAYWAVE_DEPLOY_STEPS.md`); the new logs capture the exact
   Paywave response on the next attempt so a provider-side rejection is diagnosable.
+- **ROOT CAUSE of "prompt never arrives" found and fixed (this branch).** With the
+  retry-safe errors now surfaced, the checkout showed "Order not found. Please
+  refresh and try again." for an order that demonstrably exists. The service's
+  order re-fetch used the PostgREST embed `listing:listings(title)`, but `orders`
+  has **two** foreign keys to `listings` (`listing_id` and `swap_buyer_listing_id`),
+  so the unhinted embed is ambiguous and PostgREST returns PGRST201 — the re-fetch
+  errored, the service threw `ORDER_NOT_FOUND`, and no intent was ever created.
+  This silently broke every STK initiation (and the settlement read) once the swap
+  FK existed. Fixed by hinting the FK (`listing:listings!listing_id(...)`) on every
+  orders→listings embed across the payment, escrow, status, admin and dashboard
+  paths, matching the existing `profiles!buyer_id` convention. Single-FK tables
+  (`listing_offers`, `availability_pings`, `listing_image_fingerprints`) are
+  unchanged. New `order-listing-embed` regression test locks the hint in. Suite
+  160/160, typecheck/lint/build clean.
 
 ---
 
