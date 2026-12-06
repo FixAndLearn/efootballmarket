@@ -186,3 +186,14 @@ Verified in the deployed source:
 4. **Schema-only export → staging clone → rehearsal** (§5.1–5.2) — this is the key that unlocks v3, withdrawals, swap settlement and final release, in that monitored order.
 5. **Get the Android Chrome auth confirmation** + run the operator checklists (§5.3–5.4), including the legal review.
 6. Then the P2 product items (pre-sale chat, price transparency page, KYC decision, trademark check).
+
+---
+
+## Status update — 2026-12-06
+
+- **Four abandoned own-account checkouts identified** (buyer = `marketadmin`, +254794400365): orders `EFM-MXA5FHWU-568` (KES 400, STK delivered, **cancelled at phone per owner**), `EFM-MXA2BBGA-084` (KES 500, same), `EFM-MX9JINXP-641` (KES 200) and `EFM-MX9JJQVR-954` (KES 750) — the last two with **no payment rows** (pre-Dec-5 STK fix). All v2; escrows pending with zero held; listings remain `published`. **No funds moved; nothing to refund.** Resolution kit prepared (`supabase/ops/20261206/`, dry-run by default) — not executed; awaiting the Till `1572931` statement check, then owner authorization. See `docs/money-reconciliation-2026-12-06.md`.
+- **Funnel counts as of 2026-12-06:** orders 52 cancelled / 5 completed / 4 payment_pending; payments 10 failed / 5 completed / 2 pending (the two KES 400/500 intents above).
+- **Tournament v3 paid entry is now live and end-to-end verified:** the KES 20 entry (`10e9f9a7…`) settled — payment `9d90279d…` completed, M-Pesa receipt `UL59J4IEON`, seat `paid`.
+- **Order checkout path has NOT yet produced a completed payment.** Prompt delivery is live-verified (prompts reached the phone and were cancelled), but no order collection has settled — do not claim the order path works until one does.
+- **Paywave API key validity is unconfirmed** from the app side (webhook verification uses `PAYWAVE_WEBHOOK_SECRET`, not the API key). Owner to confirm rotation in the Vercel dashboard.
+- The `/u/edisonkai365gmailcom` public handle still exposes the owner's email — change it in profile settings.
