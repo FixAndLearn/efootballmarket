@@ -404,7 +404,7 @@ function RegisterTournamentPageInner() {
     }
 
     if ((profile?.available_balance || 0) < selectedTourney.entry_fee_kes) {
-      setError("Insufficient account balance. New tournament M-Pesa prompts are paused; no payment was attempted.");
+      setError("Insufficient account balance. Switch to the M-Pesa prompt above to pay the entry fee, or top up your balance.");
       return;
     }
 
@@ -1065,7 +1065,9 @@ function RegisterTournamentPageInner() {
                                 ? "Sign in and load your account balance to check eligibility. No M-Pesa prompt will be sent."
                                 : (profile.available_balance || 0) >= selectedTourney.entry_fee_kes
                                   ? "Eligible entries can be paid from your account balance."
-                                  : "Insufficient account balance. No M-Pesa prompt will be sent."}</p>
+                                  : TOURNAMENT_MPESA_ENABLED
+                                    ? "Insufficient account balance. Select the M-Pesa prompt above to pay the entry fee."
+                                    : "Insufficient account balance. No M-Pesa prompt will be sent."}</p>
                           </div>
                         </div>
                       ) : (

@@ -385,7 +385,7 @@ export class TournamentService {
     if (!isFree && registrationMethod !== "wallet") {
       return {
         success: false,
-        error: "Paid entry requires an available account balance. New tournament M-Pesa prompts are paused; contact support about any earlier payment.",
+        error: "Paid entry requires an available account balance or the M-Pesa prompt on the registration page. Contact support about any earlier payment.",
       };
     }
 

@@ -1,9 +1,11 @@
 # Money reconciliation — 2026-12-06 (four abandoned checkouts, owner's own account)
 
-**Status:** evidence pack complete; resolution scripts prepared in
-`supabase/ops/20261206/` — **NOT executed**. All four are the owner's own
-`marketadmin` account, phone `+254794400365`, all v2 purchase orders, escrows
-pending with zero held; listings stay `published`.
+**Status: RESOLVED 2026-12-06.** All four cases were executed and verified after the owner confirmed the Till 1572931 statement showed **no transfers** for any of the four amounts. Dry-runs passed for all four; COMMIT applied for each:
+- Case 1 (KES 400, `EFM-MXA5FHWU-568`): payment `2d48296f…` → `failed` with statement-reconciliation note; order + escrow → `cancelled`; audit rows + buyer notification written.
+- Case 2 (KES 500, `EFM-MXA2BBGA-084`): payment `58b9fada…` → `failed`; order + escrow → `cancelled`; audit rows + notification.
+- Case 3 (KES 200, `EFM-MX9JINXP-641`): order + escrow → `cancelled`; audit row + notification.
+- Case 4 (KES 750, `EFM-MX9JJQVR-954`): order + escrow → `cancelled`; audit row + notification.
+Post-state verified: **0 payment_pending orders, 0 pending payments, 0 pending escrows** — orders 56 cancelled / 5 completed; payments 12 failed / 5 completed; escrows 56 cancelled / 5 completed. Listings remain `published`; no wallet movement; no settlement receipts. See git history for the exact SQL used (fail-closed, dry-run first).
 
 **Trigger:** full sweep after the tournament-v3 activation showed the only
 open money items on the platform: orders (buyer = owner) stuck in
