@@ -294,6 +294,51 @@ test("Regression guards for profile upsert bug, scammer check constraint, and us
   assert.equal(wantedRoute.includes("memoryRequests"), false);
 });
 
+test("SEO 404 robots guards hold — bogus content serves one noindex, never index,follow", () => {
+  // Exactly-one-robots-tag contract on 404s (CORRECTION-LIST item 5).
+  // Next injects its own noindex when notFound() fires, so the root layout
+  // and not-found component must contribute nothing that duplicates or
+  // contradicts it.
+  const rootLayout = readRepoFile("src/app/layout.tsx");
+  assert.equal(
+    /robots:\s*\{[^{}]*index:\s*true/.test(rootLayout),
+    false,
+    "Root layout must not set top-level robots index metadata (Next notFound already injects noindex)"
+  );
+
+  const notFound = readRepoFile("src/app/not-found.tsx");
+  assert.equal(
+    /(noindex|robots)/i.test(notFound),
+    false,
+    "Not-found page must not inject its own robots metadata (would double-count with Next's noindex)"
+  );
+
+  // generateMetadata must re-throw NEXT_* digests so notFound() is not
+  // swallowed by a bare catch (the 404 would silently render as 200).
+  for (const rel of [
+    "src/app/(marketplace)/listings/[id]/page.tsx",
+    "src/app/(marketplace)/orders/[id]/page.tsx",
+    "src/app/(marketplace)/orders/[id]/chat/page.tsx",
+    "src/app/(marketplace)/u/[username]/page.tsx",
+  ]) {
+    const src = readRepoFile(rel);
+    assert.equal(
+      src.includes('startsWith("NEXT_")') || src.includes('startsWith?.("NEXT_")'),
+      true,
+      `${rel} must re-throw NEXT_ digests inside generateMetadata`
+    );
+    assert.equal(src.includes("notFound()"), true, rel);
+  }
+
+  // The checkout route throws notFound() before a bare catch exists — that is
+  // equally safe, so assert notFound() only.
+  assert.equal(
+    readRepoFile("src/app/(marketplace)/pay/[id]/page.tsx").includes("notFound()"),
+    true,
+    "checkout generateMetadata must call notFound() on bogus listing ids"
+  );
+});
+
 test("Every isUserAdmin call passes is_suspended and SEO 404 guards remain intact", () => {
   const rootLoadingExists = fs.existsSync(path.join(ROOT, "src/app/loading.tsx"));
   assert.equal(rootLoadingExists, false);

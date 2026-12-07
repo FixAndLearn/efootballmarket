@@ -153,7 +153,7 @@ Verified in the deployed source:
 
 ## 6. P2 — product, content & hygiene
 
-1. **Stale docs on `main`** — README still calls `20261114184511/12` migrations “unapplied local artifacts”; both are applied in production (ledger verified). `CORRECTION-LIST.md` item 5 (regression tests) is satisfied on the PR branch (134 tests + Playwright + CI) but not on `main`. Refresh both after the merge so the next person isn't misled.
+1. **Stale docs on `main`** — **Closed 2026-12-07**: README now states `20261114184511/12` are applied in production (ledger verified), and `CORRECTION-LIST.md` item 5 is marked done: regression coverage for the four SEO-404 failure modes ships as `tests/e2e/seo-404.spec.ts` + new static guards in `tests/security.test.ts` (161 unit tests + Playwright).
 2. **KYC “Coming Soon”** — `/seller/verification` on `main` is a coming-soon page; the PR ships manual **Trust Check** verification instead. Full KYC remains a deliberate product/legal decision, not a bug.
 3. **Remaining competitor gaps** (from `COMPETITOR-RESEARCH.md`, re-checked against code): pre-sale negotiation chat is still absent (offers/swaps exist; chat is order-scoped — if built, reuse `chatFilter`). Price transparency is partially addressed by the PR's `/api/listings/comps` + honest stats-based estimate labeling; a public “what squads cost in Kenya” page is still open. **`.com` name collision** — trademark check (KIPI) and harder Kenya/M-Pesa/KES SEO positioning remain business actions.
 4. **Email-derived handle** — live storefront `/u/edisonkai365gmailcom` predates the OAuth handle fix; the owner should change it (new accounts get neutral `trader_<id>` handles).
