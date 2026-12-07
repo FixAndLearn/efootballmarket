@@ -116,10 +116,10 @@ export const SITE_POLICIES: SitePolicyItem[] = [
     summary:
       "Interactive 5-step Konami ID walkthrough, Safaricom vs eFootballMarket money custody roles, and the complete squad + tournament fee schedule.",
     keyPoints: [
-      "Includes the interactive 5-step animated Konami ID handover & Link Data verification guide.",
-      "Explains Safaricom PLC's payment-processor role vs eFootballMarket's settlement account custody on Till 1572931.",
-      "Breaks down Stage 1 (Pay) -> Stage 2 (12h Deliver) -> Stage 3 (Buyer Check) -> Stage 4 (Balance Credit / 7-Day Hold).",
-      "Publishes full fee tiers for both marketplace squad orders and community 1v1 / cup tournaments.",
+      "Buyers pay into Till 1572931 — never to a seller's personal phone number.",
+      "Your money stays locked until you inspect the squad in-game during your inspection window.",
+      "Seller delivers working logins within 12h of payment; your inspection clock starts when they arrive.",
+      "Confirming release pays the seller 80% now; 20% stays held 7 days in case of account recovery.",
     ],
     icon: "shield-check",
   },
