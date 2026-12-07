@@ -5,6 +5,7 @@ import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { ListingService } from "@/services/listingService";
 import { DirectCheckoutForm } from "@/components/marketplace/DirectCheckoutForm";
+import { GuideBanner } from "@/components/common/GuideBanner";
 import { Button } from "@/components/ui/Button";
 import { formatSmartListingTitle, getPlatformLabel } from "@/lib/utils";
 import {
@@ -273,6 +274,14 @@ export default async function DirectPayPage({ params }: DirectPayPageProps) {
 
   return (
     <div className="min-h-screen py-6 sm:py-9 pb-24 md:pb-12 px-4 sm:px-6 lg:px-8 max-w-5xl mx-auto w-full space-y-4">
+      {!isOwner && (
+        <GuideBanner
+          id="checkout"
+          text="This checkout pays into escrow, not to the seller — Till 1572931 holds your M-Pesa until you inspect and confirm the squad."
+          href="/escrow-guarantee"
+          linkLabel="Before you pay"
+        />
+      )}
       {isOwner && (
         <div className="p-3.5 rounded-xl bg-sx-amber-tint border border-sx-amber-border text-xs text-sx-amber-text leading-relaxed">
           <strong>Seller preview:</strong> this is your listing. Share it with buyers on WhatsApp — they pay into Till 1572931. Self-purchase is blocked.

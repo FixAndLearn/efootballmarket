@@ -28,6 +28,7 @@ import { LiveActivityPulse } from "@/components/home/LiveActivityPulse";
 import { SmartSearchBar } from "@/components/marketplace/SmartSearchBar";
 import { RecentlyViewedRow } from "@/components/marketplace/RecentlyViewedRow";
 import { QuietAlertOptIn } from "@/components/common/QuietAlertOptIn";
+import { GuideBanner } from "@/components/common/GuideBanner";
 import { getCategoryLabel } from "@/lib/data/editorialGuides";
 import { getButtonClasses } from "@/components/ui/Button";
 import { DetailTabLink } from "@/components/ui/DetailTabLink";
@@ -453,6 +454,16 @@ export default async function HomePage() {
           __html: JSON.stringify(homeJsonLd).replace(/</g, "\\u003c"),
         }}
       />
+
+      {/* Newcomer quick-guide banner */}
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-3 sm:pt-4">
+        <GuideBanner
+          id="home"
+          text="Every eligible order is paid into escrow Till 1572931 — never straight to a seller — and buyers pay KES 0 checkout fees."
+          href="/escrow-guarantee"
+          linkLabel="How escrow works"
+        />
+      </div>
 
       {/* 1. STOCKX-STYLE HERO COMMAND DECK */}
       <section className="pt-3 pb-5 sm:pt-6 sm:pb-8">
