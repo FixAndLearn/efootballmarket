@@ -8,6 +8,7 @@ import {
 } from "@/lib/utils";
 import { formatWhatsAppPhone } from "@/lib/utils/phone";
 import { GuideBanner } from "@/components/common/GuideBanner";
+import { NewcomerFaq } from "@/components/common/NewcomerFaq";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { ListingService } from "@/services/listingService";
@@ -1199,6 +1200,8 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
           </div>
         </div>
       </div>
+
+      <NewcomerFaq />
 
       {/* Related Squads */}
       {relatedListings.length > 0 && (

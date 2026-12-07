@@ -6,6 +6,7 @@ import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { ListingService } from "@/services/listingService";
 import { DirectCheckoutForm } from "@/components/marketplace/DirectCheckoutForm";
 import { GuideBanner } from "@/components/common/GuideBanner";
+import { NewcomerFaq } from "@/components/common/NewcomerFaq";
 import { Button } from "@/components/ui/Button";
 import { formatSmartListingTitle, getPlatformLabel } from "@/lib/utils";
 import {
@@ -307,6 +308,8 @@ export default async function DirectPayPage({ params }: DirectPayPageProps) {
           fairValueLabel={ssrFairValue.verdictLabel}
         />
       </Suspense>
+
+      <NewcomerFaq />
     </div>
   );
 }

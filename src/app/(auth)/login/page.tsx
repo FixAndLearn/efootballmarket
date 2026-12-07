@@ -9,7 +9,6 @@ import { endLocalSessionFallback } from "@/lib/auth/endLocalSession";
 import {
   Lock,
   Mail,
-  AlertCircle,
   KeyRound,
   CheckCircle2,
   Wand2,
@@ -17,6 +16,7 @@ import {
   EyeOff,
 } from "lucide-react";
 import { OtpCodeInput } from "@/components/auth/OtpCodeInput";
+import { HelpfulErrorNotice } from "@/components/common/HelpfulErrorNotice";
 import { GoogleSignInButton } from "@/components/auth/GoogleSignInButton";
 import { AuthBenefitsPanel } from "@/components/auth/AuthBenefitsPanel";
 import Link from "next/link";
@@ -493,12 +493,7 @@ function LoginForm() {
         </button>
       </div>
 
-      {error && (
-        <div className="p-3 rounded-lg bg-sx-red-tint border border-sx-red-border text-sx-red-text text-xs flex items-start gap-2">
-          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-          <span className="leading-relaxed">{error}</span>
-        </div>
-      )}
+      {error && <HelpfulErrorNotice message={error} />}
 
       {infoMessage && (
         <div className="p-3 rounded-lg bg-sx-green-tint border border-sx-green-border text-sx-green-text text-xs flex items-start gap-2">

@@ -305,6 +305,11 @@ test("Interactive upgrades — homepage, browse & wanted flows behave accurately
   await expect(page.getByText("3200+ OVR", { exact: true }).first()).toBeVisible();
   await heroSearch.press("Escape");
 
+  // Escrow walkthrough is collapsed behind progressive disclosure on the homepage — expand it first.
+  const escrowWalkthroughToggle = page.getByText("Try the 30-second escrow walkthrough");
+  await escrowWalkthroughToggle.scrollIntoViewIfNeeded();
+  await escrowWalkthroughToggle.click();
+
   const step3Btn = page.getByRole("button", { name: /STEP 03/i });
   await step3Btn.scrollIntoViewIfNeeded();
   await step3Btn.click();

@@ -26,7 +26,6 @@ import {
   ArrowLeft,
   ShieldCheck,
   UploadCloud,
-  AlertCircle,
   Trash2,
   Loader2,
   Camera,
@@ -35,6 +34,7 @@ import {
   Sparkles,
   Lock,
 } from "lucide-react";
+import { HelpfulErrorNotice } from "@/components/common/HelpfulErrorNotice";
 
 interface UploadedImage {
   url: string;
@@ -708,12 +708,7 @@ export default function CreateListingPage() {
         linkLabel="Seller rules & payouts"
       />
 
-      {error && (
-        <div className="p-4 rounded-xl bg-sx-red-tint border border-sx-red-border flex items-start gap-2.5 text-xs sm:text-sm text-sx-red-text">
-          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-          <span>{error}</span>
-        </div>
-      )}
+      {error && <HelpfulErrorNotice message={error} />}
 
       <form onSubmit={handleSubmit} className="space-y-6">
         {/* Step 1: Guided 3-Slot Screenshots */}

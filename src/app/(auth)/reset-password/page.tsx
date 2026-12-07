@@ -5,9 +5,10 @@ import { Input } from "@/components/ui/Input";
 import { createClient } from "@/lib/supabase/client";
 import { evaluatePasswordPolicy } from "@/lib/security/passwordPolicy";
 import { endLocalSessionFallback } from "@/lib/auth/endLocalSession";
-import { Lock, ShieldCheck, CheckCircle2, AlertCircle, ArrowRight, Eye, EyeOff } from "lucide-react";
+import { Lock, ShieldCheck, CheckCircle2, ArrowRight, Eye, EyeOff } from "lucide-react";
 import Link from "next/link";
 import { Suspense, useEffect, useState } from "react";
+import { HelpfulErrorNotice } from "@/components/common/HelpfulErrorNotice";
 
 function ResetPasswordForm() {
   const [password, setPassword] = useState("");
@@ -163,12 +164,7 @@ function ResetPasswordForm() {
         </div>
       )}
 
-      {error && (
-        <div className="p-3 rounded-lg bg-sx-red-tint border border-sx-red-border text-sx-red-text text-xs flex items-center gap-2">
-          <AlertCircle className="w-4 h-4 shrink-0" />
-          <span>{error}</span>
-        </div>
-      )}
+      {error && <HelpfulErrorNotice message={error} />}
 
       <form onSubmit={handleUpdatePassword} className="space-y-4">
         <div className="space-y-1.5">
