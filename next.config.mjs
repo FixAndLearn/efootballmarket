@@ -33,6 +33,10 @@ const nextConfig = {
   },
   headers: async () => [
     {
+      // HTML must never be served stale from a shared cache: the edge
+      // revalidates against the origin on every request. Unhashed files under
+      // /public also revalidate, which is correct for them. Static build
+      // output keeps long-lived immutable caching via the override below.
       source: '/:path*',
       headers: [
         { key: 'X-DNS-Prefetch-Control', value: 'on' },
@@ -50,6 +54,21 @@ const nextConfig = {
         {
           key: 'Cross-Origin-Opener-Policy',
           value: 'same-origin-allow-popups',
+        },
+        {
+          key: 'Cache-Control',
+          value: 'public, max-age=0, s-maxage=0, must-revalidate',
+        },
+      ],
+    },
+    {
+      // Fingerprinted build output: safe to cache forever. Declared AFTER the
+      // catch-all so this immutable directive is the one that applies.
+      source: '/_next/static/:path*',
+      headers: [
+        {
+          key: 'Cache-Control',
+          value: 'public, max-age=31536000, immutable',
         },
       ],
     },

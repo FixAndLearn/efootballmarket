@@ -344,17 +344,17 @@ export function DirectCheckoutForm({
         </div>
         <h2 className="text-xl font-bold text-sx-ink font-display">
           {isSold
-            ? "Squad Sold & Delivered"
+            ? "Squad sold"
             : isInEscrow
-            ? "Squad Locked in Active Escrow"
+            ? "Squad is in escrow"
             : "This Is Your Own Listing"}
         </h2>
         <p className="text-xs sm:text-sm text-sx-muted max-w-sm mx-auto leading-relaxed">
           {isSold
-            ? "This squad has already been transferred to a buyer."
+            ? "Already transferred to a buyer."
             : isInEscrow
-            ? "This squad is currently locked in an active escrow order."
-            : "Share this direct checkout link with buyers on WhatsApp so they can pay directly into Till 1572931."}
+            ? "Locked in an active escrow order until the 24-hour check ends."
+            : "Share this direct checkout link with buyers on WhatsApp to collect into Till 1572931. Self-purchase is blocked."}
         </p>
         <div className="pt-2 flex flex-wrap justify-center gap-2.5">
           {!isSold && !isInEscrow && (
