@@ -7,6 +7,7 @@ import {
   getPlaystyleLabel,
 } from "@/lib/utils";
 import { formatWhatsAppPhone } from "@/lib/utils/phone";
+import { GuideBanner } from "@/components/common/GuideBanner";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { ListingService } from "@/services/listingService";
@@ -470,6 +471,14 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
           ),
         }}
       />
+      {/* Newcomer quick-guide banner */}
+      <GuideBanner
+        id="listing"
+        text="Check the seller's badges and reviews, then pay only into Till 1572931 — your inspection is what releases the seller's payout."
+        href="/escrow-guarantee"
+        linkLabel="How inspection works"
+      />
+
       {/* Top Breadcrumb Bar */}
       <RecentlyViewedTracker listing={listing} />
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-sx-border">

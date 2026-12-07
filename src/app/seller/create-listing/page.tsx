@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/Button";
 import { DetailTabLink } from "@/components/ui/DetailTabLink";
+import { GuideBanner } from "@/components/common/GuideBanner";
 import { Input } from "@/components/ui/Input";
 import { useAuth } from "@/hooks/useAuth";
 import { watermarkSquadImage } from "@/lib/utils/watermark";
@@ -699,6 +700,13 @@ export default function CreateListingPage() {
           Upload 3 clear squad screenshots, enter your OVR &amp; Epic count, and receive automated KES pricing guidance.
         </p>
       </div>
+
+      <GuideBanner
+        id="create-listing"
+        text="Listing is KES 0 — deliver the Konami logins after the buyer pays, and escrow releases your payout once they confirm."
+        href="/seller/guidelines"
+        linkLabel="Seller rules & payouts"
+      />
 
       {error && (
         <div className="p-4 rounded-xl bg-sx-red-tint border border-sx-red-border flex items-start gap-2.5 text-xs sm:text-sm text-sx-red-text">

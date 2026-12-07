@@ -4,6 +4,7 @@ import { TrustBadgeGuide } from "@/components/marketplace/TrustBadgeGuide";
 import { RecentlyViewedRow } from "@/components/marketplace/RecentlyViewedRow";
 import { SaveSearchAlertButton } from "@/components/marketplace/SaveSearchAlertButton";
 import { getButtonClasses } from "@/components/ui/Button";
+import { GuideBanner } from "@/components/common/GuideBanner";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { getCachedBrowseFacetCatalog } from "@/lib/cache/publicHomepageCache";
 import {
@@ -281,6 +282,13 @@ export default async function BrowsePage({ searchParams }: BrowsePageProps) {
           </Link>
         </div>
       </div>
+
+      <GuideBanner
+        id="browse"
+        text="Compare platforms, prices and seller badges freely — payment goes through escrow Till 1572931, not to anyone's personal number."
+        href="/fraud-prevention"
+        linkLabel="Stay safe"
+      />
 
       {/* Plain-Language Trust Badge Guide */}
       <TrustBadgeGuide />

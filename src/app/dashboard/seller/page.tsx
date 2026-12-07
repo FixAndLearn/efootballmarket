@@ -2,6 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { ExternalLink, PlusCircle, Wallet } from "lucide-react";
 import { Button } from "@/components/ui/Button";
+import { GuideBanner } from "@/components/common/GuideBanner";
 import { SellerDashboardView } from "@/components/seller/SellerDashboardView";
 import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
@@ -122,6 +123,13 @@ export default async function SellerDashboardPage() {
           </Link>
         </div>
       </div>
+
+      <GuideBanner
+        id="seller-dashboard"
+        text="This is your Seller Hub — share checkout links, hand over logins, and track payouts; buyers pay into escrow first."
+        href="/seller/guidelines"
+        linkLabel="Seller rules"
+      />
 
       <SellerDashboardView
         userId={user.id}
