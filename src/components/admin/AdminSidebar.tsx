@@ -80,6 +80,13 @@ export function AdminSidebar({ userEmail }: AdminSidebarProps) {
   const loadSummaryCounts = useCallback(async () => {
     try {
       const res = await fetch("/api/admin/summary", { cache: "no-store" });
+      if (res.status === 403) {
+        const body = await res.json().catch(() => null);
+        if (body?.code === "ADMIN_MFA_REQUIRED") {
+          router.replace("/mfa");
+          return;
+        }
+      }
       if (!res.ok) throw new Error("Summary unavailable");
       const data = await res.json();
       if (!data?.counts || typeof data.totalActionNeeded !== "number") throw new Error("Incomplete summary");
@@ -92,7 +99,7 @@ export function AdminSidebar({ userEmail }: AdminSidebarProps) {
       setTotalActionNeeded(0);
       setSummaryError(true);
     }
-  }, []);
+  }, [router]);
 
   useEffect(() => {
     void loadSummaryCounts();
@@ -259,6 +266,13 @@ export function AdminSidebar({ userEmail }: AdminSidebarProps) {
       heading: "Governance & System",
       items: [
         {
+          id: "security",
+          label: "Security (MFA)",
+          icon: ShieldCheck,
+          badge: null,
+          badgeTone: "green",
+        },
+        {
           id: "audit",
           label: "Audit Logs",
           icon: FileSearch,
@@ -293,6 +307,10 @@ export function AdminSidebar({ userEmail }: AdminSidebarProps) {
       router.push("/admin/verifications");
       return;
     }
+    if (tabId === "security") {
+      router.push("/mfa");
+      return;
+    }
     router.push(`/admin?tab=${tabId}`, { scroll: false });
   };
 
@@ -301,8 +319,11 @@ export function AdminSidebar({ userEmail }: AdminSidebarProps) {
       ? pathname.startsWith("/admin/recall-claims")
       : tabId === "verifications"
       ? pathname.startsWith("/admin/verifications")
+      : tabId === "security"
+      ? pathname.startsWith("/mfa")
       : !pathname.startsWith("/admin/recall-claims") &&
         !pathname.startsWith("/admin/verifications") &&
+        !pathname.startsWith("/mfa") &&
         activeTab === tabId;
 
   const allItems = navGroups.flatMap((g) => g.items);

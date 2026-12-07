@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAdminContext, writeAdminAuditLog } from "@/lib/security/adminApi";
+import { statementEvidenceSchema } from "@/lib/security/statementEvidence";
 
 export const dynamic = "force-dynamic";
 
@@ -167,6 +168,9 @@ const orderActionSchema = z.discriminatedUnion("action", [
     action: z.literal("cancel_abandoned_order"),
     orderId: z.string().uuid(),
     reason: z.string().trim().max(300).optional(),
+    statementReference: statementEvidenceSchema.shape.statementReference,
+    statementOutcome: statementEvidenceSchema.shape.statementOutcome,
+    evidenceNote: statementEvidenceSchema.shape.evidenceNote,
   }),
   z.object({
     action: z.literal("release_expired_escrow"),
@@ -220,12 +224,133 @@ export async function POST(req: NextRequest) {
     }
 
     if (payload.action === "cancel_abandoned_order") {
-      // Even a missing payment row does not disprove an unclaimed Manual Till
-      // transfer. An admin click must not resell the account or cancel its
-      // escrow until an external statement-backed reconciliation is available.
+      // Statement-backed operator reconciliation (reopened 2026-12-07). A
+      // missing payment row never disproves an offline Manual Till transfer,
+      // so cancellation requires super-admin sign-off plus a recorded Till
+      // statement check. Everything the app CAN verify it does: order must be
+      // payment_pending, no active/provider-failed payments may remain
+      // unresolved, and the escrow must hold zero money.
+      if (!ctx.isSuperAdmin) {
+        return NextResponse.json(
+          { error: "Only a super admin may close an abandoned checkout. Verify the Till statement, then ask a super admin to record the reconciliation." },
+          { status: 403 }
+        );
+      }
+      const orderId = payload.orderId;
+
+      const { data: order, error: orderError } = await admin
+        .from("orders")
+        .select("id, order_number, status, listing_id, order_type")
+        .eq("id", orderId)
+        .maybeSingle();
+      if (orderError || !order) {
+        return NextResponse.json({ error: "Order not found." }, { status: 404 });
+      }
+      if (order.status !== "payment_pending") {
+        return NextResponse.json(
+          { error: `Order #${order.order_number} is in status "${order.status}". Only unpaid payment_pending checkouts can be closed this way.` },
+          { status: 409 }
+        );
+      }
+
+      // Provider attempts that can still settle are never auto-cancellable,
+      // regardless of the statement evidence.
+      const { data: liveAttempts, error: liveError } = await admin
+        .from("payments")
+        .select("id, status")
+        .eq("order_id", orderId)
+        .in("status", ["pending", "processing"])
+        .limit(5);
+      if (liveError || (liveAttempts && liveAttempts.length > 0)) {
+        return NextResponse.json(
+          { error: liveError
+              ? "Could not verify the provider attempts for this order. Nothing was cancelled."
+              : "Provider attempt(s) for this order may still settle. Wait for the STK to resolve or confirm with the provider/Till statement, then retry — do not cancel it away." },
+          { status: liveError ? 503 : 409 }
+        );
+      }
+
+      const { data: escrow, error: escrowError } = await admin
+        .from("escrow_accounts")
+        .select("id, escrow_state, gross_amount, held_amount, initial_release_amount, released_at, refunded_at, completed_at, initial_released_at")
+        .eq("order_id", orderId)
+        .maybeSingle();
+      if (escrowError) {
+        return NextResponse.json({ error: "Could not verify the escrow for this order. Nothing was cancelled." }, { status: 503 });
+      }
+      // An unpaid pending escrow is pre-created with the expected amounts, so
+      // "zero movement" is about flow, not about the expected gross. Nothing
+      // may have been released or refunded, and the reserve must be untouched.
+      const noMovement = !escrow || (
+        escrow.escrow_state === "pending" &&
+        !escrow.released_at && !escrow.refunded_at && !escrow.completed_at && !escrow.initial_released_at &&
+        Number(escrow.held_amount || 0) === 0 &&
+        Number(escrow.initial_release_amount || 0) === 0
+      );
+      if (escrow && !noMovement) {
+        return NextResponse.json(
+          { error: "This escrow shows movement or funding. Do not cancel; reconcile with finance instead." },
+          { status: 409 }
+        );
+      }
+
+      const nowIso = new Date().toISOString();
+      const { data: cancelled, error: cancelError } = await admin
+        .from("orders")
+        .update({ status: "cancelled", updated_at: nowIso })
+        .eq("id", orderId)
+        .eq("status", "payment_pending")
+        .select("id, order_number")
+        .maybeSingle();
+      if (cancelError || !cancelled) {
+        return NextResponse.json(
+          { error: "The order state changed while reconciling. Refresh and re-check before retrying; nothing was marked completed." },
+          { status: 409 }
+        );
+      }
+
+      if (escrow) {
+        const { error: escrowCancelError } = await admin
+          .from("escrow_accounts")
+          .update({ escrow_state: "cancelled", updated_at: nowIso })
+          .eq("id", escrow.id)
+          .in("escrow_state", ["pending", "cancelled"]);
+        if (escrowCancelError) {
+          console.warn("cancel_abandoned_order: escrow cancel failed", escrowCancelError.code);
+        }
+      }
+
+      // Free the reservation on the listing, but only the one for this order.
+      const { error: unlockError } = await admin
+        .from("listings")
+        .update({ reserved_order_id: null, reserved_until: null, updated_at: nowIso })
+        .eq("reserved_order_id", orderId);
+      if (unlockError) {
+        console.warn("cancel_abandoned_order: listing unlock failed", unlockError.code);
+      }
+
+      await writeAdminAuditLog(admin, {
+        actorId: user.id,
+        actorEmail: user.email,
+        action: "ADMIN_CANCEL_ABANDONED_ORDER",
+        resourceType: "orders",
+        resourceId: orderId,
+        changes: {
+          order_number: order.order_number,
+          previous_status: order.status,
+          listing_reservation_cleared: !unlockError,
+          statement_reference: payload.statementReference,
+          statement_outcome: payload.statementOutcome,
+          evidence_note: payload.evidenceNote,
+          operator_reason: payload.reason || null,
+        },
+        req,
+      });
+
       return NextResponse.json({
-        error: "Order cancellation is paused. Reconcile the Till statement, any STK callbacks and buyer receipts before changing this order or its listing.",
-      }, { status: 409 });
+        success: true,
+        message: `Order #${order.order_number} closed as abandoned after statement reconciliation (${payload.statementReference}). Listing reservation cleared.`,
+      });
     }
 
     if (payload.action === "release_expired_escrow") {

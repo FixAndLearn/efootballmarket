@@ -95,7 +95,7 @@ test("buyer filing uses only the row-locked reserve-only RPC; completed/zero-hel
 test("admin decision calls only the reserve-only resolution RPC and never reports an uncertain success", async () => {
   const called: string[] = [];
   let rpcError: { message: string; code: string } | null = { message: "No matching held reserve for this claim", code: "P0001" };
-  adminApi.requireAdminContext = async () => ({ user: { id: adminId }, admin: {
+  adminApi.requireAdminContext = async () => ({ user: { id: adminId }, isSuperAdmin: false, admin: {
     async rpc(name: string, args: Record<string, unknown>) {
       called.push(name);
       assert.deepEqual(args, { p_claim_id: claimId, p_admin_id: adminId, p_outcome: "upheld", p_notes: notes });
@@ -104,9 +104,9 @@ test("admin decision calls only the reserve-only resolution RPC and never report
   } });
   try {
     const rejected = await staffRoute.PATCH(patch("rejected"));
-    assert.equal(rejected.status, 409);
-    assert.match((await rejected.json()).error, /seller payout is paused/);
-    assert.deepEqual(called, [], "Claim rejection must not invoke the legacy seller-crediting RPC");
+    assert.equal(rejected.status, 403);
+    assert.match((await rejected.json()).error, /super admin/);
+    assert.deepEqual(called, [], "Claim rejection must not invoke the seller-crediting RPC without super-admin sign-off");
 
     const noReserve = await staffRoute.PATCH(patch());
     assert.equal(noReserve.status, 503);
@@ -115,6 +115,29 @@ test("admin decision calls only the reserve-only resolution RPC and never report
     const accepted = await staffRoute.PATCH(patch());
     assert.equal(accepted.status, 200);
     assert.match((await accepted.json()).message, /manual buyer refund separately/);
+    assert.deepEqual(called, ["resolve_reserved_account_recall_claim", "resolve_reserved_account_recall_claim"]);
+  } finally {
+    adminApi.requireAdminContext = originals.context;
+  }
+});
+
+test("super admin claim rejection reaches the atomic resolution RPC", async () => {
+  const called: string[] = [];
+  let rpcError: { message: string; code: string } | null = { message: "No matching held reserve for this claim", code: "P0001" };
+  adminApi.requireAdminContext = async () => ({ user: { id: adminId }, isSuperAdmin: true, admin: {
+    async rpc(name: string, args: Record<string, unknown>) {
+      called.push(name);
+      assert.deepEqual(args, { p_claim_id: claimId, p_admin_id: adminId, p_outcome: "rejected", p_notes: notes });
+      return { error: rpcError };
+    },
+  } });
+  try {
+    const refused = await staffRoute.PATCH(patch("rejected"));
+    assert.equal(refused.status, 503);
+    rpcError = null;
+    const accepted = await staffRoute.PATCH(patch("rejected"));
+    assert.equal(accepted.status, 200);
+    assert.match((await accepted.json()).message, /held reserve was released/);
     assert.deepEqual(called, ["resolve_reserved_account_recall_claim", "resolve_reserved_account_recall_claim"]);
   } finally {
     adminApi.requireAdminContext = originals.context;

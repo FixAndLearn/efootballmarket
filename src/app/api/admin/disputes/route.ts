@@ -137,20 +137,23 @@ export async function PATCH(req: NextRequest) {
     }
 
     const { disputeId, orderId, action, notes } = parsed.data;
-    // The old RPC credits 80% to the seller even for "dismiss" when no initial
-    // release exists. It may also reopen a disputed recall window without
-    // proving current delivery. Do not offer either seller-release shortcut
-    // until a new atomic, statement-backed ruling protocol is rehearsed.
-    if (action !== "refund_buyer") {
+    // Reopened 2026-12-07 with a super-admin gate. Before the first release,
+    // release_to_seller/dismiss credit the seller 80% of net (20% held for the
+    // recall window); after it, no money moves and the order completes. The
+    // RPC itself is atomic (row locks on order/dispute/escrow, ledger identity
+    // check, escrow balance sufficiency check, atomic audit), so the release
+    // paths are exposed to super admins only, behind the same verified-reserve
+    // check as the buyer-refund path.
+    if (action !== "refund_buyer" && !ctx.isSuperAdmin) {
       return NextResponse.json({
-        error: "Seller-release and dismissal rulings are paused. Leave the dispute open and the held balance frozen; contact finance for reconciliation.",
-      }, { status: 409 });
+        error: "Only a super admin may rule in the seller's favour (release or dismissal); those move or preserve the seller's funds. Ask a super admin to review the evidence.",
+      }, { status: 403 });
     }
 
     // A completed/post-release order may have no recoverable reserve. The old
     // RPC can still label it refund_pending, although the manual-refund RPC
-    // then refuses a zero-held payout. Never promise a refund from absent
-    // escrow funds. The DB write guard repeats this check transactionally.
+    // then refuses a zero-held payout. Never promise a payout from absent
+    // escrow funds. The DB RPC repeats the equivalent checks transactionally.
     const [orderProof, escrowProof] = await Promise.all([
       adminSupabase.from("orders").select("status, order_type").eq("id", orderId).maybeSingle(),
       adminSupabase.from("escrow_accounts")
@@ -171,7 +174,7 @@ export async function PATCH(req: NextRequest) {
         !(Number.isFinite(held) && held > 0 && held <= net ||
           Number.isFinite(initial) && initial === 0 && !escrow.released_at)) {
       return NextResponse.json({
-        error: "This disputed purchase has no verified held reserve for an automated refund decision. Escalate to finance for manual review.",
+        error: "This disputed purchase has no verified held reserve for an automated escrow ruling. Escalate to finance for manual review.",
       }, { status: 409 });
     }
 

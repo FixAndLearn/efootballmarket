@@ -25,21 +25,68 @@ function request(action: "release_to_seller" | "dismiss" | "refund_buyer") {
   });
 }
 
-test("staff dispute ruling never credits the seller through legacy release or dismissal", async () => {
+test("seller-side dispute rulings require a super admin; nothing reaches the RPC otherwise", async () => {
   const calls: string[] = [];
-  adminApi.requireAdminContext = async () => ({ user: { id: adminId }, admin: {
+  adminApi.requireAdminContext = async () => ({ user: { id: adminId }, isSuperAdmin: false, admin: {
     from(table: string) { calls.push(`read:${table}`); throw new Error("Unexpected read"); },
     rpc(name: string) { calls.push(`rpc:${name}`); throw new Error("Unexpected RPC"); },
   } });
   try {
     for (const action of ["release_to_seller", "dismiss"] as const) {
       const result = await route.PATCH(request(action));
-      assert.equal(result.status, 409);
-      assert.match((await result.json()).error, /held balance frozen/);
+      assert.equal(result.status, 403);
+      assert.match((await result.json()).error, /super admin/);
     }
-    assert.deepEqual(calls, [], "Neither action may reach a balance-affecting RPC");
+    assert.deepEqual(calls, [], "Neither action may reach a balance-affecting RPC without super-admin sign-off");
   } finally {
     adminApi.requireAdminContext = original.requireAdminContext;
+  }
+});
+
+test("super admin seller-side ruling passes reserve verification and reaches the atomic RPC", async () => {
+  const calls: string[] = [];
+  const proof: Record<string, { data: Record<string, unknown> | null; error: unknown }> = {
+    orders: { data: { order_type: "purchase", status: "disputed" }, error: null },
+    escrow_accounts: { data: {
+      escrow_state: "disputed", net_amount: 1900, held_amount: 380,
+      initial_release_amount: 1520, released_at: null, completed_at: null,
+    }, error: null },
+  };
+  adminApi.requireAdminContext = async () => ({ user: { id: adminId }, isSuperAdmin: true, admin: {
+    from(table: string) {
+      calls.push(`read:${table}`);
+      const query = {
+        select(_columns: string) { return query; },
+        eq(column: string, value: unknown) {
+          assert.equal(value, orderId);
+          return query;
+        },
+        async maybeSingle() { return proof[table]; },
+      };
+      return query;
+    },
+    async rpc(name: string, args: Record<string, unknown>) {
+      calls.push(`rpc:${name}`);
+      assert.equal(name, "resolve_escrow_dispute");
+      assert.deepEqual(args, {
+        p_dispute_id: disputeId, p_order_id: orderId, p_action: "release_to_seller",
+        p_reviewed_by: adminId, p_notes: "Verified evidence reviewed",
+      });
+      return { data: { dispute_id: disputeId, order_id: orderId,
+        action: "release_to_seller", status: "resolved_seller_release", post_release: false,
+        changed: true }, error: null };
+    },
+  } });
+  let auditWrites = 0;
+  adminApi.writeAdminAuditLog = async () => { auditWrites++; return null; };
+  try {
+    const result = await route.PATCH(request("release_to_seller"));
+    assert.equal(result.status, 200);
+    assert.equal(calls.filter((entry) => entry.startsWith("rpc:")).length, 1);
+    assert.equal(auditWrites, 1);
+  } finally {
+    adminApi.requireAdminContext = original.requireAdminContext;
+    adminApi.writeAdminAuditLog = original.writeAdminAuditLog;
   }
 });
 

@@ -7,6 +7,7 @@ import "@fontsource-variable/space-grotesk";
 import "@fontsource-variable/jetbrains-mono";
 import "./globals.css";
 import { Header } from "@/components/layout/Header";
+import { StkNoticeBanner } from "@/components/common/StkNoticeBanner";
 import { Footer } from "@/components/layout/Footer";
 import { MobileBottomNav } from "@/components/layout/MobileBottomNav";
 import { CookieConsentBanner } from "@/components/common/CookieConsentBanner";
@@ -195,6 +196,7 @@ export default function RootLayout({
         <GoogleProfileReminder />
         <GoogleTagLoader gtmId={gtmId} gaId={gaId || ""} />
         <GoogleTagRouteTracker />
+        <StkNoticeBanner />
         <Header />
         <main id="main-content" className="flex-1 flex flex-col w-full min-w-0 max-w-full overflow-x-clip">
           {children}
