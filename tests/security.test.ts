@@ -602,7 +602,8 @@ test("Page 1 smart query parser, spotlight deduplication, market tiers, and publ
   assert.equal(tiers.some((t) => t.id === "budget" && t.floorPriceKes === 400), true);
   assert.equal(tiers.some((t) => t.id === "meta" && t.count === 1), true);
   assert.equal(tiers.some((t) => t.id === "trusted" && t.count === 2), true);
-  assert.equal(tiers.some((t) => t.id === "swap" && t.floorPriceKes === 5000), true);
+  // The paused-swap tier is intentionally no longer emitted to buyers.
+  assert.equal(tiers.some((t) => (t as { id: string }).id === "swap"), false);
 
   // 4. Deterministic pulse timestamp & recent activity SQL migration guard
   assert.equal(
@@ -938,7 +939,6 @@ test("Page 2 browse filter validation, tokenizer, API parity, and HTML guards ho
   const heroStats = computeHomeHeroStats([typoEntryA as any, typoEntryB as any], 10);
   assert.equal(heroStats.liveCount, 10);
   assert.equal(heroStats.unlinkedCount, 1);
-  assert.equal(heroStats.swapCount, 1);
   assert.equal(heroStats.floorPriceKes, 1500);
   assert.equal(heroStats.medianPriceKes, 1650);
   assert.equal(heroStats.peakOvr, 3200);

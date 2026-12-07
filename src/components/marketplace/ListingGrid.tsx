@@ -7,7 +7,6 @@ import { Listing, Platform } from "@/types/database";
 import {
   ArrowRight,
   LayoutGrid,
-  Repeat2,
   RotateCcw,
   Scale,
   SearchX,
@@ -164,10 +163,6 @@ export function ListingGrid({
       const budgetFiltered = pool.filter((l) => Number(l.price || 0) <= matchBudget);
       if (budgetFiltered.length > 0) pool = budgetFiltered;
     }
-    if (matchGoal === "swap") {
-      const swapFiltered = pool.filter((l) => Boolean(l.allows_swap));
-      if (swapFiltered.length > 0) pool = swapFiltered;
-    }
 
     pool.sort((a, b) => {
       const epicsA = (a.epic_players_count || 0) + (a.big_time_players_count || 0);
@@ -186,14 +181,6 @@ export function ListingGrid({
 
     return pool.slice(0, 2);
   }, [showMatchmaker, listings.length, duplicateGroup.primary, matchDevice, matchBudget, matchGoal]);
-
-  const swapQuickHref = useMemo(() => {
-    const [path, qs = ""] = currentBrowseHref.split("?");
-    const params = new URLSearchParams(qs);
-    params.set("swap", "1");
-    params.set("page", "1");
-    return `${path}?${params.toString()}`;
-  }, [currentBrowseHref]);
 
   const handleCompareTop3 = () => {
     const top3 = duplicateGroup.primary.slice(0, 3);
@@ -241,11 +228,6 @@ export function ListingGrid({
       label: "Android Squads",
       href: "/browse?platform=android",
       count: facets?.presetCounts.android,
-    },
-    {
-      label: "Swaps Paused",
-      href: "/browse?swap=1",
-      count: facets?.presetCounts.swap,
     },
   ].filter((c) => c.count === undefined || c.count > 0);
 
@@ -332,16 +314,6 @@ export function ListingGrid({
                     }`
                   : `+${duplicateGroup.hiddenDuplicates.length} duplicate hidden · Show all`}
               </button>
-            )}
-
-            {!filters?.allowsSwap && facets && facets.presetCounts.swap > 0 && (
-              <Link
-                href={swapQuickHref}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sx-canvas border border-sx-border hover:border-sx-green-border text-[11px] font-semibold text-sx-ink transition-colors"
-              >
-                <Repeat2 className="w-3 h-3 text-sx-green-text" />
-                <span>Swaps Paused ({facets.presetCounts.swap})</span>
-              </Link>
             )}
 
             <button

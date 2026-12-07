@@ -60,7 +60,7 @@ function describeSavedAlert(row: SavedSearchItem): string {
   if (f.minStrength) parts.push(`${f.minStrength}+ OVR`);
   if (f.minEpics) parts.push(`${f.minEpics}+ Epics`);
   if (f.maxPrice) parts.push(`<= KES ${Number(f.maxPrice).toLocaleString("en-KE")}`);
-  if (f.allowsSwap) parts.push("Swap Preferences (Paused)");
+  if (f.allowsSwap) parts.push("Swap Preference");
   if (f.manager) parts.push(String(f.manager));
   return parts.length > 0 ? parts.join(" · ") : "Custom squad alert";
 }

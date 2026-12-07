@@ -26,13 +26,12 @@ import { calculateEscrowCommission, formatCommissionSchedule, getCommissionCap }
 import {
   POPULAR_META_MANAGERS,
   POPULAR_META_PLAYERS,
-  POPULAR_SWAP_PRESETS,
   suggestCanonicalListingText,
 } from "@/lib/marketplace/listingFilters";
 import { computeCanvasImageFingerprint } from "@/lib/marketplace/screenshotAnalyzer";
 import { FairValueMeter } from "@/components/marketplace/FairValueMeter";
 import { ShareStatusCardButton } from "@/components/marketplace/ShareStatusCardButton";
-import { Repeat2, Sparkles } from "lucide-react";
+import { Sparkles } from "lucide-react";
 
 interface UploadedImage {
   url: string;
@@ -67,8 +66,6 @@ export default function EditListingPage() {
   const [formation, setFormation] = useState("4-2-1-3");
   const [keyPlayersInput, setKeyPlayersInput] = useState("");
   const [konamiStatus, setKonamiStatus] = useState<"unlinked" | "linked_changeable" | "linked_immutable">("unlinked");
-  const [allowsSwap, setAllowsSwap] = useState(false);
-  const [swapPreferences, setSwapPreferences] = useState("");
   const [status, setStatus] = useState("published");
   const [originalStatus, setOriginalStatus] = useState("published");
   const [originalPrice, setOriginalPrice] = useState(0);
@@ -136,9 +133,6 @@ export default function EditListingPage() {
         setFormation(l.formation || "4-2-1-3");
         setKeyPlayersInput(Array.isArray(l.key_players_list) ? l.key_players_list.join(", ") : "");
         setKonamiStatus((l.konami_id_status as any) || "unlinked");
-        // Keep old swap preferences out of future edits while swaps are paused.
-        setAllowsSwap(false);
-        setSwapPreferences(l.swap_preferences || "");
         setStatus(l.status || "published");
         setOriginalStatus(l.status || "published");
 
@@ -783,7 +777,7 @@ export default function EditListingPage() {
             </div>
           </div>
 
-          {/* Epics, Formation, Key Players, Konami Link Status & Swap Preferences */}
+          {/* Epics, Formation, Key Players, Konami Link Status */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-1">
             <Input
               label="Epic / Big Time Cards"
@@ -871,47 +865,6 @@ export default function EditListingPage() {
             )}
           </div>
 
-          <div className="p-3.5 rounded-xl bg-sx-canvas border border-sx-border space-y-2.5">
-            <label className="flex items-start gap-2.5 cursor-not-allowed text-xs text-sx-ink">
-              <input
-                type="checkbox"
-                checked={false}
-                disabled
-                className="mt-0.5 w-4 h-4 accent-emerald-500 cursor-not-allowed"
-              />
-              <span className="font-semibold inline-flex items-center gap-1.5">
-                <Repeat2 className="w-3.5 h-3.5 text-sx-green-text" />
-                <span>Squad Swap + Cash Top-Up (Paused)</span>
-              </span>
-            </label>
-            <p className="text-[11px] text-sx-amber-text">Saving this listing keeps purchase checkout available, but will remove any old swap invitation. Existing swap orders need Escrow Desk review.</p>
-            {allowsSwap && (
-              <div className="space-y-2">
-                <Input
-                  label="Swap Preferences"
-                  placeholder="e.g. Similar OVR + Cash Top-Up"
-                  value={swapPreferences}
-                  onChange={(e) => setSwapPreferences(e.target.value)}
-                />
-                <div className="flex flex-wrap gap-1.5">
-                  {POPULAR_SWAP_PRESETS.map((preset) => (
-                    <button
-                      key={preset}
-                      type="button"
-                      onClick={() => setSwapPreferences(preset)}
-                      className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border cursor-pointer ${
-                        swapPreferences.trim() === preset
-                          ? "bg-sx-green text-white border-sx-green"
-                          : "bg-sx-canvas border-sx-border text-sx-ink-soft"
-                      }`}
-                    >
-                      {preset}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
         </div>
 
         {/* Section 2: Real Squad Screenshots (HD Quality, Up to 5 Images) */}

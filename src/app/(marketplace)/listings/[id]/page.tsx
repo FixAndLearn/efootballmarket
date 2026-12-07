@@ -46,7 +46,6 @@ import { Button } from "@/components/ui/Button";
 import { DetailTabLink } from "@/components/ui/DetailTabLink";
 import {
   ArrowRight,
-  ArrowRightLeft,
   CheckCircle2,
   Edit3,
   Eye,
@@ -1133,22 +1132,6 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
                     <ArrowRight className="w-3 h-3" />
                   </Link>
                 </div>
-              </div>
-            )}
-
-            {/* Marketplace swap proposal for listings that accept swaps */}
-            {listing.allows_swap && !isOwner && listing.status === "published" && (
-              <div className="p-3.5 rounded-xl bg-sx-subtle border border-sx-green-border space-y-2.5">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-sx-green-text">
-                  <ArrowRightLeft className="w-3.5 h-3.5" />
-                  <span>Swap preferences · Escrow swaps temporarily paused</span>
-                </div>
-                {listing.swap_preferences && (
-                  <p className="text-[11px] text-sx-ink-soft leading-relaxed">
-                    Preferences: &ldquo;{listing.swap_preferences}&rdquo;
-                  </p>
-                )}
-                <p className="text-[11px] text-sx-amber-text">We are not accepting new swaps or cash top-ups until both squads can be protected in one settlement. Please purchase through verified checkout or contact the Escrow Desk.</p>
               </div>
             )}
 
