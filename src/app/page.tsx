@@ -319,7 +319,7 @@ async function GuidesSection() {
               <span>eFootball 2027 Blog &amp; Meta Guides</span>
             </h2>
             <p className="text-xs text-sx-muted mt-0.5">
-              Fluid Formation, v6.1 Select Tokens, Dual Link-Up managers, and clean Konami ID handovers.
+              Plain-English guides: formations, meta squads and safe Konami ID handovers.
             </p>
           </div>
           <Link
@@ -500,7 +500,7 @@ export default async function HomePage() {
                 {/* Predictive Multi-Token Squad & Phone Check Bar */}
                 <SmartSearchBar variant="hero" />
                 <p className="text-[11px] sm:text-xs text-sx-muted leading-relaxed">
-                  Seller-listed accounts · KES 0 extra buyer fee · Eligible checkout orders include a 24-hour in-game inspection window.
+                  Real seller accounts · KES 0 buyer fee · Till 1572931 holds your money until the 24h in-game check (eligible orders).
                 </p>
 
                 {/* High-Intent Shortcut Pills */}
@@ -587,7 +587,7 @@ export default async function HomePage() {
                 Available Squads
               </h2>
               <p className="text-xs text-sx-muted mt-0.5">
-                Compare OVR, Epics, Coins, and KES prices · Buyer pays KES 0 extra fee
+                Compare OVR · Epics · Coins · Price — KES 0 buyer fee
               </p>
             </div>
             <div className="flex items-center gap-4 shrink-0">
@@ -688,7 +688,7 @@ export default async function HomePage() {
                 How Buying &amp; Selling Works
               </h2>
               <p className="text-xs text-sx-muted mt-0.5">
-                Inspect every Order Room stage and test M-Pesa Till 1572931 payout holds before you trade.
+                You pay into Till 1572931 → you inspect the squad in-game for 24h → only then is the seller paid. Try the simulator.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -783,7 +783,7 @@ export default async function HomePage() {
                 <span>Nairobi Concierge &amp; Handover Help</span>
               </div>
               <p className="text-xs sm:text-sm text-sx-muted leading-relaxed">
-                Need help verifying Link Data or rebinding a Konami ID? Reach our desk via{" "}
+                Need help with a Link or a Konami ID rebind? WhatsApp our desk{" "}
                 <a
                   href="https://wa.me/254105472373"
                   target="_blank"
@@ -793,7 +793,7 @@ export default async function HomePage() {
                   <WhatsAppIcon className="w-3.5 h-3.5 inline" />
                   <span>WhatsApp</span>
                 </a>{" "}
-                (8 AM – 10 PM EAT). Reference guides open in a separate tab.
+                (8 AM – 10 PM EAT).
               </p>
             </div>
 
