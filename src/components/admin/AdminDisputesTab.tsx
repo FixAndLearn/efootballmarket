@@ -92,7 +92,7 @@ export function AdminDisputesTab({
             Dispute Evidence Locker &amp; Binding Rulings
           </h2>
           <p className="text-xs text-sx-muted mt-0.5 max-w-2xl">
-            Inspect Konami credentials, 2FA proofs, and uploaded screenshots. Only a purchase with a verified held reserve can enter manual refund handling. Seller-release and dismissal rulings are paused for reconciliation.
+            Inspect Konami credentials, 2FA proofs, and uploaded screenshots. Only a purchase with a verified held reserve can take an automated escrow ruling. Seller-release and dismissal rulings are super-admin only.
           </p>
         </div>
 
@@ -442,7 +442,7 @@ export function AdminDisputesTab({
                         {canRecordRefund
                           ? <>A refund ruling parks only the available held reserve in <code className="font-mono">refund_pending</code>. Verify and send the separate manual M-Pesa transfer before marking it completed in Orders &amp; Escrow.</>
                           : "No protected purchase reserve is confirmed here. Do not promise a refund from escrow; escalate to finance for a separately funded remedy."}
-                        {" "}Dismissal and seller release remain paused: the legacy RPC could credit 80% before delivery is reconciled.
+                        {" "}Dismissal and seller release are super-admin only: before the first release they credit 80% of net to the seller (20% stays held); after it no money moves.
                       </p>
                     </div>
 
@@ -450,11 +450,12 @@ export function AdminDisputesTab({
                       <Button
                         variant="secondary"
                         size="sm"
-                        disabled
-                        title="Dismissal may credit the seller; contact finance for reconciliation."
+                        disabled={actionLoading || !canRecordRefund}
+                        title="Dismissal credits the seller 80/20 before the first release. Super admin only."
                         className="text-xs"
+                        onClick={() => submitRuling(disp.id, disp.order_id, "dismiss", currentNotes)}
                       >
-                        Dismiss (Paused)
+                        Dismiss
                       </Button>
                       <Button
                         variant="danger"
@@ -469,12 +470,13 @@ export function AdminDisputesTab({
                       <Button
                         variant="primary"
                         size="sm"
-                        disabled
-                        title="Seller release is paused pending statement-backed reconciliation."
+                        disabled={actionLoading || !canRecordRefund}
+                        title="Release credits the seller 80/20 before the first release. Super admin only."
                         className="text-xs font-bold"
+                        onClick={() => submitRuling(disp.id, disp.order_id, "release_to_seller", currentNotes)}
                       >
                         <CheckCircle2 className="w-3.5 h-3.5 mr-1" />
-                        Seller Release (Paused)
+                        Seller Release
                       </Button>
                     </div>
                   </div>

@@ -52,6 +52,7 @@ export default function AdminRecallClaimsPage() {
   const [confirmDecision, setConfirmDecision] = useState<{
     claim: RecallClaim;
     notes: string;
+    outcome: "upheld" | "rejected";
   } | null>(null);
 
   const loadClaims = useCallback(async () => {
@@ -109,7 +110,7 @@ export default function AdminRecallClaimsPage() {
     return () => { document.removeEventListener("keydown", onKeyDown); returnFocus?.focus(); };
   }, [confirmDecision, busyId]);
 
-  const requestResolution = (claim: RecallClaim) => {
+  const requestResolution = (claim: RecallClaim, outcome: "upheld" | "rejected") => {
     const notes = (notesById[claim.id] || "").trim();
     if (Number(claim.claimed_amount) <= 0) {
       setError("No held reserve is recorded. Escalate this claim to support and finance for manual review.");
@@ -120,12 +121,12 @@ export default function AdminRecallClaimsPage() {
       return;
     }
     setError(null);
-    setConfirmDecision({ claim, notes });
+    setConfirmDecision({ claim, notes, outcome });
   };
 
   const confirmAndSubmitResolution = async () => {
     if (!confirmDecision) return;
-    const { claim, notes } = confirmDecision;
+    const { claim, notes, outcome } = confirmDecision;
     const reviewerId = accountRef.current;
 
     setBusyId(claim.id);
@@ -135,7 +136,7 @@ export default function AdminRecallClaimsPage() {
       const response = await fetch("/api/admin/recall-claims", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ claimId: claim.id, outcome: "upheld", notes }),
+        body: JSON.stringify({ claimId: claim.id, outcome, notes }),
       });
       const payload = await response.json().catch(() => ({}));
       if (reviewerId !== accountRef.current) return;
@@ -321,7 +322,7 @@ export default function AdminRecallClaimsPage() {
                         <AlertTriangle className="w-4 h-4 text-sx-amber-text shrink-0" />
                         <p>
                           Upholding restricts the seller and parks a positive held reserve in{" "}
-                          <code className="font-mono">refund_pending</code> for a separately verified manual buyer refund. Rejection would immediately credit the seller under the legacy RPC, so it is paused pending statement-backed recall and ledger reconciliation. Keep the claim open and held funds frozen; contact finance.
+                          <code className="font-mono">refund_pending</code> for a separately verified manual buyer refund. Rejection releases the seller&apos;s held reserve immediately (super admins only) inside the same atomic RPC — ledger, notices and audit included.
                         </p>
                       </div>
                       {!hasClaimedReserve && <p role="alert" className="text-xs font-semibold text-sx-red-text">
@@ -347,17 +348,18 @@ export default function AdminRecallClaimsPage() {
                           variant="danger"
                           size="sm"
                           disabled={Boolean(busyId) || !hasClaimedReserve || (notesById[claim.id] || "").trim().length < 20}
-                          onClick={() => requestResolution(claim)}
+                          onClick={() => requestResolution(claim, "upheld")}
                         >
                           <ShieldAlert className="w-4 h-4" /> Uphold
                         </Button>
                         <Button
                           variant="secondary"
                           size="sm"
-                          disabled
-                          title="Rejection would release the held remainder; contact finance for reconciliation."
+                          disabled={Boolean(busyId) || !hasClaimedReserve || (notesById[claim.id] || "").trim().length < 20}
+                          title="Rejecting releases the seller's held reserve. Super admin only; recorded with your notes."
+                          onClick={() => requestResolution(claim, "rejected")}
                         >
-                          <XCircle className="w-4 h-4" /> Reject (Paused)
+                          <XCircle className="w-4 h-4" /> Reject
                         </Button>
                       </div>
                       {busyId === claim.id && (
@@ -383,7 +385,7 @@ export default function AdminRecallClaimsPage() {
           <div ref={dialogRef} role="alertdialog" aria-modal="true" aria-labelledby="recall-decision-title" aria-describedby="recall-decision-details" className="w-full max-w-md rounded-2xl border border-sx-border bg-sx-card p-6 space-y-4">
             <div className="flex items-center justify-between">
               <h3 id="recall-decision-title" className="text-base font-bold text-sx-ink">
-                Uphold Recovery Claim
+                {confirmDecision.outcome === "upheld" ? "Uphold Recovery Claim" : "Reject Recovery Claim"}
               </h3>
               <button
                 type="button"
@@ -396,7 +398,9 @@ export default function AdminRecallClaimsPage() {
               </button>
             </div>
             <p id="recall-decision-details" className="text-xs text-sx-ink-soft">
-              Upholding restricts the seller, archives their live listings, and parks held funds in refund_pending so an admin can arrange and verify the separate manual refund in Orders &amp; Escrow.
+              {confirmDecision.outcome === "upheld"
+                ? "Upholding restricts the seller, archives their live listings, and parks held funds in refund_pending so an admin can arrange and verify the separate manual refund in Orders & Escrow."
+                : "Rejecting releases the seller's held reserve to their available balance inside one atomic RPC. Super admin only. This cannot be undone except by finance reconciliation."}
             </p>
             <div className="rounded-xl bg-sx-subtle border border-sx-border p-3 text-xs text-sx-ink">
               Notes: {confirmDecision.notes}

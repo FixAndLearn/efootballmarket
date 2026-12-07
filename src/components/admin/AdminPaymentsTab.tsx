@@ -3,12 +3,14 @@
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
+  AlertTriangle,
   CheckCircle2,
   ExternalLink,
   MessageCircle,
   Receipt,
   RefreshCw,
   Smartphone,
+  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { formatCurrency } from "@/lib/utils";
@@ -31,6 +33,10 @@ export function AdminPaymentsTab({ onFeedback }: AdminPaymentsTabProps) {
   const [unlinkedPayments, setUnlinkedPayments] = useState<any[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [rejectTarget, setRejectTarget] = useState<any | null>(null);
+  const [stmtRef, setStmtRef] = useState("");
+  const [stmtNote, setStmtNote] = useState("");
+  const [busy, setBusy] = useState(false);
 
   const loadQueue = useCallback(async () => {
     try {
@@ -61,6 +67,36 @@ export function AdminPaymentsTab({ onFeedback }: AdminPaymentsTabProps) {
   useEffect(() => {
     void loadQueue();
   }, [loadQueue]);
+
+  const submitReject = async () => {
+    if (!rejectTarget) return;
+    setBusy(true);
+    onFeedback(null);
+    try {
+      const res = await fetch("/api/admin/payments", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "reject_manual_payment",
+          orderId: rejectTarget.id,
+          statementReference: stmtRef.trim(),
+          statementOutcome: "no_transfer",
+          evidenceNote: stmtNote.trim(),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Receipt claim rejection failed");
+      onFeedback({ type: "success", message: data.message || "Receipt claim rejected." });
+      setRejectTarget(null);
+      setStmtRef("");
+      setStmtNote("");
+      await loadQueue();
+    } catch (err: any) {
+      onFeedback({ type: "error", message: err?.message || "Receipt claim rejection failed" });
+    } finally {
+      setBusy(false);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -231,14 +267,86 @@ export function AdminPaymentsTab({ onFeedback }: AdminPaymentsTabProps) {
                         Receipt claim pending independent statement verification
                       </span>
                     )}
+                    {order.submittedReceipt && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="text-sx-red-text"
+                        onClick={() => { setRejectTarget(order); setStmtRef(""); setStmtNote(""); }}
+                      >
+                        Reject Receipt Claim
+                      </Button>
+                    )}
                     <span className="text-[11px] text-sx-amber-text max-w-xs">
-                      Reconcile Till statement and buyer receipt before changing this pending order or its listing. Automatic cancellation is paused.
+                      Reconcile the Till statement and the provider before changing this order; a super admin can then close it via Orders &amp; Escrow → Reconcile Pending Checkout (statement evidence required) or reject the dead receipt claim here.
                     </span>
                   </div>
                 </div>
               ))}
             </div>
           )}
+        </div>
+      )}
+
+      {rejectTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-2xl border border-sx-border bg-sx-card p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-sx-ink flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-sx-amber-text" />
+                <span>Reject Receipt Claim — Order #{rejectTarget.order_number}</span>
+              </h3>
+              <button type="button" onClick={() => setRejectTarget(null)} className="text-sx-muted hover:text-sx-ink" aria-label="Close">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-sx-ink-soft">
+              Buyer claimed receipt <code className="font-mono">{rejectTarget.submittedReceipt}</code>. This marks only buyer-submitted claim rows (pending/processing, no provider request IDs) as failed. Live provider attempts and completed payments are never touched. Super admin + Till statement evidence required.
+            </p>
+            <div className="space-y-2">
+              <label htmlFor="reject-stmt-ref" className="block text-xs font-semibold text-sx-ink-soft">
+                Till Statement Reference (Required)
+              </label>
+              <input
+                id="reject-stmt-ref"
+                type="text"
+                maxLength={80}
+                value={stmtRef}
+                onChange={(e) => setStmtRef(e.target.value)}
+                placeholder="e.g. STMT-2026-12-07-001"
+                className="w-full rounded-xl border border-sx-border bg-sx-canvas px-3 py-2 text-xs font-mono text-sx-ink focus:outline-none focus:border-sx-green"
+              />
+              <label htmlFor="reject-stmt-note" className="block text-xs font-semibold text-sx-ink-soft">
+                What You Checked (Required)
+              </label>
+              <textarea
+                id="reject-stmt-note"
+                maxLength={400}
+                rows={3}
+                value={stmtNote}
+                onChange={(e) => setStmtNote(e.target.value)}
+                placeholder="e.g. Till 1572931, 2026-12-01 to 2026-12-07, claimed code not present; no transfer from this buyer."
+                className="w-full rounded-xl border border-sx-border bg-sx-canvas px-3 py-2 text-xs text-sx-ink focus:outline-none focus:border-sx-green"
+              />
+              <p className="text-[11px] text-sx-muted">Recorded outcome: <code className="font-mono">no_transfer</code>. If the Till shows the money, stop — reconcile instead of rejecting.</p>
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="outline" size="sm" onClick={() => setRejectTarget(null)}>
+                Keep Open
+              </Button>
+              <Button
+                type="button"
+                variant="danger"
+                size="sm"
+                isLoading={busy}
+                disabled={busy || stmtRef.trim().length < 4 || stmtNote.trim().length < 10}
+                onClick={() => void submitReject()}
+              >
+                Reject Claim
+              </Button>
+            </div>
+          </div>
         </div>
       )}
 

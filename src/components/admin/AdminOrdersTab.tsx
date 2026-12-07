@@ -52,6 +52,8 @@ export function AdminOrdersTab({ onFeedback }: AdminOrdersTabProps) {
   const [refundNote, setRefundNote] = useState("");
   const [cancelTarget, setCancelTarget] = useState<any | null>(null);
   const [releaseTarget, setReleaseTarget] = useState<any | null>(null);
+  const [stmtRef, setStmtRef] = useState("");
+  const [stmtNote, setStmtNote] = useState("");
 
   const loadOrders = useCallback(async () => {
     const requestId = ++loadEpoch.current;
@@ -398,6 +400,8 @@ export function AdminOrdersTab({ onFeedback }: AdminOrdersTabProps) {
                           size="sm"
                           onClick={() => {
                             setCancelTarget(o);
+                            setStmtRef("");
+                            setStmtNote("");
                           }}
                           className="text-sx-red-text"
                         >
@@ -513,13 +517,68 @@ export function AdminOrdersTab({ onFeedback }: AdminOrdersTabProps) {
       {cancelTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
           <div className="w-full max-w-md rounded-2xl border border-sx-border bg-sx-card p-6 space-y-4">
-            <h3 className="text-base font-bold text-sx-ink">Reconcile Pending Checkout</h3>
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-sx-ink flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-sx-amber-text" />
+                <span>Reconcile Pending Checkout</span>
+              </h3>
+              <button type="button" onClick={() => setCancelTarget(null)} className="text-sx-muted hover:text-sx-ink" aria-label="Close">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
             <p className="text-xs text-sx-ink-soft">
-              Order <strong>#{cancelTarget.order_number}</strong> may have a Manual Till transfer even without a payment row or receipt claim. Check the provider and Till statement and contact the buyer before changing the order or its listing. This screen cannot cancel it automatically.
+              Order <strong>#{cancelTarget.order_number}</strong> may have a Manual Till transfer even without a payment row. Verify the Till 1572931 statement and the provider for this buyer/amount and date range first. Cancelling marks the order <code className="font-mono">cancelled</code>, closes an untouched pending escrow, and clears the listing reservation. Super admin only.
             </p>
-            <Button type="button" variant="outline" size="sm" onClick={() => setCancelTarget(null)}>
-              Keep Open
-            </Button>
+            <div className="space-y-2">
+              <label htmlFor="admin-stmt-ref" className="block text-xs font-semibold text-sx-ink-soft">
+                Till Statement Reference (Required)
+              </label>
+              <input
+                id="admin-stmt-ref"
+                type="text"
+                maxLength={80}
+                value={stmtRef}
+                onChange={(e) => setStmtRef(e.target.value)}
+                placeholder="e.g. STMT-2026-12-07-001"
+                className="w-full rounded-xl border border-sx-border bg-sx-canvas px-3 py-2 text-xs font-mono text-sx-ink focus:outline-none focus:border-sx-green"
+              />
+              <label htmlFor="admin-stmt-note" className="block text-xs font-semibold text-sx-ink-soft">
+                What You Checked (Required)
+              </label>
+              <textarea
+                id="admin-stmt-note"
+                maxLength={400}
+                rows={3}
+                value={stmtNote}
+                onChange={(e) => setStmtNote(e.target.value)}
+                placeholder="e.g. Till 1572931, 2026-12-01 to 2026-12-07, no transfer from the buyer matching this order amount."
+                className="w-full rounded-xl border border-sx-border bg-sx-canvas px-3 py-2 text-xs text-sx-ink focus:outline-none focus:border-sx-green"
+              />
+              <p className="text-[11px] text-sx-muted">Recorded outcome: <code className="font-mono">no_transfer</code> — nothing arrived. If money DID arrive, stop and reconcile manually; do not cancel.</p>
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="outline" size="sm" onClick={() => setCancelTarget(null)}>
+                Keep Open
+              </Button>
+              <Button
+                type="button"
+                variant="danger"
+                size="sm"
+                isLoading={busy}
+                disabled={busy || stmtRef.trim().length < 4 || stmtNote.trim().length < 10}
+                onClick={() =>
+                  void runAction({
+                    action: "cancel_abandoned_order",
+                    orderId: cancelTarget.id,
+                    statementReference: stmtRef.trim(),
+                    statementOutcome: "no_transfer",
+                    evidenceNote: stmtNote.trim(),
+                  })
+                }
+              >
+                Cancel Abandoned Order
+              </Button>
+            </div>
           </div>
         </div>
       )}
@@ -527,13 +586,33 @@ export function AdminOrdersTab({ onFeedback }: AdminOrdersTabProps) {
       {releaseTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
           <div className="w-full max-w-md rounded-2xl border border-sx-border bg-sx-card p-6 space-y-4">
-            <h3 className="text-base font-bold text-sx-ink">Verify Escrow Deadline</h3>
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-sx-ink flex items-center gap-2">
+                <Unlock className="w-4 h-4 text-sx-green-text" />
+                <span>Release Held Recall Remainder</span>
+              </h3>
+              <button type="button" onClick={() => setReleaseTarget(null)} className="text-sx-muted hover:text-sx-ink" aria-label="Close">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
             <p className="text-xs text-sx-ink-soft">
-              Order <strong>#{releaseTarget.order_number}</strong> needs a fresh, row-locked deadline, delivery and dispute check. The legacy staff shortcut could pay 100% or release the recall remainder early. Manual release is paused here; investigate the ledger before taking any financial action.
+              Order <strong>#{releaseTarget.order_number}</strong> releases through the atomic remainder RPC only: <code className="font-mono">recall_window</code> status, deadline elapsed, and no open claim or dispute. The initial 80% was already released; this pays the held 20% to the seller. It cannot pay 100% and cannot release early.
             </p>
-            <Button type="button" variant="outline" size="sm" onClick={() => setReleaseTarget(null)}>
-              Keep Held
-            </Button>
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="outline" size="sm" onClick={() => setReleaseTarget(null)}>
+                Keep Held
+              </Button>
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                isLoading={busy}
+                disabled={busy}
+                onClick={() => void runAction({ action: "release_expired_escrow", orderId: releaseTarget.id })}
+              >
+                Release Held Remainder
+              </Button>
+            </div>
           </div>
         </div>
       )}

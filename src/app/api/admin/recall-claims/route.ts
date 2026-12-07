@@ -61,14 +61,15 @@ export async function PATCH(req: NextRequest) {
     const parsed = resolveSchema.safeParse(input);
     if (!parsed.success) return respond({ error: "Record a decision with at least 20 characters explaining the evidence." }, 400);
     const { claimId, outcome, notes } = parsed.data;
-    // Rejecting through the legacy resolution RPC immediately credits the
-    // seller's held 20% (even before the recall deadline). The proposed DB
-    // write guard also refuses that transition; do not expose a button that
-    // would fail only after the operator reviewed the evidence.
-    if (outcome === "rejected") {
+    // Claim rejection releases the seller's held reserve immediately (but only
+    // inside the atomic resolve_reserved_account_recall_claim RPC, which re-checks
+    // the claim, order, escrow, hold math, ledger identity and audit in one
+    // transaction). Reopened 2026-12-07 with a super-admin gate: the notes bar
+    // (≥ 20 chars of evidence) stays mandatory.
+    if (outcome === "rejected" && !ctx.isSuperAdmin) {
       return respond({
-        error: "Claim rejection with a seller payout is paused. Leave the held reserve frozen and contact finance for statement-backed reconciliation.",
-      }, 409);
+        error: "Only a super admin may reject a claim — that releases the seller's held reserve. Ask a super admin to review the evidence and record the decision.",
+      }, 403);
     }
     const { error } = await ctx.admin.rpc("resolve_reserved_account_recall_claim", {
       p_claim_id: claimId, p_admin_id: ctx.user.id, p_outcome: outcome, p_notes: notes,
@@ -82,7 +83,9 @@ export async function PATCH(req: NextRequest) {
       }
       return respond({ error: "Could not resolve this claim. Funds remain unchanged; refresh and check the ledger before retrying." }, 503);
     }
-    return respond({ success: true, message: "Claim upheld. Held funds are parked in refund_pending; arrange and verify the manual buyer refund separately." });
+    return respond({ success: true, message: outcome === "upheld"
+      ? "Claim upheld. Held funds are parked in refund_pending; arrange and verify the manual buyer refund separately."
+      : "Claim rejected. The held reserve was released to the seller inside the same atomic RPC (ledger, notices and audit included)." });
   } catch (err: any) {
     console.warn("Recall resolution unavailable:", err?.code);
     return respond({ error: "Could not resolve this claim. Refresh before retrying." }, 503);

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { requireAdminContext } from "@/lib/security/adminApi";
+import { requireAdminContext, writeAdminAuditLog } from "@/lib/security/adminApi";
+import { statementEvidenceSchema } from "@/lib/security/statementEvidence";
 
 export const dynamic = "force-dynamic";
 
@@ -9,6 +10,9 @@ const adminPaymentActionSchema = z.discriminatedUnion("action", [
     action: z.literal("reject_manual_payment"),
     orderId: z.string().uuid(),
     reason: z.string().trim().min(3).max(300).optional(),
+    statementReference: statementEvidenceSchema.shape.statementReference,
+    statementOutcome: statementEvidenceSchema.shape.statementOutcome,
+    evidenceNote: statementEvidenceSchema.shape.evidenceNote,
   }),
 ]);
 
@@ -116,6 +120,7 @@ export async function POST(req: NextRequest) {
   try {
     const ctx = await requireAdminContext({ requireServiceRole: true });
     if ("error" in ctx) return ctx.error;
+    const adminSupabase = ctx.admin;
     const json = await req.json();
     if ((json as any)?.action === "approve_manual_payment") {
       return NextResponse.json(
@@ -138,13 +143,97 @@ export async function POST(req: NextRequest) {
     const payload = parsed.data;
 
     if (payload.action === "reject_manual_payment") {
-      // A buyer-entered receipt may be wrong even when an independent STK
-      // request is still pending. Marking every pending payment as failed from
-      // this order-level shortcut can discard provider evidence and prompt a
-      // second transfer. Preserve the claim until statement reconciliation.
+      // Statement-backed operator reconciliation (reopened 2026-12-07). The
+      // buyer's entered receipt may be wrong even when an in-flight provider
+      // attempt still exists, so rejection is limited to demonstrably dead
+      // buyer claims, with super-admin sign-off and a recorded Till check.
+      // Provider attempts (rows with checkout/merchant request IDs, or any
+      // pending/processing status) are never touched.
+      if (!ctx.isSuperAdmin) {
+        return NextResponse.json(
+          { error: "Only a super admin may reject a receipt. Reconcile the Till statement, then ask a super admin to record it." },
+          { status: 403 }
+        );
+      }
+
+      const orderId = payload.orderId;
+
+      const { data: settled, error: settledError } = await adminSupabase
+        .from("payments")
+        .select("id")
+        .eq("order_id", orderId)
+        .eq("status", "completed")
+        .limit(1);
+      if (settledError || (settled && settled.length > 0)) {
+        return NextResponse.json(
+          { error: settledError
+              ? "Could not verify whether this order has a settled payment. Nothing was rejected."
+              : "A completed payment exists for this order. Do not reject anything; reconcile the ledger." },
+          { status: settledError ? 503 : 409 }
+        );
+      }
+
+      // Buyer claims are rows carrying a buyer-submitted receipt marker. Rows
+      // with provider request IDs or a still-open status are preserved.
+      const { data: claims, error: claimsError } = await adminSupabase
+        .from("payments")
+        .select("id, order_id, raw_callback, status")
+        .eq("order_id", orderId)
+        .in("status", ["pending", "processing"])
+        .is("checkout_request_id", null)
+        .is("merchant_request_id", null)
+        .limit(20);
+      if (claimsError) {
+        return NextResponse.json({ error: "Could not verify the payment attempts for this order. Nothing was rejected." }, { status: 503 });
+      }
+      const buyerClaims = (claims || []).filter((p: any) =>
+        Boolean(p?.raw_callback?.buyer_submitted_receipt || p?.raw_callback?.receipt_code)
+      );
+      if (buyerClaims.length === 0) {
+        return NextResponse.json({
+          error: "No buyer-submitted receipt claims were rejected: nothing matched (or a provider attempt is still open). Reconcile the Till statement and provider first.",
+        }, { status: 409 });
+      }
+
+      const claimIds = buyerClaims.map((p: any) => p.id);
+      const { error: updateError, data: updated } = await adminSupabase
+        .from("payments")
+        .update({
+          status: "failed",
+          result_code: null,
+          result_desc: `Rejected by super admin after Till statement reconciliation ${payload.statementReference}: ${payload.evidenceNote}`,
+          completed_at: new Date().toISOString(),
+        })
+        .in("id", claimIds)
+        .in("status", ["pending", "processing"])
+        .is("checkout_request_id", null)
+        .is("merchant_request_id", null)
+        .select("id");
+      if (updateError) {
+        console.warn("reject_manual_payment: update failed", updateError.code);
+        return NextResponse.json({ error: "Could not mark the claim rows failed. Nothing was changed; check the ledger." }, { status: 503 });
+      }
+
+      await writeAdminAuditLog(adminSupabase, {
+        actorId: ctx.user.id,
+        actorEmail: ctx.user.email,
+        action: "ADMIN_REJECT_MANUAL_PAYMENT",
+        resourceType: "orders",
+        resourceId: orderId,
+        changes: {
+          rejected_claim_rows: updated?.length ?? claimIds.length,
+          statement_reference: payload.statementReference,
+          statement_outcome: payload.statementOutcome,
+          evidence_note: payload.evidenceNote,
+          operator_reason: payload.reason || null,
+        },
+        req,
+      });
+
       return NextResponse.json({
-        error: "Receipt rejection is paused. Reconcile the Till statement and all provider attempts first; do not mark an in-flight payment failed or ask the buyer to pay again.",
-      }, { status: 409 });
+        success: true,
+        message: `Rejected ${updated?.length ?? claimIds.length} buyer receipt claim(s) after Till statement reconciliation (${payload.statementReference}). Provider attempts were not touched.`,
+      });
     }
 
     return NextResponse.json({ error: "Unsupported action" }, { status: 400 });

@@ -294,6 +294,30 @@ test("Regression guards for profile upsert bug, scammer check constraint, and us
   assert.equal(wantedRoute.includes("memoryRequests"), false);
 });
 
+test("Admin money-flow reconciliation gates hold (statement evidence, super admin, audit)", () => {
+  const evidence = readRepoFile("src/lib/security/statementEvidence.ts");
+  assert.equal(evidence.includes('statementOutcome: z.literal("no_transfer")'), true);
+  assert.equal(evidence.includes("evidenceNote"), true);
+
+  const ordersRoute = readRepoFile("src/app/api/admin/orders/route.ts");
+  assert.equal(ordersRoute.includes('ctx.isSuperAdmin'), true);
+  assert.equal(ordersRoute.includes("ADMIN_CANCEL_ABANDONED_ORDER"), true);
+  assert.equal(ordersRoute.includes("statement_reference"), true);
+  assert.equal(ordersRoute.includes('.in("status", ["pending", "processing"])'), true);
+  assert.equal(ordersRoute.includes('"payment_pending"'), true);
+  assert.equal(ordersRoute.includes("initial_released_at"), true);
+
+  const paymentsRoute = readRepoFile("src/app/api/admin/payments/route.ts");
+  assert.equal(paymentsRoute.includes('ctx.isSuperAdmin'), true);
+  assert.equal(paymentsRoute.includes("ADMIN_REJECT_MANUAL_PAYMENT"), true);
+  assert.equal(paymentsRoute.includes("buyer_submitted_receipt"), true);
+  assert.equal(paymentsRoute.includes('.is("checkout_request_id", null)'), true);
+
+  const adminApi = readRepoFile("src/lib/security/adminApi.ts");
+  assert.equal(adminApi.includes("getAuthenticatorAssuranceLevel"), true);
+  assert.equal(adminApi.includes("ADMIN_MFA_REQUIRED"), true);
+});
+
 test("SEO 404 robots guards hold — bogus content serves one noindex, never index,follow", () => {
   // Exactly-one-robots-tag contract on 404s (CORRECTION-LIST item 5).
   // Next injects its own noindex when notFound() fires, so the root layout

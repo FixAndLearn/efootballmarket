@@ -105,6 +105,25 @@ export async function requireAdminContext(options?: {
     };
   }
 
+  // Admin AAL2 (MFA) gate — admin actions move money and sensitive data, so a
+  // password alone is never enough. The MFA page (/mfa)
+  // performs client-side TOTP enrollment/challenge and is deliberately NOT
+  // behind this gate; every admin API call is.
+  const { data: assurance, error: assuranceError } =
+    await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+  if (assuranceError || !assurance || assurance.currentLevel !== "aal2") {
+    return {
+      error: NextResponse.json(
+        {
+          error:
+            "Admin access requires multi-factor authentication. Enroll or challenge your TOTP authenticator at /mfa, then reload.",
+          code: "ADMIN_MFA_REQUIRED",
+        },
+        { status: 403 }
+      ),
+    };
+  }
+
   return {
     user,
     admin,

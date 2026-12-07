@@ -79,14 +79,32 @@ test("buyer cancellation is paused even without payment rows; unreadable or othe
   }
 });
 
-test("staff cancellation stays paused; remainder release only admits recall_window orders", async () => {
+test("staff cancellation requires statement evidence and super admin; remainder release only admits recall_window orders", async () => {
   const db = mockDb();
-  adminApi.requireAdminContext = async () => ({ user: { id: staff, email: "staff@example.invalid" }, admin: db });
+  const staffCtx = (superAdmin: boolean) => async () => ({
+    user: { id: staff, email: "staff@example.invalid" }, admin: db, isSuperAdmin: superAdmin,
+  });
+  const evidence = {
+    action: "cancel_abandoned_order", orderId,
+    statementReference: "STMT-2026-12-07-001", statementOutcome: "no_transfer",
+    evidenceNote: "Till 1572931 checked for the period; no buyer transfer present",
+  };
   try {
-    const cancel = await staffRoute.POST(post("cancel_abandoned_order"));
-    assert.equal(cancel.status, 409);
-    assert.match((await cancel.json()).error, /Till statement/);
-    assert.equal(db.calls.length, 0, "Cancellation remains paused without any read or write");
+    // Missing statement evidence: rejected at validation, no reads, no writes.
+    adminApi.requireAdminContext = staffCtx(true);
+    const noEvidence = await staffRoute.POST(post("cancel_abandoned_order"));
+    assert.equal(noEvidence.status, 400);
+    assert.equal(db.calls.length, 0, "No evidence, no database access at all");
+
+    // Evidence present but caller is not a super admin: refused before any read.
+    adminApi.requireAdminContext = staffCtx(false);
+    const notSuper = await staffRoute.POST(new NextRequest("https://www.efootballmarket.co.ke/api/admin/orders", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(evidence),
+    }));
+    assert.equal(notSuper.status, 403);
+    assert.match((await notSuper.json()).error, /Till statement/);
+    assert.equal(db.calls.length, 0, "Non-super-admin is refused before any read");
 
     // The remainder shortcut now reads the order and refuses anything that is
     // not a recall_window order; it never pays 100% early or bypasses the hold.

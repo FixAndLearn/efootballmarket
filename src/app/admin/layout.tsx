@@ -1,4 +1,5 @@
 import React, { Suspense } from "react";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { isSuperAdminEmail } from "@/lib/security/adminAuth";
@@ -43,6 +44,31 @@ export default async function AdminLayout({ children }: AdminLayoutProps) {
 
   if (!hasAdminAccess) {
     redirect("/?error=unauthorized_admin_access");
+  }
+
+  // AAL2 (MFA) gate. Admin APIs already hard-fail with ADMIN_MFA_REQUIRED
+  // without a verified TOTP challenge; rendering the console chrome without
+  // one only invites confusion. The enrollment page lives at /mfa, outside
+  // this layout, so the blocker never loops.
+  const { data: assurance } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+  if (assurance?.currentLevel !== "aal2") {
+    return (
+      <main className="min-h-screen bg-sx-canvas text-sx-ink flex items-center justify-center p-6">
+        <div className="max-w-md w-full rounded-2xl border border-sx-border bg-sx-card p-8 space-y-4 text-center">
+          <h1 className="text-lg font-extrabold font-display">Admin console is locked</h1>
+          <p className="text-sm text-sx-ink-soft">
+            Your session has not completed multi-factor authentication. Enroll or
+            challenge your TOTP authenticator to unlock the admin console.
+          </p>
+          <Link
+            href="/mfa"
+            className="inline-flex items-center justify-center rounded-xl bg-sx-contrast px-5 py-2.5 text-sm font-bold text-sx-contrast-fg hover:opacity-90 transition"
+          >
+            Go to MFA Enrollment
+          </Link>
+        </div>
+      </main>
+    );
   }
 
   return (
