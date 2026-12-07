@@ -19,7 +19,6 @@ import { ShareStatusCardButton } from "@/components/marketplace/ShareStatusCardB
 import {
   POPULAR_META_MANAGERS,
   POPULAR_META_PLAYERS,
-  POPULAR_SWAP_PRESETS,
   suggestCanonicalListingText,
 } from "@/lib/marketplace/listingFilters";
 import {
@@ -33,7 +32,6 @@ import {
   Star,
   CheckCircle2,
   Sparkles,
-  Repeat2,
   Lock,
 } from "lucide-react";
 
@@ -104,8 +102,6 @@ export default function CreateListingPage() {
   const [playstyle, setPlaystyle] = useState("quick_counter");
   const [keyPlayersInput, setKeyPlayersInput] = useState("");
   const [sellerNotes, setSellerNotes] = useState("");
-  const [allowsSwap, setAllowsSwap] = useState(false);
-  const [swapPreferences, setSwapPreferences] = useState("");
   const [konamiStatus, setKonamiStatus] = useState<"unlinked" | "linked_changeable">("unlinked");
   const [cleanIdConfirmed, setCleanIdConfirmed] = useState(true);
   const [draftHydrated, setDraftHydrated] = useState(false);
@@ -156,10 +152,6 @@ export default function CreateListingPage() {
             if (typeof parsed.playstyle === "string") setPlaystyle(parsed.playstyle);
             if (typeof parsed.keyPlayersInput === "string") setKeyPlayersInput(parsed.keyPlayersInput);
             if (typeof parsed.sellerNotes === "string") setSellerNotes(parsed.sellerNotes);
-            // Old saved drafts may advertise swaps. New proposals are paused;
-            // do not restore that preference into a purchase-only listing.
-            setAllowsSwap(false);
-            if (typeof parsed.swapPreferences === "string") setSwapPreferences(parsed.swapPreferences);
             if (parsed.konamiStatus === "unlinked" || parsed.konamiStatus === "linked_changeable") {
               setKonamiStatus(parsed.konamiStatus);
             }
@@ -200,8 +192,6 @@ export default function CreateListingPage() {
           playstyle,
           keyPlayersInput,
           sellerNotes,
-          allowsSwap,
-          swapPreferences,
           konamiStatus,
         })
       );
@@ -222,8 +212,6 @@ export default function CreateListingPage() {
     playstyle,
     keyPlayersInput,
     sellerNotes,
-    allowsSwap,
-    swapPreferences,
     konamiStatus,
   ]);
 
@@ -1175,7 +1163,7 @@ export default function CreateListingPage() {
           </div>
         </section>
 
-        {/* Step 3: Fair Value Meter, Ask Price & Swap Option */}
+        {/* Step 3: Fair Value Meter, Ask Price & Payout */}
         <section className="rounded-xl bg-sx-subtle border border-sx-border p-5 sm:p-6 space-y-4">
           <h2 className="text-base font-bold text-sx-ink font-display">
             3. Fair Value Meter, Ask Price &amp; M-Pesa Payout
@@ -1227,51 +1215,6 @@ export default function CreateListingPage() {
             </div>
           </div>
 
-          {/* Squad Swap + Cash Top-Up Toggle */}
-          <div className="p-3.5 rounded-lg bg-sx-canvas border border-sx-border space-y-3">
-            <label className="flex items-start gap-3 cursor-not-allowed">
-              <input
-                type="checkbox"
-                checked={false}
-                disabled
-                className="mt-0.5 w-4 h-4 accent-emerald-500 cursor-not-allowed"
-              />
-              <span className="text-xs text-sx-ink leading-relaxed">
-                <strong className="inline-flex items-center gap-1.5">
-                  <Repeat2 className="w-3.5 h-3.5 text-sx-green-text" />
-                  <span>Squad Swap + Cash Top-Up (Paused)</span>
-                </strong>{" "}
-                — New swap proposals are unavailable until two-listing settlement and delivery can be protected atomically. Publish as a purchase listing instead.
-              </span>
-            </label>
-
-            {allowsSwap && (
-              <div className="space-y-2">
-                <Input
-                  label="What kind of Swap + Top-Up do you prefer? (Optional)"
-                  placeholder="e.g. 3150+ OVR Android squad + KES 1,500 cash top-up"
-                  value={swapPreferences}
-                  onChange={(e) => setSwapPreferences(e.target.value)}
-                />
-                <div className="flex flex-wrap gap-1.5">
-                  {POPULAR_SWAP_PRESETS.map((preset) => (
-                    <button
-                      key={preset}
-                      type="button"
-                      onClick={() => setSwapPreferences(preset)}
-                      className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer ${
-                        swapPreferences.trim() === preset
-                          ? "bg-sx-green text-white border-sx-green"
-                          : "bg-sx-subtle border-sx-border text-sx-ink-soft hover:border-sx-green-border"
-                      }`}
-                    >
-                      {preset}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
 
           {/* Konami Link Status Selector */}
           <div className="p-3.5 rounded-lg bg-sx-canvas border border-sx-border space-y-2.5">

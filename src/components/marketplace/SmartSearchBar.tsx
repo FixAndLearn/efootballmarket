@@ -17,7 +17,6 @@ import {
   BookOpen,
   Clock,
   Loader2,
-  Repeat2,
   Search,
   ShieldAlert,
   ShieldCheck,
@@ -36,7 +35,6 @@ const POPULAR_QUERIES = [
   { label: "Gullit", href: "/browse?search=Gullit", query: "Gullit" },
   { label: "Vieira", href: "/browse?search=Vieira", query: "Vieira" },
   { label: "Messi", href: "/browse?search=Messi", query: "Messi" },
-  { label: "Swaps Paused", href: "/browse?swap=1", query: "" },
 ];
 
 interface ServiceIntentMatch {
@@ -73,15 +71,6 @@ function getIntentMatches(rawQuery: string): ServiceIntentMatch[] {
       subtitle: "Learn how payment holding and the 24-hour inspection work",
       href: "/escrow-guarantee",
       icon: ShieldCheck,
-    });
-  }
-
-  if (q.includes("swap") || q.includes("trade") || q.includes("exchange") || q.includes("top up") || q.includes("top-up")) {
-    matches.push({
-      title: "Historical Swap Preferences (Paused)",
-      subtitle: "No new trade-in proposals or M-Pesa top-ups; contact the Escrow Desk for existing orders",
-      href: "/browse?swap=1",
-      icon: Repeat2,
     });
   }
 

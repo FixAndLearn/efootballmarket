@@ -21,7 +21,6 @@ import {
   Flame,
   Images,
   Lock,
-  Repeat2,
   ShieldCheck,
   Sparkles,
   Trophy,
@@ -230,15 +229,6 @@ export function ListingCard({
             {isRecentDrop && (
               <span className="px-2 py-0.5 rounded-md bg-emerald-600/95 text-[10px] font-bold text-white uppercase tracking-wide">
                 New
-              </span>
-            )}
-            {listing.allows_swap && (
-              <span
-                title="Historical preference only — new swaps and top-ups are paused"
-                className="px-2 py-0.5 rounded-md bg-amber-700/95 text-[10px] font-bold text-white inline-flex items-center gap-1"
-              >
-                <Repeat2 className="w-2.5 h-2.5" />
-                <span>Swap Paused</span>
               </span>
             )}
             {duplicateCount > 0 && (

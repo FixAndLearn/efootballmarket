@@ -42,8 +42,7 @@ type HomeTabId =
   | "trusted"
   | "epics"
   | "android"
-  | "ios"
-  | "swap";
+  | "ios";
 
 type HomeSortId =
   | "newest"
@@ -74,7 +73,7 @@ function mapTierToTab(tierId: MarketTierTabId): HomeTabId {
   if (tierId === "trusted") return "trusted";
   if (tierId === "epics") return "epics";
   if (tierId === "unlinked") return "unlinked";
-  return "swap";
+  return "all";
 }
 
 export function HomeSquadCatalog({
@@ -112,7 +111,6 @@ export function HomeSquadCatalog({
     { id: "epics", label: "15+ Epics", browseHref: "/browse?minEpics=15" },
     { id: "android", label: "Android", browseHref: "/browse?platform=android" },
     { id: "ios", label: "iOS", browseHref: "/browse?platform=ios" },
-    { id: "swap", label: "Swaps Paused", browseHref: "/browse?swap=1" },
   ];
 
   const getEpicsCount = (l: Listing) =>
@@ -142,7 +140,6 @@ export function HomeSquadCatalog({
       if (activeTab === "epics" && getEpicsCount(l) < 15) return false;
       if (activeTab === "android" && l.platform !== "android") return false;
       if (activeTab === "ios" && l.platform !== "ios") return false;
-      if (activeTab === "swap" && !l.allows_swap) return false;
 
       if (activeTag) {
         const matched = matchesListingFacet(
@@ -228,7 +225,6 @@ export function HomeSquadCatalog({
     else if (activeTab === "epics") base.minEpics = 15;
     else if (activeTab === "android") base.platform = "android";
     else if (activeTab === "ios") base.platform = "ios";
-    else if (activeTab === "swap") base.allowsSwap = true;
 
     if (activeTag) {
       if (activeTag.kind === "manager") base.manager = activeTag.value;

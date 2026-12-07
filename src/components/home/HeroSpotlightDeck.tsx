@@ -18,7 +18,6 @@ import {
   ChevronRight,
   Coins,
   Eye,
-  Repeat2,
   ShieldCheck,
   Sparkles,
   Zap,
@@ -250,12 +249,6 @@ export function HeroSpotlightDeck({
               <span className="px-2 py-0.5 rounded-md bg-emerald-600/95 text-[10px] font-bold text-white inline-flex items-center gap-1">
                 <ShieldCheck className="w-2.5 h-2.5" />
                 <span>Unlinked ID</span>
-              </span>
-            )}
-            {active.allows_swap && (
-              <span className="px-2 py-0.5 rounded-md bg-amber-700/95 text-[10px] font-bold text-white inline-flex items-center gap-1">
-                <Repeat2 className="w-2.5 h-2.5" />
-                <span>Swap Paused</span>
               </span>
             )}
           </div>

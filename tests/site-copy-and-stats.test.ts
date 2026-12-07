@@ -95,19 +95,23 @@ test("seller balances are withdrawable through reviewed manual M-Pesa payouts, n
   assert.doesNotMatch(create, /Your Net M-Pesa Payout/);
 });
 
-test("paused swaps and uncertain STK attempts are never advertised as safe new trades", () => {
+test("swaps are not advertised anywhere; the room stays fail-closed", () => {
   const contact = source("src/app/contact/page.tsx");
   const faq = source("src/components/support/SupportMessageBuilder.tsx");
   const home = source("src/app/page.tsx");
   const search = source("src/components/marketplace/SmartSearchBar.tsx");
+  const grid = source("src/components/marketplace/ListingGrid.tsx");
   const catalogue = source("src/lib/home/homepageInsights.ts");
   assert.doesNotMatch(contact, /Browse squads marked open to swaps and send a proposal|swap proposals, or scammer reports/);
   assert.match(contact, /New swap proposals, top-ups, and credential handovers are paused/);
   assert.doesNotMatch(faq, /before retrying so you do not pay twice/);
   assert.match(faq, /Do not start another STK prompt or send a new Till transfer/);
   assert.doesNotMatch(home, /Swap-Open Squads|Swap Open/);
-  assert.match(search, /Historical Swap Preferences \(Paused\)/);
-  assert.match(catalogue, /no new proposals/);
+  // The site does not surface swap suggestions or "Swaps Paused" chrome.
+  assert.doesNotMatch(search, /Swaps Paused|Historical Swap Preferences/);
+  assert.doesNotMatch(grid, /Swaps Paused|swap=1/);
+  // Listing tiles no longer render a paused-swap tier for buyers.
+  assert.doesNotMatch(catalogue, /Swaps Paused|no new proposals/);
   assert.match(source("src/app/api/admin/recall-claims/route.ts"), /outcome === "rejected"/);
   assert.match(source("src/app/api/admin/disputes/route.ts"), /action !== "refund_buyer"/);
 });

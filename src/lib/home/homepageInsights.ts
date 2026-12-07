@@ -8,7 +8,6 @@ export type MarketTierTabId =
   | "budget"
   | "meta"
   | "trusted"
-  | "swap"
   | "epics"
   | "unlinked";
 
@@ -25,7 +24,6 @@ export interface HomeMarketTier {
 export interface HomeHeroStats {
   liveCount: number;
   unlinkedCount: number;
-  swapCount: number;
   floorPriceKes: number;
   medianPriceKes: number;
   peakOvr: number;
@@ -156,7 +154,6 @@ export function computeHomeHeroStats(
     liveCount: Math.max(totalSquads, listings.length),
     unlinkedCount: listings.filter((l) => l.konami_id_status === "unlinked")
       .length,
-    swapCount: listings.filter((l) => Boolean(l.allows_swap)).length,
     floorPriceKes,
     medianPriceKes,
     peakOvr,
@@ -254,20 +251,6 @@ export function computeHomeMarketTiers(listings: Listing[]): HomeMarketTier[] {
       headlineStat: `From KES ${Math.round(floor).toLocaleString("en-KE")}`,
       sublabel: `${unlinked.length} clean Google/Apple handovers`,
       browseHref: "/browse?konami=unlinked",
-    });
-  }
-
-  const swapOpen = listings.filter((l) => Boolean(l.allows_swap));
-  if (swapOpen.length > 0) {
-    const floor = Math.min(...swapOpen.map((l) => Number(l.price)));
-    tiers.push({
-      id: "swap",
-      title: "Swaps Paused",
-      count: swapOpen.length,
-      floorPriceKes: floor,
-      headlineStat: `From KES ${Math.round(floor).toLocaleString("en-KE")}`,
-      sublabel: `${swapOpen.length} historical swap preference${swapOpen.length === 1 ? "" : "s"}; no new proposals`,
-      browseHref: "/browse?swap=1",
     });
   }
 

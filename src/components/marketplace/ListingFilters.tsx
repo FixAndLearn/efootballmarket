@@ -11,7 +11,6 @@ import {
   ArrowUpDown,
   Loader2,
   Lock,
-  Repeat2,
   RotateCcw,
   Search,
   SlidersHorizontal,
@@ -461,12 +460,6 @@ export function ListingFilters({
       label: "iOS",
       count: facets?.presetCounts.ios,
     },
-    {
-      key: "swap",
-      val: "1",
-      label: "Swaps Paused",
-      count: facets?.presetCounts.swap,
-    },
   ].filter((chip) => chip.count === undefined || chip.count > 0 || searchParams.get(chip.key) === chip.val);
 
   const renderFilterFormFields = (scope: "desktop" | "drawer") => {
@@ -870,29 +863,6 @@ export function ListingFilters({
             )}
           </div>
 
-          <label
-            htmlFor={fieldId("swap")}
-            className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-sx-canvas border border-sx-border cursor-pointer hover:border-sx-green-border transition-colors"
-          >
-            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-sx-ink">
-              <Repeat2 className="w-3.5 h-3.5 text-sx-green-text" />
-              <span>
-                Historical Swap Preferences (Paused)
-                {facets ? ` (${facets.presetCounts.swap})` : ""}
-              </span>
-            </span>
-            <input
-              id={fieldId("swap")}
-              type="checkbox"
-              checked={allowsSwap}
-              onChange={(e) => {
-                const checked = e.target.checked;
-                setAllowsSwap(checked);
-                commitIfDesktop({ swap: checked ? "1" : "" });
-              }}
-              className="w-4 h-4 accent-emerald-500 cursor-pointer"
-            />
-          </label>
         </div>
       </div>
     );

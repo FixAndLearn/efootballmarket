@@ -79,14 +79,6 @@ export function ListingTableView({ listings, onQuickInspect }: ListingTableViewP
                         </Link>
                         <span className="inline-flex flex-wrap items-center gap-1.5 text-[11px] text-sx-muted truncate">
                           <span>{listing.manager_name || "Manager unlisted"}</span>
-                          {listing.allows_swap && (
-                            <span
-                              title="Historical preference only — new swaps and top-ups are paused"
-                              className="text-sx-amber-text font-semibold"
-                            >
-                              &middot; Swap Paused
-                            </span>
-                          )}
                           {Number(listing.views_count || 0) >= 180 && (
                             <span className="inline-flex items-center gap-0.5 text-sx-amber-text font-semibold">
                               <Flame className="w-3 h-3" />

@@ -10,7 +10,7 @@ import {
   getShortPlatformLabel,
 } from "@/lib/utils";
 
-export type MatchmakerGoal = "epics" | "ovr" | "budget" | "swap";
+export type MatchmakerGoal = "epics" | "ovr" | "budget";
 
 interface BrowseMatchmakerPanelProps {
   matchDevice: "all" | Platform;
@@ -114,7 +114,6 @@ export function BrowseMatchmakerPanel({
               { id: "epics" as const, label: "Most Epics" },
               { id: "ovr" as const, label: "Highest OVR" },
               { id: "budget" as const, label: "Lowest KES" },
-              { id: "swap" as const, label: "Swaps Paused" },
             ].map((opt) => (
               <button
                 key={opt.id}

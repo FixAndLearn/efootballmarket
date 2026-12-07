@@ -381,10 +381,10 @@ export default async function BrowsePage({ searchParams }: BrowsePageProps) {
               {allowsSwap && (
                 <Link
                   href={buildQueryHref({ swap: undefined, page: "1" })}
-                  title="Remove swap filter"
+                  title="Remove swap-preference filter"
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-sx-green-tint border border-sx-green-border text-sx-green-text font-semibold transition-colors"
                 >
-                  <span>Swaps Paused</span>
+                  <span>Swap Preference</span>
                   <X className="w-3 h-3" />
                 </Link>
               )}

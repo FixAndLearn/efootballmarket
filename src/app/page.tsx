@@ -33,7 +33,6 @@ import { getButtonClasses } from "@/components/ui/Button";
 import { DetailTabLink } from "@/components/ui/DetailTabLink";
 import { formatCurrency, getPlatformLabel } from "@/lib/utils";
 import {
-  ArrowLeftRight,
   ArrowRight,
   Bell,
   BookOpen,
@@ -247,8 +246,8 @@ async function CommunityActivitySection() {
           </div>
         )}
 
-        {/* Concise 4-Tile Interactive Utility Bar */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 pt-1">
+        {/* Concise 3-Tile Interactive Utility Bar */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 pt-1">
           {[
             {
               icon: ShieldAlert,
@@ -267,12 +266,6 @@ async function CommunityActivitySection() {
               title: "Compare Up to 4 Squads",
               desc: "See Cost per Epic/BT, Coins, OVR & Konami ID status side by side.",
               href: "/compare",
-            },
-            {
-              icon: ArrowLeftRight,
-              title: "Swap Preferences (Paused)",
-              desc: "Browse historical trade-in preferences only; new proposals and top-ups are paused.",
-              href: "/browse?swap=1",
             },
           ].map((tool) => {
             const Icon = tool.icon;
@@ -519,7 +512,6 @@ export default async function HomePage() {
                     { label: "3200+ OVR", href: "/browse?minStrength=3200" },
                     { label: "Android", href: "/browse?platform=android" },
                     { label: "iOS", href: "/browse?platform=ios" },
-                    { label: "Swaps Paused", href: "/browse?swap=1" },
                     { label: "Scammer Check", href: "/scammer-check" },
                   ].map((pill) => (
                     <Link

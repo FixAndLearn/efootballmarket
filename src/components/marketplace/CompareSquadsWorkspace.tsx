@@ -409,7 +409,7 @@ export function CompareSquadsWorkspace({
         )
       ),
       handover: allEqual(
-        items.map((i) => `${i.konami_id_status}:${Boolean(i.allows_swap)}`)
+        items.map((i) => i.konami_id_status)
       ),
       seller: allEqual(
         items.map(
@@ -880,11 +880,11 @@ export function CompareSquadsWorkspace({
                 </tr>
               )}
 
-              {/* Konami ID & Swap */}
+              {/* Handover */}
               {!rowHidden.handover && (
                 <tr>
                   <td className={stickyLabelClass}>
-                    Handover &amp; Swap
+                    Handover
                   </td>
                   {items.map((sq) => {
                     const k = getKonamiIdStatusInfo(sq.konami_id_status);
@@ -898,11 +898,6 @@ export function CompareSquadsWorkspace({
                         >
                           <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                           {k.label}
-                        </span>
-                        <span className="block text-[11px] text-sx-muted">
-                          {sq.allows_swap
-                            ? "Historical Swap Preference (Paused)"
-                            : "Cash Sale Only"}
                         </span>
                       </td>
                     );
