@@ -221,25 +221,33 @@ export default async function DirectPayPage({ params }: DirectPayPageProps) {
           </div>
           <h1 className="text-xl sm:text-2xl font-extrabold text-sx-ink font-display">
             {listing.status === "sold"
-              ? "This Squad Has Been Sold"
+              ? "Squad sold"
               : !historyVerified
-              ? "Protected Checkout Temporarily Unavailable"
+              ? "We can't verify this checkout yet"
               : isReservedByOther
-              ? "Prior Checkout Under Reconciliation"
+              ? "A purchase is already in progress"
               : listing.status === "in_escrow"
-              ? "Squad Locked in Active Escrow"
-              : "Listing Unavailable for Checkout"}
+              ? "Squad is in escrow"
+              : "Checkout unavailable"}
           </h1>
           <p className="text-xs sm:text-sm text-sx-muted leading-relaxed">
             {listing.status === "sold"
-              ? "This eFootball squad has already been delivered and completed under escrow."
+              ? "It was delivered and completed under escrow. Paying now isn't possible."
               : !historyVerified
-              ? "We cannot verify this listing's prior orders right now. No new payment should be sent. Contact the Escrow Desk if you already transferred."
+              ? (
+                <>
+                  Don&apos;t send M-Pesa yet. If you already paid,{" "}
+                  <Link href="/contact" className="text-sx-green-text underline font-semibold">
+                    contact the Escrow Desk
+                  </Link>{" "}
+                  with your receipt.
+                </>
+              )
               : isReservedByOther
-              ? "A previous purchase or reservation requires Till-statement reconciliation before anyone else can pay. An expired timer does not automatically release this squad."
+              ? "A prior order for this squad is being reconciled against the Till statement. It reopens once escrow confirms the outcome — paying now may lose your money."
               : listing.status === "in_escrow"
-              ? "A buyer is currently completing their 24-hour login inspection."
-              : "This listing is no longer open for checkout."}
+              ? "The buyer is doing the 24-hour login check. Checkout reopens after escrow releases."
+              : "This listing is closed for checkout."}
           </p>
           <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
             <Link
@@ -267,7 +275,7 @@ export default async function DirectPayPage({ params }: DirectPayPageProps) {
     <div className="min-h-screen py-6 sm:py-9 pb-24 md:pb-12 px-4 sm:px-6 lg:px-8 max-w-5xl mx-auto w-full space-y-4">
       {isOwner && (
         <div className="p-3.5 rounded-xl bg-sx-amber-tint border border-sx-amber-border text-xs text-sx-amber-text leading-relaxed">
-          <strong>Seller Preview Mode:</strong> You own this listing. Share this URL directly with buyers on WhatsApp to collect M-Pesa Till 1572931 escrow funds cleanly (self-purchase is blocked).
+          <strong>Seller preview:</strong> this is your listing. Share it with buyers on WhatsApp — they pay into Till 1572931. Self-purchase is blocked.
         </div>
       )}
       <Suspense

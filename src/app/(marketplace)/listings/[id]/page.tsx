@@ -1054,12 +1054,12 @@ export default async function ListingDetailPage({ params }: ListingDetailPagePro
               <div className="p-4 rounded-xl bg-sx-amber-tint border border-sx-amber-border text-center space-y-3">
                 <Clock className="w-5 h-5 text-sx-amber-text mx-auto" />
                 <h3 className="text-sm font-bold text-sx-ink">
-                  {!checkoutHistoryVerified ? "Checkout Temporarily Unavailable" : "Prior Checkout Under Reconciliation"}
+                  {!checkoutHistoryVerified ? "We can't verify this squad yet" : "A purchase is already in progress"}
                 </h3>
                 <p className="text-xs text-sx-muted">
                   {!checkoutHistoryVerified
-                    ? "We cannot verify this squad's prior orders right now. Do not send a payment until its checkout is confirmed."
-                    : "A prior checkout or reservation may still have a Till transfer in flight. An expired timer does not free this squad for another payment; check your Order Room or contact the Escrow Desk."}
+                    ? "We can't confirm this squad's order history right now. Don't send a payment yet."
+                    : "A prior order is being reconciled against the Till statement. It reopens once escrow confirms the outcome. Don't pay yet."}
                 </p>
                 <div className="flex flex-col items-center gap-2 pt-1">
                   <Link href={user ? "/dashboard/buyer" : "/contact"} className="text-xs font-semibold text-sx-green-text underline">
