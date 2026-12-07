@@ -1,6 +1,6 @@
 # Money reconciliation — 2026-12-06 (four abandoned checkouts, owner's own account)
 
-**Status: RESOLVED 2026-12-06.** All four cases were executed and verified after the owner confirmed the Till 1572931 statement showed **no transfers** for any of the four amounts. Dry-runs passed for all four; COMMIT applied for each:
+**Status: RESOLVED.** All four cases were executed and verified after the owner confirmed the Till 1572931 statement showed **no transfers** for any of the four amounts (owner message: "the statement i received nothing"). Dry-runs passed for all four; COMMIT applied for each:
 - Case 1 (KES 400, `EFM-MXA5FHWU-568`): payment `2d48296f…` → `failed` with statement-reconciliation note; order + escrow → `cancelled`; audit rows + buyer notification written.
 - Case 2 (KES 500, `EFM-MXA2BBGA-084`): payment `58b9fada…` → `failed`; order + escrow → `cancelled`; audit rows + notification.
 - Case 3 (KES 200, `EFM-MX9JINXP-641`): order + escrow → `cancelled`; audit row + notification.
