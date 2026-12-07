@@ -3,6 +3,7 @@
 import { createClient, setRememberDevicePreference } from "@/lib/supabase/client";
 import { useState } from "react";
 import { Loader2 } from "lucide-react";
+import { HelpfulErrorNotice } from "@/components/common/HelpfulErrorNotice";
 
 interface GoogleSignInButtonProps {
   redirect?: string;
@@ -84,11 +85,7 @@ export function GoogleSignInButton({
 
   return (
     <div className="w-full space-y-2">
-      {error && (
-        <div className="p-2.5 rounded-lg bg-sx-red-tint border border-sx-red-border text-sx-red-text text-xs text-center">
-          {error}
-        </div>
-      )}
+      {error && <HelpfulErrorNotice message={error} />}
 
       <button
         type="button"

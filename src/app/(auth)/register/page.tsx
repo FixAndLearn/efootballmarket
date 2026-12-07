@@ -8,13 +8,13 @@ import {
   Mail,
   Phone,
   User,
-  AlertCircle,
   KeyRound,
   CheckCircle2,
   Eye,
   EyeOff,
 } from "lucide-react";
 import { OtpCodeInput } from "@/components/auth/OtpCodeInput";
+import { HelpfulErrorNotice } from "@/components/common/HelpfulErrorNotice";
 import { GoogleSignInButton } from "@/components/auth/GoogleSignInButton";
 import { AuthBenefitsPanel } from "@/components/auth/AuthBenefitsPanel";
 import { isKenyanMobileNumber, normalizePhoneNumber } from "@/lib/utils/phone";
@@ -414,12 +414,7 @@ function RegisterForm() {
           </p>
         </div>
 
-        {error && (
-          <div className="p-3 rounded-lg bg-sx-red-tint border border-sx-red-border text-sx-red-text text-xs flex items-start gap-2 text-left">
-            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-            <span className="leading-relaxed">{error}</span>
-          </div>
-        )}
+        {error && <HelpfulErrorNotice message={error} className="text-left" />}
 
         {resendMessage && (
           <div className="p-3 rounded-lg bg-sx-green-tint border border-sx-green-border text-sx-green-text text-xs flex items-start gap-2 text-left">
@@ -514,12 +509,7 @@ function RegisterForm() {
         </p>
       </div>
 
-      {error && (
-        <div className="p-3 rounded-lg bg-sx-red-tint border border-sx-red-border text-sx-red-text text-xs flex items-start gap-2">
-          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-          <span className="leading-relaxed">{error}</span>
-        </div>
-      )}
+      {error && <HelpfulErrorNotice message={error} />}
 
       {rawRef && (
         <div role={referralState === "error" ? "alert" : "status"} className={`rounded-xl border p-3 text-xs ${referralState === "error" ? "border-sx-red-border bg-sx-red-tint text-sx-red-text" : "border-sx-green-border bg-sx-green-tint text-sx-green-text"}`}>

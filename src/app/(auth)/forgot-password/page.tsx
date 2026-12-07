@@ -3,12 +3,13 @@
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { createClient } from "@/lib/supabase/client";
-import { Mail, KeyRound, ArrowLeft, CheckCircle2, AlertCircle } from "lucide-react";
+import { Mail, KeyRound, ArrowLeft, CheckCircle2 } from "lucide-react";
 import { OtpCodeInput } from "@/components/auth/OtpCodeInput";
 import { getSafeRedirectPath, isCompleteEmailCode, isSessionForEmail } from "@/lib/auth/flow";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState, useEffect } from "react";
+import { HelpfulErrorNotice } from "@/components/common/HelpfulErrorNotice";
 
 function ForgotPasswordForm() {
   const router = useRouter();
@@ -148,12 +149,7 @@ function ForgotPasswordForm() {
         </p>
       </div>
 
-      {error && (
-        <div className="p-3 rounded-lg bg-sx-red-tint border border-sx-red-border text-sx-red-text text-xs flex items-center gap-2">
-          <AlertCircle className="w-4 h-4 shrink-0" />
-          <span>{error}</span>
-        </div>
-      )}
+      {error && <HelpfulErrorNotice message={error} />}
 
       {infoMessage && (
         <div className="p-3 rounded-lg bg-sx-green-tint border border-sx-green-border text-sx-green-text text-xs flex items-center gap-2">

@@ -37,6 +37,7 @@ import {
   ArrowRight,
   Bell,
   BookOpen,
+  ChevronDown,
   Clock,
   Lock,
   Scale,
@@ -749,7 +750,22 @@ export default async function HomePage() {
 
           <LiveActivityPulse events={recentActivity} />
 
-          <EscrowInteractivePreview />
+          {/* Progressive disclosure: simulator stays one tap away, homepage stays light */}
+          <details className="group rounded-2xl border border-sx-border bg-sx-canvas">
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 select-none [&::-webkit-details-marker]:hidden">
+              <span className="flex items-center gap-2 text-xs font-semibold text-sx-ink">
+                <ShieldCheck className="w-4 h-4 text-sx-green-text shrink-0" aria-hidden="true" />
+                <span>Try the 30-second escrow walkthrough</span>
+              </span>
+              <ChevronDown
+                className="w-4 h-4 text-sx-muted transition-transform duration-200 group-open:rotate-180"
+                aria-hidden="true"
+              />
+            </summary>
+            <div className="border-t border-sx-border p-3 sm:p-4">
+              <EscrowInteractivePreview />
+            </div>
+          </details>
         </div>
       </section>
 

@@ -1,6 +1,6 @@
 # Correction list — status
 
-Updated 2026-11-17 after working the list. Live at `c82720e`.
+Updated 2026-12-07. Item 5 landed with the 2026-12-07 fix batch (161 unit tests + a Playwright 404/robots regression spec); see CI on the merged tip.
 
 | # | Item | Status |
 |---|------|--------|
@@ -8,7 +8,7 @@ Updated 2026-11-17 after working the list. Live at `c82720e`.
 | 2 | RLS grant holes | **Done** |
 | 3 | `/tournaments` server render | **Done** |
 | 4 | Sitemap on-demand revalidation | **Done** |
-| 5 | Tests for the four regressions | Open |
+| 5 | Tests for the four regressions | **Done — 2026-12-07** |
 
 ---
 
@@ -81,12 +81,20 @@ to 900 as a backstop for changes made outside the API (direct SQL, dashboard).
 
 Live: 70 URLs, all 200, archived squad absent.
 
-## 5. Tests — still open
+## 5. Tests — done
 
-Route assertions for the four failure modes found today: 404 status on bogus
-content, a single robots tag on 404s, `NEXT_` re-throw inside `generateMetadata`,
-and no `loading.tsx` returning to the root. Today that class of bug cost four
-deploys to find; the tests would catch it in seconds.
+Regression guards are now in place for all four failure modes:
+
+- `tests/e2e/seo-404.spec.ts` — bogus URL/listings/orders routes: status is
+  404, the served HTML carries exactly one robots meta tag (`noindex`), never
+  `index, follow`, and the helpful 404 heading renders.
+- `tests/security.test.ts` — static guards: no root `src/app/loading.tsx`;
+  `generateMetadata` in listings/orders/chat/username pages re-throws `NEXT_`
+  digests so `notFound()` is never swallowed (pay/[id] calls `notFound()`
+  directly before any catch); the root layout sets no top-level robots index
+  metadata; `not-found.tsx` injects no robots metadata of its own.
+- The on-branch history (`c82720e` onward) had already verified the live
+  fixes; this closes the gap where the tests existed only as claims.
 
 ## Not real — do not re-open
 
