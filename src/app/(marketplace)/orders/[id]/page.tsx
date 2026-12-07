@@ -416,7 +416,7 @@ export default async function OrderDetailPage({ params }: OrderPageProps) {
           label: "Order Completed · M-Pesa Payout Separate",
           actor: "Completed",
           deadline:
-            "New seller withdrawals are paused for provider-statement reconciliation; an order status is not a payout receipt.",
+            "Seller M-Pesa withdrawals are a separate request, reviewed and paid out manually in Seller Earnings; an order status is not a payout receipt.",
           evidence:
             "Keep your my.konami.net 2-Step Verification active on your own email.",
           nextStep:

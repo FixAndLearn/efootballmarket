@@ -89,7 +89,7 @@ Settlement is provider-verified only, through `settle_mpesa_tournament_payment`.
 
 ## Still pending
 
-- Owner to complete a real KES 20 entry to confirm end-to-end prompt → pay → registered.
+- ~~Owner to complete a real KES 20 entry to confirm end-to-end prompt → pay → registered.~~ **Done 2026-12-05:** payment `9d90279d-d7e0-48eb-8516-d5d35adc697c` settled — `status completed`, M-Pesa receipt `UL59J4IEON`, checkout `FCID0512202612414046741`, seat marked `paid`. The v3 paid-entry loop (prepare → prompt → provider-verified settle) is end-to-end verified.
 - Staging clone (`dxaodfhpejskidjhqmhf`) still lacks the 20261204+ migrations; rehearse there
   before any future schema change.
 - Item 3 (controlled auth tests, admin MFA, Kenyan counsel review) remains operator-side.

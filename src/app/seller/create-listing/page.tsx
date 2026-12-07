@@ -598,7 +598,7 @@ export default function CreateListingPage() {
           Sign in to List Your Squad
         </h1>
         <p className="text-sm text-sx-muted leading-relaxed">
-          Create a free account to draft your squad. For an eligible purchase, a verified buyer confirmation without an open dispute can credit 80% of net seller proceeds to the available balance; the remaining 20% stays held for recovery review. An inspection timer alone does not release funds. New M-Pesa withdrawal requests are paused while payout reconciliation is reviewed. A balance credit is not an M-Pesa transfer; see Seller Earnings or contact the Escrow Desk.
+          Create a free account to draft your squad. For an eligible purchase, a verified buyer confirmation without an open dispute can credit 80% of net seller proceeds to the available balance; the remaining 20% stays held for recovery review. An inspection timer alone does not release funds. Seller M-Pesa withdrawals are reviewed and paid out manually in Manual Payout Mode. A balance credit is not an M-Pesa transfer; see Seller Earnings or contact the Escrow Desk.
         </p>
         <div className="flex flex-col sm:flex-row gap-3 justify-center pt-2">
           <Link

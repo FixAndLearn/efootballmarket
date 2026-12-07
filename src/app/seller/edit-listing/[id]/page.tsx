@@ -643,7 +643,7 @@ export default function EditListingPage() {
                     </span>
                   </div>
                   <div className="flex justify-between font-bold text-sx-ink border-t border-sx-green-border pt-1">
-                    <span>Estimated Net Seller Proceeds (withdrawals paused):</span>
+                    <span>Estimated Net Seller Proceeds:</span>
                     <span className="text-sx-green-text font-mono">
                       KES {(Number(price) - calculateEscrowCommission(Number(price), platformFeePercent)).toLocaleString()}
                     </span>
