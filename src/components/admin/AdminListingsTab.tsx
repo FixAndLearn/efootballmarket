@@ -251,7 +251,10 @@ export function AdminListingsTab({
             <tbody className="divide-y divide-sx-border">
               {filteredListings.length > 0 ? (
                 filteredListings.map((l) => {
-                  const thumb = Array.isArray(l.screenshots) ? l.screenshots[0] : null;
+                  const listingImages = Array.isArray(l.images) ? (l.images as any[]) : [];
+                  const primaryImage = listingImages.find((img) => img?.is_primary);
+                  const firstOrderedImage = listingImages.slice().sort((a, b) => (a?.display_order ?? 0) - (b?.display_order ?? 0))[0];
+                  const thumb = primaryImage?.image_url || firstOrderedImage?.image_url || null;
                   const canDelete = !l.deleted_at && !["in_escrow", "sold"].includes(l.status);
 
                   return (
