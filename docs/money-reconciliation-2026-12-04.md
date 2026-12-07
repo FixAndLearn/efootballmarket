@@ -9,7 +9,7 @@
 
 **Scope:** the only two unresolved money items on the platform (verified by full sweep: no other pending/processing payments, no other receipt claims, no pending withdrawals, no open disputes/recall claims, tournament payments all completed, all wallet balances 0.00, callback inbox empty).
 
-**Status:** evidence pack complete. Resolution scripts prepared and **verified offline against a replica of the live schema/triggers (13/13 checks passed)** — **nothing executed on production**. Both cases appear to involve the owner's own phone/accounts (test traffic), which makes confirmation fast — but we still record everything statement-backed, because that is the standard every future real case will be held to.
+**Status: RESOLVED 2026-12-04 (see the banner at the top).** The resolution scripts were prepared, verified offline against a replica of the live schema/triggers (13/13 checks passed), then executed via the Supabase connector (dry-run → COMMIT) after the owner confirmed both cases were unreal tests — see the opening banner and the PENDING-ISSUES entry for the post-state (0 pending payments, 0 `payment_pending` orders). The paragraph below is the pre-execution evidence pack, kept for the record.
 
 ---
 
