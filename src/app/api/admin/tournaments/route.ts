@@ -193,7 +193,6 @@ export async function PATCH(req: NextRequest) {
     if (payload.action === "delete_unfunded") {
       const { data, error } = await admin.rpc("delete_tournament_if_no_payment_activity", {
         p_tournament_id: payload.tournamentId,
-        p_actor_id: user.id,
       });
 
       if (error) {

@@ -17,7 +17,7 @@ export async function GET(req: NextRequest) {
 
     const { data: listings, error } = await primaryClient
       .from("listings")
-      .select("*, seller:profiles(id, username, phone_number, is_verified_seller, is_suspended)")
+      .select("*, seller:profiles(id, username, phone_number, is_verified_seller, is_suspended), images:listing_images(image_url, display_order, is_primary)")
       .order("created_at", { ascending: false });
 
     if (error) throw error;

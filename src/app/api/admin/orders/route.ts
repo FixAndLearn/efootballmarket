@@ -40,7 +40,7 @@ export async function GET(req: NextRequest) {
     }
     const refundRows = filter === "refund_pending" ? refundRes.data || [] : [];
     const refundIds = refundRows.map((row: any) => row.order_id);
-    const orderColumns = "id, order_number, listing_id, buyer_id, seller_id, total_amount, platform_fee, seller_net_amount, currency, status, order_type, swap_summary, created_at, updated_at, listing:listings!listing_id(id, title, platform, price, screenshots), buyer:profiles!buyer_id(id, username, phone_number), seller:profiles!seller_id(id, username, phone_number)";
+    const orderColumns = "id, order_number, listing_id, buyer_id, seller_id, total_amount, platform_fee, seller_net_amount, currency, status, order_type, swap_summary, created_at, updated_at, listing:listings!listing_id(id, title, platform, price), buyer:profiles!buyer_id(id, username, phone_number), seller:profiles!seller_id(id, username, phone_number)";
 
     const [ordersRes, escrowsRes, disputesRes, paymentsRes] = await Promise.all([
       filter === "refund_pending"

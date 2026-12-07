@@ -24,8 +24,8 @@ export async function GET() {
     const [settingsRes, rateLimitCountRes, idemCountRes, expiredOffersRes, staleOrdersRes] =
       await Promise.all([
         admin.from("system_settings").select("*").order("key", { ascending: true }),
-        admin.from("api_rate_limit_buckets").select("key", { count: "exact", head: true }),
-        admin.from("api_idempotency_records").select("key", { count: "exact", head: true }),
+        admin.from("api_rate_limit_buckets").select("key_hash", { count: "exact", head: true }),
+        admin.from("api_idempotency_records").select("key_hash", { count: "exact", head: true }),
         admin
           .from("listing_offers")
           .select("id", { count: "exact", head: true })
